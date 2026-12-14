@@ -1,3 +1,5 @@
+<img src="https://raw.githubusercontent.com/Hyper-Kepler-Language/hkl/main/icon/hkl.svg" alt="hkl" width="96">
+
 # hkl-llvm-bootstrap
 
 The compiler of hkl as LLVM IR, for each release: what it takes to build hkl from
