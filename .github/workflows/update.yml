@@ -1,0 +1,53 @@
+# Takes the IR of every release of hkl that is not here yet: one commit and one tag
+# for each, oldest first.
+
+name: update
+
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+  # The release workflow of hkl may send this, with a token that is allowed to.
+  repository_dispatch:
+    types: [release]
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: New releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          releases=$(gh release list -R Hyper-Kepler-Language/hkl --exclude-drafts --exclude-pre-releases \
+            --limit 200 --json tagName -q '.[].tagName' | sort -V)
+          for tag in $releases; do
+            if git rev-parse -q --verify "refs/tags/$tag" > /dev/null; then
+              continue
+            fi
+            mkdir -p ir
+            if ! gh release download "$tag" -R Hyper-Kepler-Language/hkl -p hkl-llvm-ir.tar.gz -D ir; then
+              echo "$tag has no hkl-llvm-ir.tar.gz: left out"
+              continue
+            fi
+            (cd ir && gh release download "$tag" -R Hyper-Kepler-Language/hkl -p SHA256SUMS \
+              && grep ' hkl-llvm-ir.tar.gz$' SHA256SUMS | sha256sum -c -)
+            tar -xzf ir/hkl-llvm-ir.tar.gz
+            rm -rf ir
+            echo "$tag" > VERSION
+            git add -A
+            git commit -q -m "The compiler of $tag"
+            git tag "$tag"
+            echo "took $tag"
+          done
+          git push -q origin main --tags
