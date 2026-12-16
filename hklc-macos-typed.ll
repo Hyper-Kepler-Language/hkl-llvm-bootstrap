@@ -662,6 +662,7 @@
 @.str.0ea4908c9987abb9 = private unnamed_addr constant [17000 x i8] c"// `std::container`: what every container of the standard library is, and how its\0A// elements are walked.\0A//\0A//   Container             len, is_empty\0A//   \E2\94\9C\E2\94\80 Sequence<T>        at: `xs[i]`, and `for` loops that walk the elements in order\0A//   \E2\94\82  \E2\94\94\E2\94\80 Contiguous<T>   as_slice, as_mut_slice: the elements side by side in memory\0A//   \E2\94\9C\E2\94\80 Growable<T>        push, pop, clear, reserve\0A//   \E2\94\94\E2\94\80 Lookup<K>          contains\0A//      \E2\94\94\E2\94\80 Associative<K, V>   at, insert, remove: values found by their key\0A//\0A//   Iterator<T>           next: hands out values one by one, for `for` loops, and\0A//                         the steps and ends of a chain: map, filter, fold, ...\0A//\0A// `List<T>` is a contiguous, growable sequence; `Deque<T>` a growable sequence open\0A// at both ends; `Map<K, V>` associative; `Set<T>` a lookup and a sequence of its\0A// elements; `String` a container of bytes. `std::sort` sorts and searches whatever\0A// is contiguous.\0A//\0A// Code that works on any of them asks for the interface:\0A// `int total<C: Sequence<int>>(ref C numbers)`.\0A\0Aimport std::list;\0A\0A// Anything that holds elements and knows how many.\0Apublic interface Container {\0A    int len(ref self);\0A\0A    bool is_empty(ref self) {\0A        return (ref self).len() == 0;\0A    }\0A}\0A\0A// Elements in an order, reached by their place, counted from 0. `xs[i]` calls `at`,\0A// and a `for` loop walks the places from 0 to `len()`.\0Apublic interface Sequence<T>: Container {\0A    // The element at `index`. Stops the program for a place that is not there.\0A    ref T at(ref self, copy int index);\0A}\0A\0A// A sequence whose elements lie side by side in memory. A slice of them is the\0A// fastest way to walk them, and it is what sorting and searching work on.\0Apublic interface Contiguous<T>: Sequence<T> {\0A    // All elements, to read.\0A    T[] as_slice(ref self);\0A\0A    // All elements, to change in their places: to sort them, for example. Nothing\0A    // can be added or taken away through the slice.\0A    T[] as_mut_slice(borrow self);\0A}\0A\0A// A container that takes elements at its end and gives them back.\0Apublic interface Growable<T>: Container {\0A    void push(borrow self, move T value);\0A\0A    // Takes the last element out, or gives `none` if there is none.\0A    T? pop(borrow self);\0A\0A    // Releases every element.\0A    void clear(borrow self);\0A\0A    // Makes room for `additional` more elements, so that adding them needs no new\0A    // memory.\0A    void reserve(borrow self, copy int additional);\0A}\0A\0A// A container that can say whether it holds something: a key, or an element.\0Apublic interface Lookup<K>: Container {\0A    bool contains(ref self, ref K key);\0A}\0A\0A// Values found by their key.\0Apublic interface Associative<K, V>: Lookup<K> {\0A    // The value stored under `key`. Stops the program if there is none: ask\0A    // `contains` first.\0A    ref V at(ref self, ref K key);\0A\0A    // Stores `value` under `key`; a value already stored under an equal key is\0A    // replaced.\0A    void insert(borrow self, move K key, move V value);\0A\0A    // Takes the value stored under `key` out, or gives `none` if there is none.\0A    V? remove(borrow self, ref K key);\0A\0A    void clear(borrow self);\0A}\0A\0A// Hands out values one by one: `for (T value in borrow source)` takes them until\0A// `next` gives `none`. A value that is handed out belongs to whoever took it.\0A//\0A// An iterator is also the start of a chain. A step takes the iterator and gives a new\0A// one: `map`, `filter`, `enumerate`, `zip`, `take`, `skip`, `chain`. An end takes it\0A// and gives a result: `fold`, `any`, `all`, `find`, `count`, `collect`, and the\0A// functions `smallest`, `largest` and `total` below.\0A//\0A//   int sum = (borrow numbers).drain()\0A//       .filter(function bool(ref int n) { return n % 2 == 0; })\0A//       .map(function int(move int n) { return n * n; })\0A//       .fold(0, function int(move int sum, move int n) { return sum + n; });\0A//\0A// Nothing is allocated for a chain, and nothing runs until an end asks for values.\0A// Each step is a type of its own that holds the iterator before it, so a chain is\0A// compiled into one loop. A function that captures a variable can be used in a chain\0A// that ends in the function it is written in.\0Apublic interface Iterator<T> {\0A    T? next(borrow self);\0A\0A    // Every value changed by `step`.\0A    Mapped<Self, T, U> map<U>(move self, copy function<U(move T)> step) {\0A        return Mapped<Self, T, U>::over(move self, copy step);\0A    }\0A\0A    // Only the values of which `keep` says true.\0A    Filtered<Self, T> filter(move self, copy function<bool(ref T)> keep) {\0A        return Filtered<Self, T>::over(move self, copy keep);\0A    }\0A\0A    // Every value with its number, counted from 0: `(0, first)`, `(1, second)`, ...\0A    Enumerated<Self, T> enumerate(move self) {\0A        return Enumerated<Self, T>::over(move self);\0A    }\0A\0A    // The values of this iterator and of `other` in pairs, until one of them ends.\0A    Zipped<Self, J, T, U> zip<U, J: Iterator<U>>(move self, move J other) {\0A        return Zipped<Self, J, T, U>::over(move self, move other);\0A    }\0A\0A    // The first `count` values, and no more.\0A    Taken<Self, T> take(move self, copy int count) {\0A        return Taken<Self, T>::over(move self, copy count);\0A    }\0A\0A    // The values after the first `count`, which are released.\0A    Skipped<Self, T> skip(move self, copy int count) {\0A        return Skipped<Self, T>::over(move self, copy count);\0A    }\0A\0A    // The values of this iterator, and after them those of `after`.\0A    Chained<Self, J, T> chain<J: Iterator<T>>(move self, move J after) {\0A        return Chained<Self, J, T>::over(move self, move after);\0A    }\0A\0A    // One result from all values: `step` is given the result so far, which starts as\0A    // `start`, and the next value, and gives the new result.\0A    A fold<A>(move mut self, move mut A start, copy function<A(move A, move T)> step) {\0A        while true {\0A            switch by (borrow self).next() {\0A                some value => { start = step(move start, move value); }\0A                none => { return start; }\0A            }\0A        }\0A        return start;\0A    }\0A\0A    // Whether `test` says true of any value. Stops at the first one.\0A    bool any(move mut self, copy function<bool(ref T)> test) {\0A        while true {\0A            switch by (borrow self).next() {\0A                some value => {\0A                    if test(ref value) {\0A                        return true;\0A                    }\0A                }\0A                none => { return false; }\0A            }\0A        }\0A        return false;\0A    }\0A\0A    // Whether `test` says true of every value. Stops at the first one of which it\0A    // does not.\0A    bool all(move mut self, copy function<bool(ref T)> test) {\0A        while true {\0A            switch by (borrow self).next() {\0A                some value => {\0A                    if !test(ref value) {\0A                        return false;\0A                    }\0A                }\0A                none => { return true; }\0A            }\0A        }\0A        return true;\0A    }\0A\0A    // The first value of which `test` says true, or `none`.\0A    T? find(move mut self, copy function<bool(ref T)> test) {\0A        while true {\0A            switch by (borrow self).next() {\0A                some value => {\0A                    if test(ref value) {\0A                        return value;\0A                    }\0A                }\0A                none => { return none; }\0A            }\0A        }\0A        return none;\0A    }\0A\0A    // How many values there are. They are released as they come.\0A    int count(move mut self) {\0A        mut int n = 0;\0A        while true {\0A            switch by (borrow self).next() {\0A                some value => { n += 1; }\0A                none => { return n; }\0A            }\0A        }\0A        return n;\0A    }\0A\0A    // All values in a list, in their order.\0A    List<T> collect(move mut self) {\0A        mut List<T> out = new List<T>();\0A        while true {\0A            switch by (borrow self).next() {\0A                some value => { (borrow out).push(move value); }\0A                none => { return out; }\0A            }\0A        }\0A        return out;\0A    }\0A}\0A\0A// The smallest and the largest value an iterator hands out, by `<`, or `none` if it\0A// hands out none. Of equal ones, the first.\0Apublic T? smallest<T: Ordered, I: Iterator<T>>(move mut I source) {\0A    mut T? best = (borrow source).next();\0A    while true {\0A        switch by (borrow source).next() {\0A            some value => {\0A                switch by borrow best {\0A                    some held => {\0A                        if value < held {\0A                            held = move value;\0A                        }\0A                    }\0A                    none => {}\0A                }\0A            }\0A            none => { return best; }\0A        }\0A    }\0A    return best;\0A}\0A\0Apublic T? largest<T: Ordered, I: Iterator<T>>(move mut I source) {\0A    mut T? best = (borrow source).next();\0A    while true {\0A        switch by (borrow source).next() {\0A            some value => {\0A                switch by borrow best {\0A                    some held => {\0A                        if held < value {\0A                            held = move value;\0A                        }\0A                    }\0A                    none => {}\0A                }\0A            }\0A            none => { return best; }\0A        }\0A    }\0A    return best;\0A}\0A\0A// All values added up with `+`, the first one first, or `none` if there are none.\0Apublic T? total<T: Add, I: Iterator<T>>(move mut I source) {\0A    mut T? sum = (borrow source).next();\0A    while true {\0A        switch by (borrow source).next() {\0A            some value => {\0A                switch by borrow sum {\0A                    some held => { held = held + value; }\0A                    none => {}\0A                }\0A            }\0A            none => { return sum; }\0A        }\0A    }\0A    return sum;\0A}\0A\0A// ----- the steps of a chain -----\0A//\0A// Each is what the method of the same meaning gives. A program names these types\0A// only where it keeps a chain in a variable.\0A\0A// What `map` gives.\0Apublic type Mapped<I, T, U> {\0A    private I source;\0A    private function<U(move T)> step;\0A}\0A\0Aextend<I, T, U> Mapped<I, T, U> {\0A    Mapped<I, T, U> over(move I source, copy function<U(move T)> step) {\0A        return Mapped<I, T, U> { source = move source; step = copy step; };\0A    }\0A}\0A\0Aextend<T, U, I: Iterator<T>> Mapped<I, T, U> with Iterator<U> {\0A    U? next(borrow self) {\0A        switch by (borrow self.source).next() {\0A            some value => { return (self.step)(move value); }\0A            none => { return none; }\0A        }\0A    }\0A}\0A\0A// What `filter` gives.\0Apublic type Filtered<I, T> {\0A    private I source;\0A    private function<bool(ref T)> keep;\0A}\0A\0Aextend<I, T> Filtered<I, T> {\0A    Filtered<I, T> over(move I source, copy function<bool(ref T)> keep) {\0A        return Filtered<I, T> { source = move source; keep = copy keep; };\0A    }\0A}\0A\0Aextend<T, I: Iterator<T>> Filtered<I, T> with Iterator<T> {\0A    T? next(borrow self) {\0A        while true {\0A            switch by (borrow self.source).next() {\0A                some value => {\0A                    if (self.keep)(ref value) {\0A                        return value;\0A                    }\0A                }\0A                none => { return none; }\0A            }\0A        }\0A        return none;\0A    }\0A}\0A\0A// What `enumerate` gives.\0Apublic type Enumerated<I, T> {\0A    private I source;\0A    private int number;\0A}\0A\0Aextend<I, T> Enumerated<I, T> {\0A    Enumerated<I, T> over(move I source) {\0A        return Enumerated<I, T> { source = move source; number = 0; };\0A    }\0A}\0A\0Aextend<T, I: Iterator<T>> Enumerated<I, T> with Iterator<(int, T)> {\0A    (int, T)? next(borrow self) {\0A        switch by (borrow self.source).next() {\0A            some value => {\0A                self.number += 1;\0A                return (self.number - 1, move value);\0A            }\0A            none => { return none; }\0A        }\0A    }\0A}\0A\0A// What `zip` gives.\0Apublic type Zipped<I, J, T, U> {\0A    private I first;\0A    private J second;\0A}\0A\0Aextend<I, J, T, U> Zipped<I, J, T, U> {\0A    Zipped<I, J, T, U> over(move I first, move J second) {\0A        return Zipped<I, J, T, U> { first = move first; second = move second; };\0A    }\0A}\0A\0Aextend<T, U, I: Iterator<T>, J: Iterator<U>> Zipped<I, J, T, U> with Iterator<(T, U)> {\0A    (T, U)? next(borrow self) {\0A        switch by (borrow self.first).next() {\0A            some left => {\0A                switch by (borrow self.second).next() {\0A                    some right => { return (move left, move right); }\0A                    none => { return none; }\0A                }\0A            }\0A            none => { return none; }\0A        }\0A    }\0A}\0A\0A// What `take` gives.\0Apublic type Taken<I, T> {\0A    private I source;\0A    private int left;\0A}\0A\0Aextend<I, T> Taken<I, T> {\0A    Taken<I, T> over(move I source, copy int count) {\0A        return Taken<I, T> { source = move source; left = copy count; };\0A    }\0A}\0A\0Aextend<T, I: Iterator<T>> Taken<I, T> with Iterator<T> {\0A    T? next(borrow self) {\0A        if self.left <= 0 {\0A            return none;\0A        }\0A        self.left -= 1;\0A        return (borrow self.source).next();\0A    }\0A}\0A\0A// What `skip` gives.\0Apublic type Skipped<I, T> {\0A    private I source;\0A    private int left;\0A}\0A\0Aextend<I, T> Skipped<I, T> {\0A    Skipped<I, T> over(move I source, copy int count) {\0A        return Skipped<I, T> { source = move source; left = copy count; };\0A    }\0A}\0A\0Aextend<T, I: Iterator<T>> Skipped<I, T> with Iterator<T> {\0A    T? next(borrow self) {\0A        while self.left > 0 {\0A            self.left -= 1;\0A            switch by (borrow self.source).next() {\0A                some value => {}\0A                none => { return none; }\0A            }\0A        }\0A        return (borrow self.source).next();\0A    }\0A}\0A\0A// What `chain` gives.\0Apublic type Chained<I, J, T> {\0A    private I first;\0A    private J second;\0A    private bool first_done;\0A}\0A\0Aextend<I, J, T> Chained<I, J, T> {\0A    Chained<I, J, T> over(move I first, move J second) {\0A        return Chained<I, J, T> { first = move first; second = move second; first_done = false; };\0A    }\0A}\0A\0Aextend<T, I: Iterator<T>, J: Iterator<T>> Chained<I, J, T> with Iterator<T> {\0A    T? next(borrow self) {\0A        if !self.first_done {\0A            switch by (borrow self.first).next() {\0A                some value => { return value; }\0A                none => { self.first_done = true; }\0A            }\0A        }\0A        return (borrow self.second).next();\0A    }\0A}\0A\0A// ----- walking what stays where it is -----\0A\0A// A look at a value that stays where it is: what an iterator hands out when the\0A// container keeps its elements. `view.value` is the value, to read.\0Apublic type View<T> {\0A    public ref T value;\0A}\0A\0A// Looks at the elements of a slice one by one: what `each` gives, and `each()` of a\0A// `List`.\0Apublic type SliceEach<T> {\0A    private T[] items;\0A    private int place;\0A}\0A\0A// An iterator over the elements of a slice, which stay where they are. It hands out\0A// a `View` of each: `each(ref numbers[2..5])`, or `each((ref list).as_slice())`.\0Apublic SliceEach<T> each<T>(copy T[] items) {\0A    return SliceEach<T>::over(copy items);\0A}\0A\0Aextend<T> SliceEach<T> {\0A    SliceEach<T> over(copy T[] items) {\0A        return SliceEach<T> { items = copy items; place = 0; };\0A    }\0A}\0A\0Aextend<T> SliceEach<T> with Iterator<View<T>> {\0A    View<T>? next(borrow self) {\0A        if self.place >= (ref self.items).len() {\0A            return none;\0A        }\0A        self.place += 1;\0A        return new View<T>(ref self.items[self.place - 1]);\0A    }\0A}\0A\0A// Looks at the elements of a sequence one by one, by their places: what `each()` of\0A// a `Deque` and of a `Set` gives.\0Apublic type SequenceEach<C, T> {\0A    private ref C source;\0A    private int place;\0A}\0A\0Aextend<T, C: Sequence<T>> SequenceEach<C, T> {\0A    // An iterator over the elements of any sequence, which stay where they are:\0A    // `SequenceEach<Ring, int>::over(ref ring)`.\0A    public SequenceEach<C, T> over(ref C source) {\0A        return SequenceEach<C, T> { source = ref source; place = 0; };\0A    }\0A}\0A\0Aextend<T, C: Sequence<T>> SequenceEach<C, T> with Iterator<View<T>> {\0A    View<T>? next(borrow self) {\0A        if self.place >= (ref self.source).len() {\0A            return none;\0A        }\0A        self.place += 1;\0A        return new View<T>(ref self.source[self.place - 1]);\0A    }\0A}\0A\0A// The values that the views of `source` look at, copied: for values that can be\0A// copied, like numbers. `copied((ref numbers).each())` hands out the numbers\0A// themselves.\0Apublic Copied<I, T> copied<T, I: Iterator<View<T>>>(move I source) {\0A    return Copied<I, T>::over(move source);\0A}\0A\0A// What `copied` gives.\0Apublic type Copied<I, T> {\0A    private I source;\0A}\0A\0Aextend<I, T> Copied<I, T> {\0A    Copied<I, T> over(move I source) {\0A        return Copied<I, T> { source = move source; };\0A    }\0A}\0A\0Aextend<T, I: Iterator<View<T>>> Copied<I, T> with Iterator<T> {\0A    T? next(borrow self) {\0A        switch by (borrow self.source).next() {\0A            some view => { return copy view.value; }\0A            none => { return none; }\0A        }\0A    }\0A}\0A\00"
 @.str.0eaf831f6d089523 = private unnamed_addr constant [6 x i8] c"std::\00"
 @.str.0ed0cd23c08f755b = private unnamed_addr constant [3 x i8] c" ]\00"
+@.str.0ed4efc0630fc1ba = private unnamed_addr constant [12 x i8] c"builtin.hkl\00"
 @.str.0edda6a07a524534 = private unnamed_addr constant [80 x i8] c"every parameter needs a passing mode: `copy`, `deep`, `ref`, `borrow` or `move`\00"
 @.str.0ee9fa99540ffec9 = private unnamed_addr constant [92 x i8] c"       --no-info leaves out the infos: what the compiler did where the program left it open\00"
 @.str.0f25bf9175b3a1c9 = private unnamed_addr constant [15 x i8] c"`as` turns a `\00"
@@ -710496,6 +710497,405 @@ end_23:
   ret void
 }
 
+define internal %hkl_std.string.String @hkl_f_hklc.load.absolute_path(i8* %arg_1) {
+entry:
+  %slot_2 = alloca i8*
+  %slot_3 = bitcast i8** %slot_2 to i8*
+  %slot_8 = alloca %hkl_std.string.String
+  %slot_9 = bitcast %hkl_std.string.String* %slot_8 to i8*
+  %live_11 = alloca i1
+  store i1 false, i1* %live_11
+  %live_12 = bitcast i1* %live_11 to i8*
+  %slot_17 = alloca %hkl_std.string.String
+  %slot_18 = bitcast %hkl_std.string.String* %slot_17 to i8*
+  %live_20 = alloca i1
+  store i1 false, i1* %live_20
+  %live_21 = bitcast i1* %live_20 to i8*
+  %slot_24 = alloca { i8*, i64 }
+  %slot_25 = bitcast { i8*, i64 }* %slot_24 to i8*
+  %slot_28 = alloca i1
+  %slot_29 = bitcast i1* %slot_28 to i8*
+  %slot_37 = alloca { i8*, i64 }
+  %slot_38 = bitcast { i8*, i64 }* %slot_37 to i8*
+  %slot_41 = alloca %hkl_std.string.String
+  %slot_42 = bitcast %hkl_std.string.String* %slot_41 to i8*
+  %live_44 = alloca i1
+  store i1 false, i1* %live_44
+  %live_45 = bitcast i1* %live_44 to i8*
+  %slot_72 = alloca { i1, %hkl_std.string.String, %hkl_Error }
+  %slot_73 = bitcast { i1, %hkl_std.string.String, %hkl_Error }* %slot_72 to i8*
+  %live_75 = alloca i1
+  store i1 false, i1* %live_75
+  %live_76 = bitcast i1* %live_75 to i8*
+  %slot_92 = alloca %hkl_std.string.String
+  %slot_93 = bitcast %hkl_std.string.String* %slot_92 to i8*
+  %live_95 = alloca i1
+  store i1 false, i1* %live_95
+  %live_96 = bitcast i1* %live_95 to i8*
+  %slot_102 = alloca { i8*, i64 }
+  %slot_103 = bitcast { i8*, i64 }* %slot_102 to i8*
+  %slot_106 = alloca %hkl_std.string.String
+  %slot_107 = bitcast %hkl_std.string.String* %slot_106 to i8*
+  %live_109 = alloca i1
+  store i1 false, i1* %live_109
+  %live_110 = bitcast i1* %live_109 to i8*
+  %slot_113 = alloca { i8*, i64 }
+  %slot_114 = bitcast { i8*, i64 }* %slot_113 to i8*
+  %slot_117 = alloca { i8*, i64 }
+  %slot_118 = bitcast { i8*, i64 }* %slot_117 to i8*
+  %slot_121 = alloca %hkl_std.string.String
+  %slot_122 = bitcast %hkl_std.string.String* %slot_121 to i8*
+  %live_124 = alloca i1
+  store i1 false, i1* %live_124
+  %live_125 = bitcast i1* %live_124 to i8*
+  %slot_128 = alloca { i8*, i64 }
+  %slot_129 = bitcast { i8*, i64 }* %slot_128 to i8*
+  %slot_132 = alloca %hkl_std.string.String
+  %slot_133 = bitcast %hkl_std.string.String* %slot_132 to i8*
+  %live_135 = alloca i1
+  store i1 false, i1* %live_135
+  %live_136 = bitcast i1* %live_135 to i8*
+  %slot_214 = alloca { i8*, i64 }
+  %slot_215 = bitcast { i8*, i64 }* %slot_214 to i8*
+  %slot_218 = alloca %hkl_std.string.String
+  %slot_219 = bitcast %hkl_std.string.String* %slot_218 to i8*
+  %live_221 = alloca i1
+  store i1 false, i1* %live_221
+  %live_222 = bitcast i1* %live_221 to i8*
+  %t_4 = bitcast i8* %slot_3 to i8**
+  store i8* %arg_1, i8** %t_4
+  %t_5 = bitcast i8* %slot_3 to i8**
+  %t_6 = load i8*, i8** %t_5
+  %t_7 = call %hkl_std.string.String @hkl_f_hklc.load.slashes(i8* %t_6)
+  %t_10 = bitcast i8* %slot_9 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_7, %hkl_std.string.String* %t_10
+  %t_13 = bitcast i8* %live_12 to i1*
+  store i1 true, i1* %t_13
+  %t_14 = bitcast i8* %live_12 to i1*
+  store i1 false, i1* %t_14
+  %t_15 = bitcast i8* %slot_9 to %hkl_std.string.String*
+  %t_16 = load %hkl_std.string.String, %hkl_std.string.String* %t_15
+  %t_19 = bitcast i8* %slot_18 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_16, %hkl_std.string.String* %t_19
+  %t_22 = bitcast i8* %live_21 to i1*
+  store i1 true, i1* %t_22
+  %t_23 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_18)
+  %t_26 = bitcast i8* %slot_25 to { i8*, i64 }*
+  store { i8*, i64 } %t_23, { i8*, i64 }* %t_26
+  %t_27 = call i1 @hkl_f_hklc.load.is_absolute(i8* %slot_25)
+  %t_30 = bitcast i8* %slot_29 to i1*
+  store i1 %t_27, i1* %t_30
+  %t_31 = bitcast i8* %slot_29 to i1*
+  %t_32 = load i1, i1* %t_31
+  br i1 %t_32, label %then_33, label %end_35
+then_33:
+  %t_36 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_18)
+  %t_39 = bitcast i8* %slot_38 to { i8*, i64 }*
+  store { i8*, i64 } %t_36, { i8*, i64 }* %t_39
+  %t_40 = call %hkl_std.string.String @hkl_f_hklc.load.plain_path(i8* %slot_38)
+  %t_43 = bitcast i8* %slot_42 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_40, %hkl_std.string.String* %t_43
+  %t_46 = bitcast i8* %live_45 to i1*
+  store i1 true, i1* %t_46
+  %t_47 = bitcast i8* %live_45 to i1*
+  store i1 false, i1* %t_47
+  %t_48 = bitcast i8* %slot_42 to %hkl_std.string.String*
+  %t_49 = load %hkl_std.string.String, %hkl_std.string.String* %t_48
+  %t_50 = bitcast i8* %live_45 to i1*
+  %t_51 = load i1, i1* %t_50
+  br i1 %t_51, label %then_52, label %end_53
+then_52:
+  call void @hkl_drop_std.string.String(i8* %slot_42)
+  %t_54 = bitcast i8* %live_45 to i1*
+  store i1 false, i1* %t_54
+  br label %end_53
+end_53:
+  %t_55 = bitcast i8* %live_21 to i1*
+  %t_56 = load i1, i1* %t_55
+  br i1 %t_56, label %then_57, label %end_58
+then_57:
+  call void @hkl_drop_std.string.String(i8* %slot_18)
+  %t_59 = bitcast i8* %live_21 to i1*
+  store i1 false, i1* %t_59
+  br label %end_58
+end_58:
+  %t_60 = bitcast i8* %live_12 to i1*
+  %t_61 = load i1, i1* %t_60
+  br i1 %t_61, label %then_62, label %end_63
+then_62:
+  call void @hkl_drop_std.string.String(i8* %slot_9)
+  %t_64 = bitcast i8* %live_12 to i1*
+  store i1 false, i1* %t_64
+  br label %end_63
+end_63:
+  ret %hkl_std.string.String %t_49
+dead_66:
+  %t_65 = bitcast i8* %live_45 to i1*
+  %t_67 = load i1, i1* %t_65
+  br i1 %t_67, label %then_68, label %end_69
+then_68:
+  call void @hkl_drop_std.string.String(i8* %slot_42)
+  %t_70 = bitcast i8* %live_45 to i1*
+  store i1 false, i1* %t_70
+  br label %end_69
+end_69:
+  br label %end_35
+end_35:
+  %t_71 = call { i1, %hkl_std.string.String, %hkl_Error } @hkl_f_std.fs.current_dir()
+  %t_74 = bitcast i8* %slot_73 to { i1, %hkl_std.string.String, %hkl_Error }*
+  store { i1, %hkl_std.string.String, %hkl_Error } %t_71, { i1, %hkl_std.string.String, %hkl_Error }* %t_74
+  %t_77 = bitcast i8* %live_76 to i1*
+  store i1 true, i1* %t_77
+  %t_78 = bitcast i8* %live_76 to i1*
+  store i1 false, i1* %t_78
+  %t_81 = bitcast i8* %slot_73 to { i1, %hkl_std.string.String, %hkl_Error }*
+  %t_82 = getelementptr { i1, %hkl_std.string.String, %hkl_Error }, { i1, %hkl_std.string.String, %hkl_Error }* %t_81, i32 0, i32 0
+  %t_83 = bitcast i1* %t_82 to i8*
+  %t_84 = bitcast i8* %t_83 to i1*
+  %t_85 = load i1, i1* %t_84
+  br i1 %t_85, label %match_86, label %arm_80
+match_86:
+  %t_87 = bitcast i8* %slot_73 to { i1, %hkl_std.string.String, %hkl_Error }*
+  %t_88 = getelementptr { i1, %hkl_std.string.String, %hkl_Error }, { i1, %hkl_std.string.String, %hkl_Error }* %t_87, i32 0, i32 1
+  %t_89 = bitcast %hkl_std.string.String* %t_88 to i8*
+  %t_90 = bitcast i8* %t_89 to %hkl_std.string.String*
+  %t_91 = load %hkl_std.string.String, %hkl_std.string.String* %t_90
+  %t_94 = bitcast i8* %slot_93 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_91, %hkl_std.string.String* %t_94
+  %t_97 = bitcast i8* %live_96 to i1*
+  store i1 true, i1* %t_97
+  %t_98 = bitcast i8* %slot_73 to { i1, %hkl_std.string.String, %hkl_Error }*
+  %t_99 = getelementptr { i1, %hkl_std.string.String, %hkl_Error }, { i1, %hkl_std.string.String, %hkl_Error }* %t_98, i32 0, i32 1
+  %t_100 = bitcast %hkl_std.string.String* %t_99 to i8*
+  %t_101 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_93)
+  %t_104 = bitcast i8* %slot_103 to { i8*, i64 }*
+  store { i8*, i64 } %t_101, { i8*, i64 }* %t_104
+  %t_105 = call %hkl_std.string.String @hkl_f_hklc.load.slashes(i8* %slot_103)
+  %t_108 = bitcast i8* %slot_107 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_105, %hkl_std.string.String* %t_108
+  %t_111 = bitcast i8* %live_110 to i1*
+  store i1 true, i1* %t_111
+  %t_112 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_107)
+  %t_115 = bitcast i8* %slot_114 to { i8*, i64 }*
+  store { i8*, i64 } %t_112, { i8*, i64 }* %t_115
+  %t_116 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_18)
+  %t_119 = bitcast i8* %slot_118 to { i8*, i64 }*
+  store { i8*, i64 } %t_116, { i8*, i64 }* %t_119
+  %t_120 = call %hkl_std.string.String @hkl_f_hklc.load.join_path(i8* %slot_114, i8* %slot_118)
+  %t_123 = bitcast i8* %slot_122 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_120, %hkl_std.string.String* %t_123
+  %t_126 = bitcast i8* %live_125 to i1*
+  store i1 true, i1* %t_126
+  %t_127 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_122)
+  %t_130 = bitcast i8* %slot_129 to { i8*, i64 }*
+  store { i8*, i64 } %t_127, { i8*, i64 }* %t_130
+  %t_131 = call %hkl_std.string.String @hkl_f_hklc.load.plain_path(i8* %slot_129)
+  %t_134 = bitcast i8* %slot_133 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_131, %hkl_std.string.String* %t_134
+  %t_137 = bitcast i8* %live_136 to i1*
+  store i1 true, i1* %t_137
+  %t_138 = bitcast i8* %live_136 to i1*
+  store i1 false, i1* %t_138
+  %t_139 = bitcast i8* %slot_133 to %hkl_std.string.String*
+  %t_140 = load %hkl_std.string.String, %hkl_std.string.String* %t_139
+  %t_141 = bitcast i8* %live_136 to i1*
+  %t_142 = load i1, i1* %t_141
+  br i1 %t_142, label %then_143, label %end_144
+then_143:
+  call void @hkl_drop_std.string.String(i8* %slot_133)
+  %t_145 = bitcast i8* %live_136 to i1*
+  store i1 false, i1* %t_145
+  br label %end_144
+end_144:
+  %t_146 = bitcast i8* %live_125 to i1*
+  %t_147 = load i1, i1* %t_146
+  br i1 %t_147, label %then_148, label %end_149
+then_148:
+  call void @hkl_drop_std.string.String(i8* %slot_122)
+  %t_150 = bitcast i8* %live_125 to i1*
+  store i1 false, i1* %t_150
+  br label %end_149
+end_149:
+  %t_151 = bitcast i8* %live_110 to i1*
+  %t_152 = load i1, i1* %t_151
+  br i1 %t_152, label %then_153, label %end_154
+then_153:
+  call void @hkl_drop_std.string.String(i8* %slot_107)
+  %t_155 = bitcast i8* %live_110 to i1*
+  store i1 false, i1* %t_155
+  br label %end_154
+end_154:
+  %t_156 = bitcast i8* %live_96 to i1*
+  %t_157 = load i1, i1* %t_156
+  br i1 %t_157, label %then_158, label %end_159
+then_158:
+  call void @hkl_drop_std.string.String(i8* %slot_93)
+  %t_160 = bitcast i8* %live_96 to i1*
+  store i1 false, i1* %t_160
+  br label %end_159
+end_159:
+  %t_161 = bitcast i8* %live_76 to i1*
+  %t_162 = load i1, i1* %t_161
+  br i1 %t_162, label %then_163, label %end_164
+then_163:
+  call void @hkl_drop_res_std.string.String_Error(i8* %slot_73)
+  %t_165 = bitcast i8* %live_76 to i1*
+  store i1 false, i1* %t_165
+  br label %end_164
+end_164:
+  %t_166 = bitcast i8* %live_21 to i1*
+  %t_167 = load i1, i1* %t_166
+  br i1 %t_167, label %then_168, label %end_169
+then_168:
+  call void @hkl_drop_std.string.String(i8* %slot_18)
+  %t_170 = bitcast i8* %live_21 to i1*
+  store i1 false, i1* %t_170
+  br label %end_169
+end_169:
+  %t_171 = bitcast i8* %live_12 to i1*
+  %t_172 = load i1, i1* %t_171
+  br i1 %t_172, label %then_173, label %end_174
+then_173:
+  call void @hkl_drop_std.string.String(i8* %slot_9)
+  %t_175 = bitcast i8* %live_12 to i1*
+  store i1 false, i1* %t_175
+  br label %end_174
+end_174:
+  ret %hkl_std.string.String %t_140
+dead_177:
+  %t_176 = bitcast i8* %live_136 to i1*
+  %t_178 = load i1, i1* %t_176
+  br i1 %t_178, label %then_179, label %end_180
+then_179:
+  call void @hkl_drop_std.string.String(i8* %slot_133)
+  %t_181 = bitcast i8* %live_136 to i1*
+  store i1 false, i1* %t_181
+  br label %end_180
+end_180:
+  %t_182 = bitcast i8* %live_125 to i1*
+  %t_183 = load i1, i1* %t_182
+  br i1 %t_183, label %then_184, label %end_185
+then_184:
+  call void @hkl_drop_std.string.String(i8* %slot_122)
+  %t_186 = bitcast i8* %live_125 to i1*
+  store i1 false, i1* %t_186
+  br label %end_185
+end_185:
+  %t_187 = bitcast i8* %live_110 to i1*
+  %t_188 = load i1, i1* %t_187
+  br i1 %t_188, label %then_189, label %end_190
+then_189:
+  call void @hkl_drop_std.string.String(i8* %slot_107)
+  %t_191 = bitcast i8* %live_110 to i1*
+  store i1 false, i1* %t_191
+  br label %end_190
+end_190:
+  %t_192 = bitcast i8* %live_96 to i1*
+  %t_193 = load i1, i1* %t_192
+  br i1 %t_193, label %then_194, label %end_195
+then_194:
+  call void @hkl_drop_std.string.String(i8* %slot_93)
+  %t_196 = bitcast i8* %live_96 to i1*
+  store i1 false, i1* %t_196
+  br label %end_195
+end_195:
+  br label %end_79
+arm_80:
+  %t_198 = bitcast i8* %slot_73 to { i1, %hkl_std.string.String, %hkl_Error }*
+  %t_199 = getelementptr { i1, %hkl_std.string.String, %hkl_Error }, { i1, %hkl_std.string.String, %hkl_Error }* %t_198, i32 0, i32 0
+  %t_200 = bitcast i1* %t_199 to i8*
+  %t_201 = bitcast i8* %t_200 to i1*
+  %t_202 = load i1, i1* %t_201
+  %t_203 = xor i1 %t_202, true
+  br i1 %t_203, label %match_204, label %arm_197
+match_204:
+  %t_205 = bitcast i8* %slot_73 to { i1, %hkl_std.string.String, %hkl_Error }*
+  %t_206 = getelementptr { i1, %hkl_std.string.String, %hkl_Error }, { i1, %hkl_std.string.String, %hkl_Error }* %t_205, i32 0, i32 2
+  %t_207 = bitcast %hkl_Error* %t_206 to i8*
+  br label %end_79
+arm_197:
+  br label %end_79
+end_79:
+  %t_208 = bitcast i8* %live_76 to i1*
+  %t_209 = load i1, i1* %t_208
+  br i1 %t_209, label %then_210, label %end_211
+then_210:
+  call void @hkl_drop_res_std.string.String_Error(i8* %slot_73)
+  %t_212 = bitcast i8* %live_76 to i1*
+  store i1 false, i1* %t_212
+  br label %end_211
+end_211:
+  %t_213 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_18)
+  %t_216 = bitcast i8* %slot_215 to { i8*, i64 }*
+  store { i8*, i64 } %t_213, { i8*, i64 }* %t_216
+  %t_217 = call %hkl_std.string.String @hkl_f_hklc.load.plain_path(i8* %slot_215)
+  %t_220 = bitcast i8* %slot_219 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_217, %hkl_std.string.String* %t_220
+  %t_223 = bitcast i8* %live_222 to i1*
+  store i1 true, i1* %t_223
+  %t_224 = bitcast i8* %live_222 to i1*
+  store i1 false, i1* %t_224
+  %t_225 = bitcast i8* %slot_219 to %hkl_std.string.String*
+  %t_226 = load %hkl_std.string.String, %hkl_std.string.String* %t_225
+  %t_227 = bitcast i8* %live_222 to i1*
+  %t_228 = load i1, i1* %t_227
+  br i1 %t_228, label %then_229, label %end_230
+then_229:
+  call void @hkl_drop_std.string.String(i8* %slot_219)
+  %t_231 = bitcast i8* %live_222 to i1*
+  store i1 false, i1* %t_231
+  br label %end_230
+end_230:
+  %t_232 = bitcast i8* %live_21 to i1*
+  %t_233 = load i1, i1* %t_232
+  br i1 %t_233, label %then_234, label %end_235
+then_234:
+  call void @hkl_drop_std.string.String(i8* %slot_18)
+  %t_236 = bitcast i8* %live_21 to i1*
+  store i1 false, i1* %t_236
+  br label %end_235
+end_235:
+  %t_237 = bitcast i8* %live_12 to i1*
+  %t_238 = load i1, i1* %t_237
+  br i1 %t_238, label %then_239, label %end_240
+then_239:
+  call void @hkl_drop_std.string.String(i8* %slot_9)
+  %t_241 = bitcast i8* %live_12 to i1*
+  store i1 false, i1* %t_241
+  br label %end_240
+end_240:
+  ret %hkl_std.string.String %t_226
+dead_243:
+  %t_242 = bitcast i8* %live_222 to i1*
+  %t_244 = load i1, i1* %t_242
+  br i1 %t_244, label %then_245, label %end_246
+then_245:
+  call void @hkl_drop_std.string.String(i8* %slot_219)
+  %t_247 = bitcast i8* %live_222 to i1*
+  store i1 false, i1* %t_247
+  br label %end_246
+end_246:
+  %t_248 = bitcast i8* %live_21 to i1*
+  %t_249 = load i1, i1* %t_248
+  br i1 %t_249, label %then_250, label %end_251
+then_250:
+  call void @hkl_drop_std.string.String(i8* %slot_18)
+  %t_252 = bitcast i8* %live_21 to i1*
+  store i1 false, i1* %t_252
+  br label %end_251
+end_251:
+  %t_253 = bitcast i8* %live_12 to i1*
+  %t_254 = load i1, i1* %t_253
+  br i1 %t_254, label %then_255, label %end_256
+then_255:
+  call void @hkl_drop_std.string.String(i8* %slot_9)
+  %t_257 = bitcast i8* %live_12 to i1*
+  store i1 false, i1* %t_257
+  br label %end_256
+end_256:
+  ret %hkl_std.string.String zeroinitializer
+}
+
 define internal { i1, %hkl_std.list.List__std.string.String } @hkl_f_hklc.load.copy_listed(i8* %arg_1) {
 entry:
   %slot_2 = alloca i8*
@@ -712144,7 +712544,7 @@ end_858:
   ret %hkl_std.string.String zeroinitializer
 }
 
-define internal %hkl_std.string.String @hkl_f_hklc.load.find_module(i8* %arg_1, i64 %arg_5, i8* %arg_9, i8* %arg_13, i8* %arg_17, i8* %arg_21, i8* %arg_25) {
+define internal %hkl_std.string.String @hkl_f_hklc.load.find_module(i8* %arg_1, i64 %arg_5, i8* %arg_9, i8* %arg_13, i8* %arg_17, i8* %arg_21, i8* %arg_25, i8* %arg_29) {
 entry:
   %slot_2 = alloca i8*
   %slot_3 = bitcast i8** %slot_2 to i8*
@@ -712160,389 +712560,391 @@ entry:
   %slot_23 = bitcast i8** %slot_22 to i8*
   %slot_26 = alloca i8*
   %slot_27 = bitcast i8** %slot_26 to i8*
-  %slot_29 = alloca { i8*, i64 }
-  %slot_30 = bitcast { i8*, i64 }* %slot_29 to i8*
-  %slot_33 = alloca %hkl_std.string.String
-  %slot_34 = bitcast %hkl_std.string.String* %slot_33 to i8*
-  %live_36 = alloca i1
-  store i1 false, i1* %live_36
-  %live_37 = bitcast i1* %live_36 to i8*
-  %slot_42 = alloca %hkl_std.string.String
-  %slot_43 = bitcast %hkl_std.string.String* %slot_42 to i8*
-  %live_45 = alloca i1
-  store i1 false, i1* %live_45
-  %live_46 = bitcast i1* %live_45 to i8*
-  %slot_51 = alloca i64
-  %slot_52 = bitcast i64* %slot_51 to i8*
-  %slot_56 = alloca i64
-  %slot_57 = bitcast i64* %slot_56 to i8*
-  %slot_72 = alloca { i8*, i64 }
-  %slot_73 = bitcast { i8*, i64 }* %slot_72 to i8*
-  %slot_81 = alloca { i8*, i64 }
-  %slot_82 = bitcast { i8*, i64 }* %slot_81 to i8*
-  %slot_91 = alloca { i8*, i64 }
-  %slot_92 = bitcast { i8*, i64 }* %slot_91 to i8*
-  %slot_95 = alloca i1
-  %slot_96 = bitcast i1* %slot_95 to i8*
-  %slot_103 = alloca { i8*, i64 }
-  %slot_104 = bitcast { i8*, i64 }* %slot_103 to i8*
-  %slot_107 = alloca %hkl_std.string.String
-  %slot_108 = bitcast %hkl_std.string.String* %slot_107 to i8*
-  %live_110 = alloca i1
-  store i1 false, i1* %live_110
-  %live_111 = bitcast i1* %live_110 to i8*
-  %slot_116 = alloca %hkl_std.string.String
-  %slot_117 = bitcast %hkl_std.string.String* %slot_116 to i8*
-  %live_119 = alloca i1
-  store i1 false, i1* %live_119
-  %live_120 = bitcast i1* %live_119 to i8*
-  %slot_125 = alloca i64
-  %slot_126 = bitcast i64* %slot_125 to i8*
-  %slot_130 = alloca i64
-  %slot_131 = bitcast i64* %slot_130 to i8*
-  %slot_146 = alloca { i8*, i64 }
-  %slot_147 = bitcast { i8*, i64 }* %slot_146 to i8*
-  %slot_155 = alloca { i8*, i64 }
-  %slot_156 = bitcast { i8*, i64 }* %slot_155 to i8*
-  %slot_162 = alloca i64
-  %slot_163 = bitcast i64* %slot_162 to i8*
-  %slot_173 = alloca i64
-  %slot_174 = bitcast i64* %slot_173 to i8*
-  %slot_179 = alloca i1
-  %slot_180 = bitcast i1* %slot_179 to i8*
-  %slot_187 = alloca { i8*, i64 }
-  %slot_188 = bitcast { i8*, i64 }* %slot_187 to i8*
-  %slot_191 = alloca i1
-  %slot_192 = bitcast i1* %slot_191 to i8*
-  %slot_204 = alloca %hkl_std.string.String
-  %slot_205 = bitcast %hkl_std.string.String* %slot_204 to i8*
-  %slot_206 = alloca { i8*, i64 }
-  %slot_207 = bitcast { i8*, i64 }* %slot_206 to i8*
-  %slot_210 = alloca %hkl_std.string.String
-  %slot_211 = bitcast %hkl_std.string.String* %slot_210 to i8*
-  %live_213 = alloca i1
-  store i1 false, i1* %live_213
-  %live_214 = bitcast i1* %live_213 to i8*
-  %slot_219 = alloca %hkl_std.string.String
-  %slot_220 = bitcast %hkl_std.string.String* %slot_219 to i8*
-  %live_222 = alloca i1
-  store i1 false, i1* %live_222
-  %live_223 = bitcast i1* %live_222 to i8*
-  %slot_225 = alloca { i8*, i64 }
-  %slot_226 = bitcast { i8*, i64 }* %slot_225 to i8*
-  %live_242 = alloca i1
-  store i1 false, i1* %live_242
-  %live_243 = bitcast i1* %live_242 to i8*
-  %slot_246 = alloca { i8*, i64 }
-  %slot_247 = bitcast { i8*, i64 }* %slot_246 to i8*
-  %slot_259 = alloca { i8*, i64 }
-  %slot_260 = bitcast { i8*, i64 }* %slot_259 to i8*
+  %slot_30 = alloca i8*
+  %slot_31 = bitcast i8** %slot_30 to i8*
+  %slot_33 = alloca { i8*, i64 }
+  %slot_34 = bitcast { i8*, i64 }* %slot_33 to i8*
+  %slot_37 = alloca %hkl_std.string.String
+  %slot_38 = bitcast %hkl_std.string.String* %slot_37 to i8*
+  %live_40 = alloca i1
+  store i1 false, i1* %live_40
+  %live_41 = bitcast i1* %live_40 to i8*
+  %slot_46 = alloca %hkl_std.string.String
+  %slot_47 = bitcast %hkl_std.string.String* %slot_46 to i8*
+  %live_49 = alloca i1
+  store i1 false, i1* %live_49
+  %live_50 = bitcast i1* %live_49 to i8*
+  %slot_55 = alloca i64
+  %slot_56 = bitcast i64* %slot_55 to i8*
+  %slot_60 = alloca i64
+  %slot_61 = bitcast i64* %slot_60 to i8*
+  %slot_76 = alloca { i8*, i64 }
+  %slot_77 = bitcast { i8*, i64 }* %slot_76 to i8*
+  %slot_85 = alloca { i8*, i64 }
+  %slot_86 = bitcast { i8*, i64 }* %slot_85 to i8*
+  %slot_95 = alloca { i8*, i64 }
+  %slot_96 = bitcast { i8*, i64 }* %slot_95 to i8*
+  %slot_99 = alloca i1
+  %slot_100 = bitcast i1* %slot_99 to i8*
+  %slot_107 = alloca { i8*, i64 }
+  %slot_108 = bitcast { i8*, i64 }* %slot_107 to i8*
+  %slot_111 = alloca %hkl_std.string.String
+  %slot_112 = bitcast %hkl_std.string.String* %slot_111 to i8*
+  %live_114 = alloca i1
+  store i1 false, i1* %live_114
+  %live_115 = bitcast i1* %live_114 to i8*
+  %slot_120 = alloca %hkl_std.string.String
+  %slot_121 = bitcast %hkl_std.string.String* %slot_120 to i8*
+  %live_123 = alloca i1
+  store i1 false, i1* %live_123
+  %live_124 = bitcast i1* %live_123 to i8*
+  %slot_129 = alloca i64
+  %slot_130 = bitcast i64* %slot_129 to i8*
+  %slot_134 = alloca i64
+  %slot_135 = bitcast i64* %slot_134 to i8*
+  %slot_150 = alloca { i8*, i64 }
+  %slot_151 = bitcast { i8*, i64 }* %slot_150 to i8*
+  %slot_159 = alloca { i8*, i64 }
+  %slot_160 = bitcast { i8*, i64 }* %slot_159 to i8*
+  %slot_166 = alloca i64
+  %slot_167 = bitcast i64* %slot_166 to i8*
+  %slot_177 = alloca i64
+  %slot_178 = bitcast i64* %slot_177 to i8*
+  %slot_183 = alloca i1
+  %slot_184 = bitcast i1* %slot_183 to i8*
+  %slot_191 = alloca { i8*, i64 }
+  %slot_192 = bitcast { i8*, i64 }* %slot_191 to i8*
+  %slot_195 = alloca i1
+  %slot_196 = bitcast i1* %slot_195 to i8*
+  %slot_208 = alloca %hkl_std.string.String
+  %slot_209 = bitcast %hkl_std.string.String* %slot_208 to i8*
+  %slot_210 = alloca { i8*, i64 }
+  %slot_211 = bitcast { i8*, i64 }* %slot_210 to i8*
+  %slot_214 = alloca %hkl_std.string.String
+  %slot_215 = bitcast %hkl_std.string.String* %slot_214 to i8*
+  %live_217 = alloca i1
+  store i1 false, i1* %live_217
+  %live_218 = bitcast i1* %live_217 to i8*
+  %slot_223 = alloca %hkl_std.string.String
+  %slot_224 = bitcast %hkl_std.string.String* %slot_223 to i8*
+  %live_226 = alloca i1
+  store i1 false, i1* %live_226
+  %live_227 = bitcast i1* %live_226 to i8*
+  %slot_229 = alloca { i8*, i64 }
+  %slot_230 = bitcast { i8*, i64 }* %slot_229 to i8*
+  %live_246 = alloca i1
+  store i1 false, i1* %live_246
+  %live_247 = bitcast i1* %live_246 to i8*
+  %slot_250 = alloca { i8*, i64 }
+  %slot_251 = bitcast { i8*, i64 }* %slot_250 to i8*
   %slot_263 = alloca { i8*, i64 }
   %slot_264 = bitcast { i8*, i64 }* %slot_263 to i8*
-  %slot_267 = alloca %hkl_hklc.load.Pending
-  %slot_268 = bitcast %hkl_hklc.load.Pending* %slot_267 to i8*
-  %live_270 = alloca i1
-  store i1 false, i1* %live_270
-  %live_271 = bitcast i1* %live_270 to i8*
-  %slot_281 = alloca { i8*, i64 }
-  %slot_282 = bitcast { i8*, i64 }* %slot_281 to i8*
-  %slot_285 = alloca %hkl_std.string.String
-  %slot_286 = bitcast %hkl_std.string.String* %slot_285 to i8*
-  %live_288 = alloca i1
-  store i1 false, i1* %live_288
-  %live_289 = bitcast i1* %live_288 to i8*
-  %slot_329 = alloca { i8*, i64 }
-  %slot_330 = bitcast { i8*, i64 }* %slot_329 to i8*
-  %slot_333 = alloca %hkl_std.string.String
-  %slot_334 = bitcast %hkl_std.string.String* %slot_333 to i8*
-  %live_336 = alloca i1
-  store i1 false, i1* %live_336
-  %live_337 = bitcast i1* %live_336 to i8*
-  %slot_342 = alloca %hkl_std.string.String
-  %slot_343 = bitcast %hkl_std.string.String* %slot_342 to i8*
-  %live_345 = alloca i1
-  store i1 false, i1* %live_345
-  %live_346 = bitcast i1* %live_345 to i8*
-  %slot_348 = alloca i64
-  %slot_349 = bitcast i64* %slot_348 to i8*
-  %slot_364 = alloca { i8*, i64 }
-  %slot_365 = bitcast { i8*, i64 }* %slot_364 to i8*
+  %slot_267 = alloca { i8*, i64 }
+  %slot_268 = bitcast { i8*, i64 }* %slot_267 to i8*
+  %slot_273 = alloca %hkl_hklc.load.Pending
+  %slot_274 = bitcast %hkl_hklc.load.Pending* %slot_273 to i8*
+  %live_276 = alloca i1
+  store i1 false, i1* %live_276
+  %live_277 = bitcast i1* %live_276 to i8*
+  %slot_287 = alloca { i8*, i64 }
+  %slot_288 = bitcast { i8*, i64 }* %slot_287 to i8*
+  %slot_291 = alloca %hkl_std.string.String
+  %slot_292 = bitcast %hkl_std.string.String* %slot_291 to i8*
+  %live_294 = alloca i1
+  store i1 false, i1* %live_294
+  %live_295 = bitcast i1* %live_294 to i8*
+  %slot_335 = alloca { i8*, i64 }
+  %slot_336 = bitcast { i8*, i64 }* %slot_335 to i8*
+  %slot_339 = alloca %hkl_std.string.String
+  %slot_340 = bitcast %hkl_std.string.String* %slot_339 to i8*
+  %live_342 = alloca i1
+  store i1 false, i1* %live_342
+  %live_343 = bitcast i1* %live_342 to i8*
+  %slot_348 = alloca %hkl_std.string.String
+  %slot_349 = bitcast %hkl_std.string.String* %slot_348 to i8*
+  %live_351 = alloca i1
+  store i1 false, i1* %live_351
+  %live_352 = bitcast i1* %live_351 to i8*
+  %slot_354 = alloca i64
+  %slot_355 = bitcast i64* %slot_354 to i8*
   %slot_370 = alloca { i8*, i64 }
   %slot_371 = bitcast { i8*, i64 }* %slot_370 to i8*
-  %slot_375 = alloca { i8*, i64 }
-  %slot_376 = bitcast { i8*, i64 }* %slot_375 to i8*
-  %slot_378 = alloca %hkl_std.string.String
-  %slot_379 = bitcast %hkl_std.string.String* %slot_378 to i8*
-  %slot_380 = alloca { i8*, i64 }
-  %slot_381 = bitcast { i8*, i64 }* %slot_380 to i8*
+  %slot_376 = alloca { i8*, i64 }
+  %slot_377 = bitcast { i8*, i64 }* %slot_376 to i8*
+  %slot_381 = alloca { i8*, i64 }
+  %slot_382 = bitcast { i8*, i64 }* %slot_381 to i8*
   %slot_384 = alloca %hkl_std.string.String
   %slot_385 = bitcast %hkl_std.string.String* %slot_384 to i8*
-  %live_387 = alloca i1
-  store i1 false, i1* %live_387
-  %live_388 = bitcast i1* %live_387 to i8*
-  %slot_393 = alloca %hkl_std.string.String
-  %slot_394 = bitcast %hkl_std.string.String* %slot_393 to i8*
-  %live_396 = alloca i1
-  store i1 false, i1* %live_396
-  %live_397 = bitcast i1* %live_396 to i8*
-  %slot_399 = alloca { i8*, i64 }
-  %slot_400 = bitcast { i8*, i64 }* %slot_399 to i8*
-  %slot_402 = alloca { i8*, i64 }
-  %slot_403 = bitcast { i8*, i64 }* %slot_402 to i8*
-  %live_419 = alloca i1
-  store i1 false, i1* %live_419
-  %live_420 = bitcast i1* %live_419 to i8*
-  %slot_423 = alloca { i8*, i64 }
-  %slot_424 = bitcast { i8*, i64 }* %slot_423 to i8*
-  %slot_435 = alloca %hkl_std.string.String
-  %slot_436 = bitcast %hkl_std.string.String* %slot_435 to i8*
-  %slot_437 = alloca { i8*, i64 }
-  %slot_438 = bitcast { i8*, i64 }* %slot_437 to i8*
+  %slot_386 = alloca { i8*, i64 }
+  %slot_387 = bitcast { i8*, i64 }* %slot_386 to i8*
+  %slot_390 = alloca %hkl_std.string.String
+  %slot_391 = bitcast %hkl_std.string.String* %slot_390 to i8*
+  %live_393 = alloca i1
+  store i1 false, i1* %live_393
+  %live_394 = bitcast i1* %live_393 to i8*
+  %slot_399 = alloca %hkl_std.string.String
+  %slot_400 = bitcast %hkl_std.string.String* %slot_399 to i8*
+  %live_402 = alloca i1
+  store i1 false, i1* %live_402
+  %live_403 = bitcast i1* %live_402 to i8*
+  %slot_405 = alloca { i8*, i64 }
+  %slot_406 = bitcast { i8*, i64 }* %slot_405 to i8*
+  %slot_408 = alloca { i8*, i64 }
+  %slot_409 = bitcast { i8*, i64 }* %slot_408 to i8*
+  %live_425 = alloca i1
+  store i1 false, i1* %live_425
+  %live_426 = bitcast i1* %live_425 to i8*
+  %slot_429 = alloca { i8*, i64 }
+  %slot_430 = bitcast { i8*, i64 }* %slot_429 to i8*
   %slot_441 = alloca %hkl_std.string.String
   %slot_442 = bitcast %hkl_std.string.String* %slot_441 to i8*
-  %live_444 = alloca i1
-  store i1 false, i1* %live_444
-  %live_445 = bitcast i1* %live_444 to i8*
-  %slot_450 = alloca %hkl_std.string.String
-  %slot_451 = bitcast %hkl_std.string.String* %slot_450 to i8*
-  %live_453 = alloca i1
-  store i1 false, i1* %live_453
-  %live_454 = bitcast i1* %live_453 to i8*
-  %slot_456 = alloca { i8*, i64 }
-  %slot_457 = bitcast { i8*, i64 }* %slot_456 to i8*
-  %slot_459 = alloca { i8*, i64 }
-  %slot_460 = bitcast { i8*, i64 }* %slot_459 to i8*
-  %live_476 = alloca i1
-  store i1 false, i1* %live_476
-  %live_477 = bitcast i1* %live_476 to i8*
-  %slot_549 = alloca %hkl_std.string.String
-  %slot_550 = bitcast %hkl_std.string.String* %slot_549 to i8*
-  %slot_551 = alloca { i8*, i64 }
-  %slot_552 = bitcast { i8*, i64 }* %slot_551 to i8*
+  %slot_443 = alloca { i8*, i64 }
+  %slot_444 = bitcast { i8*, i64 }* %slot_443 to i8*
+  %slot_447 = alloca %hkl_std.string.String
+  %slot_448 = bitcast %hkl_std.string.String* %slot_447 to i8*
+  %live_450 = alloca i1
+  store i1 false, i1* %live_450
+  %live_451 = bitcast i1* %live_450 to i8*
+  %slot_456 = alloca %hkl_std.string.String
+  %slot_457 = bitcast %hkl_std.string.String* %slot_456 to i8*
+  %live_459 = alloca i1
+  store i1 false, i1* %live_459
+  %live_460 = bitcast i1* %live_459 to i8*
+  %slot_462 = alloca { i8*, i64 }
+  %slot_463 = bitcast { i8*, i64 }* %slot_462 to i8*
+  %slot_465 = alloca { i8*, i64 }
+  %slot_466 = bitcast { i8*, i64 }* %slot_465 to i8*
+  %live_482 = alloca i1
+  store i1 false, i1* %live_482
+  %live_483 = bitcast i1* %live_482 to i8*
   %slot_555 = alloca %hkl_std.string.String
   %slot_556 = bitcast %hkl_std.string.String* %slot_555 to i8*
-  %live_558 = alloca i1
-  store i1 false, i1* %live_558
-  %live_559 = bitcast i1* %live_558 to i8*
-  %slot_564 = alloca %hkl_std.string.String
-  %slot_565 = bitcast %hkl_std.string.String* %slot_564 to i8*
-  %live_567 = alloca i1
-  store i1 false, i1* %live_567
-  %live_568 = bitcast i1* %live_567 to i8*
-  %slot_570 = alloca { i8*, i64 }
-  %slot_571 = bitcast { i8*, i64 }* %slot_570 to i8*
-  %slot_573 = alloca { i8*, i64 }
-  %slot_574 = bitcast { i8*, i64 }* %slot_573 to i8*
-  %live_590 = alloca i1
-  store i1 false, i1* %live_590
-  %live_591 = bitcast i1* %live_590 to i8*
-  %slot_619 = alloca i64
-  %slot_620 = bitcast i64* %slot_619 to i8*
-  %slot_622 = alloca i64
-  %slot_623 = bitcast i64* %slot_622 to i8*
-  %slot_625 = alloca { i8*, i64 }
-  %slot_626 = bitcast { i8*, i64 }* %slot_625 to i8*
-  %slot_629 = alloca %hkl_std.string.String
-  %slot_630 = bitcast %hkl_std.string.String* %slot_629 to i8*
-  %live_632 = alloca i1
-  store i1 false, i1* %live_632
-  %live_633 = bitcast i1* %live_632 to i8*
-  %slot_638 = alloca %hkl_std.string.String
-  %slot_639 = bitcast %hkl_std.string.String* %slot_638 to i8*
-  %live_641 = alloca i1
-  store i1 false, i1* %live_641
-  %live_642 = bitcast i1* %live_641 to i8*
-  %slot_644 = alloca i1
-  %slot_645 = bitcast i1* %slot_644 to i8*
-  %slot_656 = alloca i64
-  %slot_657 = bitcast i64* %slot_656 to i8*
-  %slot_661 = alloca i64
-  %slot_662 = bitcast i64* %slot_661 to i8*
-  %slot_690 = alloca %hkl_std.string.String
-  %slot_691 = bitcast %hkl_std.string.String* %slot_690 to i8*
-  %slot_695 = alloca %hkl_std.string.String
-  %slot_696 = bitcast %hkl_std.string.String* %slot_695 to i8*
-  %slot_717 = alloca { i8*, i64 }
-  %slot_718 = bitcast { i8*, i64 }* %slot_717 to i8*
-  %slot_721 = alloca %hkl_std.string.String
-  %slot_722 = bitcast %hkl_std.string.String* %slot_721 to i8*
-  %live_724 = alloca i1
-  store i1 false, i1* %live_724
-  %live_725 = bitcast i1* %live_724 to i8*
-  %slot_730 = alloca %hkl_std.string.String
-  %slot_731 = bitcast %hkl_std.string.String* %slot_730 to i8*
-  %live_733 = alloca i1
-  store i1 false, i1* %live_733
-  %live_734 = bitcast i1* %live_733 to i8*
-  %slot_770 = alloca i64
-  %slot_771 = bitcast i64* %slot_770 to i8*
-  %slot_775 = alloca i64
-  %slot_776 = bitcast i64* %slot_775 to i8*
-  %slot_788 = alloca i1
-  %slot_789 = bitcast i1* %slot_788 to i8*
-  %slot_803 = alloca %hkl_std.string.String
-  %slot_804 = bitcast %hkl_std.string.String* %slot_803 to i8*
-  %slot_808 = alloca %hkl_std.string.String
-  %slot_809 = bitcast %hkl_std.string.String* %slot_808 to i8*
-  %slot_839 = alloca %hkl_hklc.load.Package
-  %slot_840 = bitcast %hkl_hklc.load.Package* %slot_839 to i8*
-  %live_842 = alloca i1
-  store i1 false, i1* %live_842
-  %live_843 = bitcast i1* %live_842 to i8*
-  %slot_856 = alloca i64
-  %slot_857 = bitcast i64* %slot_856 to i8*
-  %slot_873 = alloca { i8*, i64 }
-  %slot_874 = bitcast { i8*, i64 }* %slot_873 to i8*
-  %slot_877 = alloca %hkl_std.string.String
-  %slot_878 = bitcast %hkl_std.string.String* %slot_877 to i8*
-  %live_880 = alloca i1
-  store i1 false, i1* %live_880
-  %live_881 = bitcast i1* %live_880 to i8*
-  %slot_886 = alloca %hkl_std.string.String
-  %slot_887 = bitcast %hkl_std.string.String* %slot_886 to i8*
-  %live_889 = alloca i1
-  store i1 false, i1* %live_889
-  %live_890 = bitcast i1* %live_889 to i8*
-  %slot_897 = alloca i64
-  %slot_898 = bitcast i64* %slot_897 to i8*
-  %slot_907 = alloca { i8*, i64 }
-  %slot_908 = bitcast { i8*, i64 }* %slot_907 to i8*
-  %slot_910 = alloca { i8*, i64 }
-  %slot_911 = bitcast { i8*, i64 }* %slot_910 to i8*
-  %slot_914 = alloca %hkl_std.string.String
-  %slot_915 = bitcast %hkl_std.string.String* %slot_914 to i8*
-  %live_917 = alloca i1
-  store i1 false, i1* %live_917
-  %live_918 = bitcast i1* %live_917 to i8*
-  %slot_923 = alloca %hkl_std.string.String
-  %slot_924 = bitcast %hkl_std.string.String* %slot_923 to i8*
-  %live_926 = alloca i1
-  store i1 false, i1* %live_926
-  %live_927 = bitcast i1* %live_926 to i8*
-  %slot_953 = alloca i64
-  %slot_954 = bitcast i64* %slot_953 to i8*
-  %slot_958 = alloca i64
-  %slot_959 = bitcast i64* %slot_958 to i8*
-  %slot_969 = alloca { i8*, i64 }
-  %slot_970 = bitcast { i8*, i64 }* %slot_969 to i8*
-  %slot_978 = alloca { i8*, i64 }
-  %slot_979 = bitcast { i8*, i64 }* %slot_978 to i8*
-  %slot_982 = alloca %hkl_std.string.String
-  %slot_983 = bitcast %hkl_std.string.String* %slot_982 to i8*
-  %live_985 = alloca i1
-  store i1 false, i1* %live_985
-  %live_986 = bitcast i1* %live_985 to i8*
-  %slot_991 = alloca %hkl_std.string.String
-  %slot_992 = bitcast %hkl_std.string.String* %slot_991 to i8*
-  %live_994 = alloca i1
-  store i1 false, i1* %live_994
-  %live_995 = bitcast i1* %live_994 to i8*
-  %slot_1020 = alloca { i8*, i64 }
-  %slot_1021 = bitcast { i8*, i64 }* %slot_1020 to i8*
-  %slot_1024 = alloca { i8*, i64 }
-  %slot_1025 = bitcast { i8*, i64 }* %slot_1024 to i8*
-  %slot_1028 = alloca %hkl_std.string.String
-  %slot_1029 = bitcast %hkl_std.string.String* %slot_1028 to i8*
-  %live_1031 = alloca i1
-  store i1 false, i1* %live_1031
-  %live_1032 = bitcast i1* %live_1031 to i8*
-  %slot_1037 = alloca %hkl_std.string.String
-  %slot_1038 = bitcast %hkl_std.string.String* %slot_1037 to i8*
-  %live_1040 = alloca i1
-  store i1 false, i1* %live_1040
-  %live_1041 = bitcast i1* %live_1040 to i8*
-  %slot_1045 = alloca { i8*, i64 }
-  %slot_1046 = bitcast { i8*, i64 }* %slot_1045 to i8*
-  %slot_1049 = alloca %hkl_std.string.String
-  %slot_1050 = bitcast %hkl_std.string.String* %slot_1049 to i8*
-  %live_1052 = alloca i1
-  store i1 false, i1* %live_1052
-  %live_1053 = bitcast i1* %live_1052 to i8*
-  %slot_1058 = alloca %hkl_std.string.String
-  %slot_1059 = bitcast %hkl_std.string.String* %slot_1058 to i8*
-  %live_1061 = alloca i1
-  store i1 false, i1* %live_1061
-  %live_1062 = bitcast i1* %live_1061 to i8*
-  %slot_1067 = alloca i64
-  %slot_1068 = bitcast i64* %slot_1067 to i8*
-  %slot_1073 = alloca i1
-  %slot_1074 = bitcast i1* %slot_1073 to i8*
-  %slot_1079 = alloca { i8*, i64 }
-  %slot_1080 = bitcast { i8*, i64 }* %slot_1079 to i8*
-  %slot_1083 = alloca { i8*, i64 }
-  %slot_1084 = bitcast { i8*, i64 }* %slot_1083 to i8*
-  %slot_1087 = alloca i1
-  %slot_1088 = bitcast i1* %slot_1087 to i8*
-  %slot_1099 = alloca { i8*, i64 }
-  %slot_1100 = bitcast { i8*, i64 }* %slot_1099 to i8*
-  %slot_1104 = alloca { i8*, i64 }
-  %slot_1105 = bitcast { i8*, i64 }* %slot_1104 to i8*
-  %slot_1108 = alloca i64
-  %slot_1109 = bitcast i64* %slot_1108 to i8*
+  %slot_557 = alloca { i8*, i64 }
+  %slot_558 = bitcast { i8*, i64 }* %slot_557 to i8*
+  %slot_561 = alloca %hkl_std.string.String
+  %slot_562 = bitcast %hkl_std.string.String* %slot_561 to i8*
+  %live_564 = alloca i1
+  store i1 false, i1* %live_564
+  %live_565 = bitcast i1* %live_564 to i8*
+  %slot_570 = alloca %hkl_std.string.String
+  %slot_571 = bitcast %hkl_std.string.String* %slot_570 to i8*
+  %live_573 = alloca i1
+  store i1 false, i1* %live_573
+  %live_574 = bitcast i1* %live_573 to i8*
+  %slot_576 = alloca { i8*, i64 }
+  %slot_577 = bitcast { i8*, i64 }* %slot_576 to i8*
+  %slot_579 = alloca { i8*, i64 }
+  %slot_580 = bitcast { i8*, i64 }* %slot_579 to i8*
+  %live_596 = alloca i1
+  store i1 false, i1* %live_596
+  %live_597 = bitcast i1* %live_596 to i8*
+  %slot_625 = alloca i64
+  %slot_626 = bitcast i64* %slot_625 to i8*
+  %slot_628 = alloca i64
+  %slot_629 = bitcast i64* %slot_628 to i8*
+  %slot_631 = alloca { i8*, i64 }
+  %slot_632 = bitcast { i8*, i64 }* %slot_631 to i8*
+  %slot_635 = alloca %hkl_std.string.String
+  %slot_636 = bitcast %hkl_std.string.String* %slot_635 to i8*
+  %live_638 = alloca i1
+  store i1 false, i1* %live_638
+  %live_639 = bitcast i1* %live_638 to i8*
+  %slot_644 = alloca %hkl_std.string.String
+  %slot_645 = bitcast %hkl_std.string.String* %slot_644 to i8*
+  %live_647 = alloca i1
+  store i1 false, i1* %live_647
+  %live_648 = bitcast i1* %live_647 to i8*
+  %slot_650 = alloca i1
+  %slot_651 = bitcast i1* %slot_650 to i8*
+  %slot_662 = alloca i64
+  %slot_663 = bitcast i64* %slot_662 to i8*
+  %slot_667 = alloca i64
+  %slot_668 = bitcast i64* %slot_667 to i8*
+  %slot_696 = alloca %hkl_std.string.String
+  %slot_697 = bitcast %hkl_std.string.String* %slot_696 to i8*
+  %slot_701 = alloca %hkl_std.string.String
+  %slot_702 = bitcast %hkl_std.string.String* %slot_701 to i8*
+  %slot_723 = alloca { i8*, i64 }
+  %slot_724 = bitcast { i8*, i64 }* %slot_723 to i8*
+  %slot_727 = alloca %hkl_std.string.String
+  %slot_728 = bitcast %hkl_std.string.String* %slot_727 to i8*
+  %live_730 = alloca i1
+  store i1 false, i1* %live_730
+  %live_731 = bitcast i1* %live_730 to i8*
+  %slot_736 = alloca %hkl_std.string.String
+  %slot_737 = bitcast %hkl_std.string.String* %slot_736 to i8*
+  %live_739 = alloca i1
+  store i1 false, i1* %live_739
+  %live_740 = bitcast i1* %live_739 to i8*
+  %slot_776 = alloca i64
+  %slot_777 = bitcast i64* %slot_776 to i8*
+  %slot_781 = alloca i64
+  %slot_782 = bitcast i64* %slot_781 to i8*
+  %slot_794 = alloca i1
+  %slot_795 = bitcast i1* %slot_794 to i8*
+  %slot_809 = alloca %hkl_std.string.String
+  %slot_810 = bitcast %hkl_std.string.String* %slot_809 to i8*
+  %slot_814 = alloca %hkl_std.string.String
+  %slot_815 = bitcast %hkl_std.string.String* %slot_814 to i8*
+  %slot_845 = alloca %hkl_hklc.load.Package
+  %slot_846 = bitcast %hkl_hklc.load.Package* %slot_845 to i8*
+  %live_848 = alloca i1
+  store i1 false, i1* %live_848
+  %live_849 = bitcast i1* %live_848 to i8*
+  %slot_862 = alloca i64
+  %slot_863 = bitcast i64* %slot_862 to i8*
+  %slot_879 = alloca { i8*, i64 }
+  %slot_880 = bitcast { i8*, i64 }* %slot_879 to i8*
+  %slot_883 = alloca %hkl_std.string.String
+  %slot_884 = bitcast %hkl_std.string.String* %slot_883 to i8*
+  %live_886 = alloca i1
+  store i1 false, i1* %live_886
+  %live_887 = bitcast i1* %live_886 to i8*
+  %slot_892 = alloca %hkl_std.string.String
+  %slot_893 = bitcast %hkl_std.string.String* %slot_892 to i8*
+  %live_895 = alloca i1
+  store i1 false, i1* %live_895
+  %live_896 = bitcast i1* %live_895 to i8*
+  %slot_903 = alloca i64
+  %slot_904 = bitcast i64* %slot_903 to i8*
+  %slot_913 = alloca { i8*, i64 }
+  %slot_914 = bitcast { i8*, i64 }* %slot_913 to i8*
+  %slot_916 = alloca { i8*, i64 }
+  %slot_917 = bitcast { i8*, i64 }* %slot_916 to i8*
+  %slot_920 = alloca %hkl_std.string.String
+  %slot_921 = bitcast %hkl_std.string.String* %slot_920 to i8*
+  %live_923 = alloca i1
+  store i1 false, i1* %live_923
+  %live_924 = bitcast i1* %live_923 to i8*
+  %slot_929 = alloca %hkl_std.string.String
+  %slot_930 = bitcast %hkl_std.string.String* %slot_929 to i8*
+  %live_932 = alloca i1
+  store i1 false, i1* %live_932
+  %live_933 = bitcast i1* %live_932 to i8*
+  %slot_959 = alloca i64
+  %slot_960 = bitcast i64* %slot_959 to i8*
+  %slot_964 = alloca i64
+  %slot_965 = bitcast i64* %slot_964 to i8*
+  %slot_975 = alloca { i8*, i64 }
+  %slot_976 = bitcast { i8*, i64 }* %slot_975 to i8*
+  %slot_984 = alloca { i8*, i64 }
+  %slot_985 = bitcast { i8*, i64 }* %slot_984 to i8*
+  %slot_988 = alloca %hkl_std.string.String
+  %slot_989 = bitcast %hkl_std.string.String* %slot_988 to i8*
+  %live_991 = alloca i1
+  store i1 false, i1* %live_991
+  %live_992 = bitcast i1* %live_991 to i8*
+  %slot_997 = alloca %hkl_std.string.String
+  %slot_998 = bitcast %hkl_std.string.String* %slot_997 to i8*
+  %live_1000 = alloca i1
+  store i1 false, i1* %live_1000
+  %live_1001 = bitcast i1* %live_1000 to i8*
+  %slot_1026 = alloca { i8*, i64 }
+  %slot_1027 = bitcast { i8*, i64 }* %slot_1026 to i8*
+  %slot_1030 = alloca { i8*, i64 }
+  %slot_1031 = bitcast { i8*, i64 }* %slot_1030 to i8*
+  %slot_1034 = alloca %hkl_std.string.String
+  %slot_1035 = bitcast %hkl_std.string.String* %slot_1034 to i8*
+  %live_1037 = alloca i1
+  store i1 false, i1* %live_1037
+  %live_1038 = bitcast i1* %live_1037 to i8*
+  %slot_1043 = alloca %hkl_std.string.String
+  %slot_1044 = bitcast %hkl_std.string.String* %slot_1043 to i8*
+  %live_1046 = alloca i1
+  store i1 false, i1* %live_1046
+  %live_1047 = bitcast i1* %live_1046 to i8*
+  %slot_1051 = alloca { i8*, i64 }
+  %slot_1052 = bitcast { i8*, i64 }* %slot_1051 to i8*
+  %slot_1055 = alloca %hkl_std.string.String
+  %slot_1056 = bitcast %hkl_std.string.String* %slot_1055 to i8*
+  %live_1058 = alloca i1
+  store i1 false, i1* %live_1058
+  %live_1059 = bitcast i1* %live_1058 to i8*
+  %slot_1064 = alloca %hkl_std.string.String
+  %slot_1065 = bitcast %hkl_std.string.String* %slot_1064 to i8*
+  %live_1067 = alloca i1
+  store i1 false, i1* %live_1067
+  %live_1068 = bitcast i1* %live_1067 to i8*
+  %slot_1073 = alloca i64
+  %slot_1074 = bitcast i64* %slot_1073 to i8*
+  %slot_1079 = alloca i1
+  %slot_1080 = bitcast i1* %slot_1079 to i8*
+  %slot_1085 = alloca { i8*, i64 }
+  %slot_1086 = bitcast { i8*, i64 }* %slot_1085 to i8*
+  %slot_1089 = alloca { i8*, i64 }
+  %slot_1090 = bitcast { i8*, i64 }* %slot_1089 to i8*
+  %slot_1093 = alloca i1
+  %slot_1094 = bitcast i1* %slot_1093 to i8*
+  %slot_1105 = alloca { i8*, i64 }
+  %slot_1106 = bitcast { i8*, i64 }* %slot_1105 to i8*
+  %slot_1110 = alloca { i8*, i64 }
+  %slot_1111 = bitcast { i8*, i64 }* %slot_1110 to i8*
   %slot_1114 = alloca i64
   %slot_1115 = bitcast i64* %slot_1114 to i8*
-  %slot_1135 = alloca { i8*, i64 }
-  %slot_1136 = bitcast { i8*, i64 }* %slot_1135 to i8*
-  %slot_1139 = alloca %hkl_std.string.String
-  %slot_1140 = bitcast %hkl_std.string.String* %slot_1139 to i8*
-  %live_1142 = alloca i1
-  store i1 false, i1* %live_1142
-  %live_1143 = bitcast i1* %live_1142 to i8*
-  %slot_1148 = alloca %hkl_std.string.String
-  %slot_1149 = bitcast %hkl_std.string.String* %slot_1148 to i8*
-  %live_1151 = alloca i1
-  store i1 false, i1* %live_1151
-  %live_1152 = bitcast i1* %live_1151 to i8*
-  %slot_1174 = alloca { i8*, i64 }
-  %slot_1175 = bitcast { i8*, i64 }* %slot_1174 to i8*
-  %slot_1178 = alloca i1
-  %slot_1179 = bitcast i1* %slot_1178 to i8*
-  %slot_1187 = alloca %hkl_std.string.String
-  %slot_1188 = bitcast %hkl_std.string.String* %slot_1187 to i8*
-  %slot_1189 = alloca { i8*, i64 }
-  %slot_1190 = bitcast { i8*, i64 }* %slot_1189 to i8*
+  %slot_1120 = alloca i64
+  %slot_1121 = bitcast i64* %slot_1120 to i8*
+  %slot_1141 = alloca { i8*, i64 }
+  %slot_1142 = bitcast { i8*, i64 }* %slot_1141 to i8*
+  %slot_1145 = alloca %hkl_std.string.String
+  %slot_1146 = bitcast %hkl_std.string.String* %slot_1145 to i8*
+  %live_1148 = alloca i1
+  store i1 false, i1* %live_1148
+  %live_1149 = bitcast i1* %live_1148 to i8*
+  %slot_1154 = alloca %hkl_std.string.String
+  %slot_1155 = bitcast %hkl_std.string.String* %slot_1154 to i8*
+  %live_1157 = alloca i1
+  store i1 false, i1* %live_1157
+  %live_1158 = bitcast i1* %live_1157 to i8*
+  %slot_1180 = alloca { i8*, i64 }
+  %slot_1181 = bitcast { i8*, i64 }* %slot_1180 to i8*
+  %slot_1184 = alloca i1
+  %slot_1185 = bitcast i1* %slot_1184 to i8*
   %slot_1193 = alloca %hkl_std.string.String
   %slot_1194 = bitcast %hkl_std.string.String* %slot_1193 to i8*
-  %live_1196 = alloca i1
-  store i1 false, i1* %live_1196
-  %live_1197 = bitcast i1* %live_1196 to i8*
-  %slot_1202 = alloca %hkl_std.string.String
-  %slot_1203 = bitcast %hkl_std.string.String* %slot_1202 to i8*
-  %live_1205 = alloca i1
-  store i1 false, i1* %live_1205
-  %live_1206 = bitcast i1* %live_1205 to i8*
-  %slot_1208 = alloca { i8*, i64 }
-  %slot_1209 = bitcast { i8*, i64 }* %slot_1208 to i8*
-  %slot_1211 = alloca { i8*, i64 }
-  %slot_1212 = bitcast { i8*, i64 }* %slot_1211 to i8*
+  %slot_1195 = alloca { i8*, i64 }
+  %slot_1196 = bitcast { i8*, i64 }* %slot_1195 to i8*
+  %slot_1199 = alloca %hkl_std.string.String
+  %slot_1200 = bitcast %hkl_std.string.String* %slot_1199 to i8*
+  %live_1202 = alloca i1
+  store i1 false, i1* %live_1202
+  %live_1203 = bitcast i1* %live_1202 to i8*
+  %slot_1208 = alloca %hkl_std.string.String
+  %slot_1209 = bitcast %hkl_std.string.String* %slot_1208 to i8*
+  %live_1211 = alloca i1
+  store i1 false, i1* %live_1211
+  %live_1212 = bitcast i1* %live_1211 to i8*
   %slot_1214 = alloca { i8*, i64 }
   %slot_1215 = bitcast { i8*, i64 }* %slot_1214 to i8*
-  %live_1231 = alloca i1
-  store i1 false, i1* %live_1231
-  %live_1232 = bitcast i1* %live_1231 to i8*
-  %slot_1301 = alloca { i8*, i64 }
-  %slot_1302 = bitcast { i8*, i64 }* %slot_1301 to i8*
-  %slot_1305 = alloca %hkl_std.string.String
-  %slot_1306 = bitcast %hkl_std.string.String* %slot_1305 to i8*
-  %live_1308 = alloca i1
-  store i1 false, i1* %live_1308
-  %live_1309 = bitcast i1* %live_1308 to i8*
-  %slot_1312 = alloca { i8*, i64 }
-  %slot_1313 = bitcast { i8*, i64 }* %slot_1312 to i8*
-  %slot_1325 = alloca { i8*, i64 }
-  %slot_1326 = bitcast { i8*, i64 }* %slot_1325 to i8*
-  %slot_1329 = alloca %hkl_std.string.String
-  %slot_1330 = bitcast %hkl_std.string.String* %slot_1329 to i8*
-  %live_1332 = alloca i1
-  store i1 false, i1* %live_1332
-  %live_1333 = bitcast i1* %live_1332 to i8*
-  %slot_1356 = alloca { i8*, i64 }
-  %slot_1357 = bitcast { i8*, i64 }* %slot_1356 to i8*
-  %slot_1360 = alloca %hkl_std.string.String
-  %slot_1361 = bitcast %hkl_std.string.String* %slot_1360 to i8*
-  %live_1363 = alloca i1
-  store i1 false, i1* %live_1363
-  %live_1364 = bitcast i1* %live_1363 to i8*
+  %slot_1217 = alloca { i8*, i64 }
+  %slot_1218 = bitcast { i8*, i64 }* %slot_1217 to i8*
+  %slot_1220 = alloca { i8*, i64 }
+  %slot_1221 = bitcast { i8*, i64 }* %slot_1220 to i8*
+  %live_1237 = alloca i1
+  store i1 false, i1* %live_1237
+  %live_1238 = bitcast i1* %live_1237 to i8*
+  %slot_1307 = alloca { i8*, i64 }
+  %slot_1308 = bitcast { i8*, i64 }* %slot_1307 to i8*
+  %slot_1311 = alloca %hkl_std.string.String
+  %slot_1312 = bitcast %hkl_std.string.String* %slot_1311 to i8*
+  %live_1314 = alloca i1
+  store i1 false, i1* %live_1314
+  %live_1315 = bitcast i1* %live_1314 to i8*
+  %slot_1318 = alloca { i8*, i64 }
+  %slot_1319 = bitcast { i8*, i64 }* %slot_1318 to i8*
+  %slot_1331 = alloca { i8*, i64 }
+  %slot_1332 = bitcast { i8*, i64 }* %slot_1331 to i8*
+  %slot_1335 = alloca %hkl_std.string.String
+  %slot_1336 = bitcast %hkl_std.string.String* %slot_1335 to i8*
+  %live_1338 = alloca i1
+  store i1 false, i1* %live_1338
+  %live_1339 = bitcast i1* %live_1338 to i8*
+  %slot_1362 = alloca { i8*, i64 }
+  %slot_1363 = bitcast { i8*, i64 }* %slot_1362 to i8*
+  %slot_1366 = alloca %hkl_std.string.String
+  %slot_1367 = bitcast %hkl_std.string.String* %slot_1366 to i8*
+  %live_1369 = alloca i1
+  store i1 false, i1* %live_1369
+  %live_1370 = bitcast i1* %live_1369 to i8*
   %t_4 = bitcast i8* %slot_3 to i8**
   store i8* %arg_1, i8** %t_4
   %t_8 = bitcast i8* %slot_7 to i64*
@@ -712557,1760 +712959,1764 @@ entry:
   store i8* %arg_21, i8** %t_24
   %t_28 = bitcast i8* %slot_27 to i8**
   store i8* %arg_25, i8** %t_28
-  %t_31 = bitcast i8* %slot_30 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_31
-  %t_32 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_30)
-  %t_35 = bitcast i8* %slot_34 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_32, %hkl_std.string.String* %t_35
-  %t_38 = bitcast i8* %live_37 to i1*
-  store i1 true, i1* %t_38
-  %t_39 = bitcast i8* %live_37 to i1*
-  store i1 false, i1* %t_39
-  %t_40 = bitcast i8* %slot_34 to %hkl_std.string.String*
-  %t_41 = load %hkl_std.string.String, %hkl_std.string.String* %t_40
-  %t_44 = bitcast i8* %slot_43 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_41, %hkl_std.string.String* %t_44
-  %t_47 = bitcast i8* %live_46 to i1*
-  store i1 true, i1* %t_47
-  %t_48 = bitcast i8* %slot_3 to i8**
-  %t_49 = load i8*, i8** %t_48
-  %t_50 = call i64 @hkl_m_std.list.List__std.string.String_len(i8* %t_49)
-  %t_53 = bitcast i8* %slot_52 to i64*
-  store i64 %t_50, i64* %t_53
-  %t_54 = bitcast i8* %slot_52 to i64*
-  %t_55 = load i64, i64* %t_54
-  %t_58 = bitcast i8* %slot_57 to i64*
-  store i64 0, i64* %t_58
-  br label %for_59
-for_59:
-  %t_63 = bitcast i8* %slot_57 to i64*
-  %t_64 = load i64, i64* %t_63
-  %t_65 = icmp slt i64 %t_64, %t_55
-  br i1 %t_65, label %body_60, label %end_62
-body_60:
-  %t_66 = bitcast i8* %slot_57 to i64*
-  %t_67 = load i64, i64* %t_66
-  %t_68 = icmp sgt i64 %t_67, 0
-  br i1 %t_68, label %then_69, label %end_71
-then_69:
-  %t_74 = bitcast i8* %slot_73 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([3 x i8]* @.str.7119adb50b1303c1 to i8*), i64 2 }, { i8*, i64 }* %t_74
-  call void @hkl_m_std.string.String_push_str(i8* %slot_43, i8* %slot_73)
-  br label %end_71
-end_71:
-  %t_75 = bitcast i8* %slot_3 to i8**
-  %t_76 = load i8*, i8** %t_75
-  %t_77 = bitcast i8* %slot_57 to i64*
-  %t_78 = load i64, i64* %t_77
-  %t_79 = call i8* @hkl_m_std.list.List__std.string.String_at(i8* %t_76, i64 %t_78)
-  %t_80 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_79)
-  %t_83 = bitcast i8* %slot_82 to { i8*, i64 }*
-  store { i8*, i64 } %t_80, { i8*, i64 }* %t_83
-  call void @hkl_m_std.string.String_push_str(i8* %slot_43, i8* %slot_82)
-  br label %step_61
-step_61:
-  %t_84 = bitcast i8* %slot_57 to i64*
-  %t_85 = load i64, i64* %t_84
-  %t_86 = add i64 %t_85, 1
-  %t_87 = bitcast i8* %slot_57 to i64*
-  store i64 %t_86, i64* %t_87
-  br label %for_59
-end_62:
-  %t_88 = bitcast i8* %slot_3 to i8**
-  %t_89 = load i8*, i8** %t_88
-  %t_90 = call i8* @hkl_m_std.list.List__std.string.String_at(i8* %t_89, i64 0)
-  %t_93 = bitcast i8* %slot_92 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([4 x i8]* @.str.c4820a37e2cbf156 to i8*), i64 3 }, { i8*, i64 }* %t_93
-  %t_94 = call i1 @hkl_m_std.string.String_equals(i8* %t_90, i8* %slot_92)
-  %t_97 = bitcast i8* %slot_96 to i1*
-  store i1 %t_94, i1* %t_97
-  %t_98 = bitcast i8* %slot_96 to i1*
-  %t_99 = load i1, i1* %t_98
-  br i1 %t_99, label %then_100, label %end_102
-then_100:
-  %t_105 = bitcast i8* %slot_104 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_105
-  %t_106 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_104)
-  %t_109 = bitcast i8* %slot_108 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_106, %hkl_std.string.String* %t_109
-  %t_112 = bitcast i8* %live_111 to i1*
-  store i1 true, i1* %t_112
-  %t_113 = bitcast i8* %live_111 to i1*
-  store i1 false, i1* %t_113
-  %t_114 = bitcast i8* %slot_108 to %hkl_std.string.String*
-  %t_115 = load %hkl_std.string.String, %hkl_std.string.String* %t_114
-  %t_118 = bitcast i8* %slot_117 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_115, %hkl_std.string.String* %t_118
-  %t_121 = bitcast i8* %live_120 to i1*
-  store i1 true, i1* %t_121
-  %t_122 = bitcast i8* %slot_3 to i8**
-  %t_123 = load i8*, i8** %t_122
-  %t_124 = call i64 @hkl_m_std.list.List__std.string.String_len(i8* %t_123)
-  %t_127 = bitcast i8* %slot_126 to i64*
-  store i64 %t_124, i64* %t_127
-  %t_128 = bitcast i8* %slot_126 to i64*
-  %t_129 = load i64, i64* %t_128
-  %t_132 = bitcast i8* %slot_131 to i64*
-  store i64 1, i64* %t_132
-  br label %for_133
-for_133:
-  %t_137 = bitcast i8* %slot_131 to i64*
-  %t_138 = load i64, i64* %t_137
-  %t_139 = icmp slt i64 %t_138, %t_129
-  br i1 %t_139, label %body_134, label %end_136
-body_134:
-  %t_140 = bitcast i8* %slot_131 to i64*
-  %t_141 = load i64, i64* %t_140
-  %t_142 = icmp sgt i64 %t_141, 1
-  br i1 %t_142, label %then_143, label %end_145
-then_143:
-  %t_148 = bitcast i8* %slot_147 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([2 x i8]* @.str.9db8ff02b8eab465 to i8*), i64 1 }, { i8*, i64 }* %t_148
-  call void @hkl_m_std.string.String_push_str(i8* %slot_117, i8* %slot_147)
-  br label %end_145
-end_145:
-  %t_149 = bitcast i8* %slot_3 to i8**
-  %t_150 = load i8*, i8** %t_149
-  %t_151 = bitcast i8* %slot_131 to i64*
-  %t_152 = load i64, i64* %t_151
-  %t_153 = call i8* @hkl_m_std.list.List__std.string.String_at(i8* %t_150, i64 %t_152)
-  %t_154 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_153)
-  %t_157 = bitcast i8* %slot_156 to { i8*, i64 }*
-  store { i8*, i64 } %t_154, { i8*, i64 }* %t_157
-  call void @hkl_m_std.string.String_push_str(i8* %slot_117, i8* %slot_156)
-  br label %step_135
-step_135:
-  %t_158 = bitcast i8* %slot_131 to i64*
-  %t_159 = load i64, i64* %t_158
-  %t_160 = add i64 %t_159, 1
-  %t_161 = bitcast i8* %slot_131 to i64*
-  store i64 %t_160, i64* %t_161
-  br label %for_133
-end_136:
-  %t_164 = bitcast i8* %slot_163 to i64*
-  store i64 0, i64* %t_164
-  br label %for_165
-for_165:
-  %t_169 = bitcast i8* %slot_163 to i64*
-  %t_170 = load i64, i64* %t_169
-  %t_171 = icmp slt i64 %t_170, 26
-  br i1 %t_171, label %body_166, label %end_168
-body_166:
-  %t_172 = call i64 @hkl_m_std.string.String_len(i8* %slot_117)
-  %t_175 = bitcast i8* %slot_174 to i64*
-  store i64 %t_172, i64* %t_175
-  %t_176 = bitcast i8* %slot_174 to i64*
-  %t_177 = load i64, i64* %t_176
-  %t_178 = icmp sgt i64 %t_177, 0
-  %t_181 = bitcast i8* %slot_180 to i1*
-  store i1 %t_178, i1* %t_181
-  br i1 %t_178, label %rhs_182, label %end_183
-rhs_182:
-  %t_184 = bitcast i8* %slot_163 to i64*
-  %t_185 = load i64, i64* %t_184
-  %t_186 = call { i8*, i64 } @hkl_f_hklc.load.std_name(i64 %t_185)
-  %t_189 = bitcast i8* %slot_188 to { i8*, i64 }*
-  store { i8*, i64 } %t_186, { i8*, i64 }* %t_189
-  %t_190 = call i1 @hkl_m_std.string.String_equals(i8* %slot_117, i8* %slot_188)
-  %t_193 = bitcast i8* %slot_192 to i1*
-  store i1 %t_190, i1* %t_193
-  %t_194 = bitcast i8* %slot_192 to i1*
-  %t_195 = load i1, i1* %t_194
-  %t_196 = bitcast i8* %slot_180 to i1*
-  store i1 %t_195, i1* %t_196
-  br label %end_183
-end_183:
-  %t_197 = bitcast i8* %slot_180 to i1*
-  %t_198 = load i1, i1* %t_197
-  br i1 %t_198, label %then_199, label %end_201
-then_199:
-  %t_202 = bitcast i8* %slot_27 to i8**
-  %t_203 = load i8*, i8** %t_202
-  %t_208 = bitcast i8* %slot_207 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_208
-  %t_209 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_207)
-  %t_212 = bitcast i8* %slot_211 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_209, %hkl_std.string.String* %t_212
-  %t_215 = bitcast i8* %live_214 to i1*
-  store i1 true, i1* %t_215
-  %t_216 = bitcast i8* %live_214 to i1*
-  store i1 false, i1* %t_216
-  %t_217 = bitcast i8* %slot_211 to %hkl_std.string.String*
-  %t_218 = load %hkl_std.string.String, %hkl_std.string.String* %t_217
-  %t_221 = bitcast i8* %slot_220 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_218, %hkl_std.string.String* %t_221
-  %t_224 = bitcast i8* %live_223 to i1*
-  store i1 true, i1* %t_224
-  %t_227 = bitcast i8* %slot_226 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([5 x i8]* @.str.45f5fc1ffd71ae54 to i8*), i64 4 }, { i8*, i64 }* %t_227
-  call void @hkl_m_std.string.String_push_str(i8* %slot_220, i8* %slot_226)
-  call void @hkl_m_std.string.String_show(i8* %slot_117, i8* %slot_220)
-  %t_228 = bitcast i8* %slot_220 to %hkl_std.string.String*
-  %t_229 = load %hkl_std.string.String, %hkl_std.string.String* %t_228
-  %t_230 = bitcast i8* %slot_205 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_229, %hkl_std.string.String* %t_230
-  %t_231 = bitcast i8* %live_223 to i1*
-  store i1 false, i1* %t_231
-  %t_232 = bitcast i8* %live_223 to i1*
-  %t_233 = load i1, i1* %t_232
-  br i1 %t_233, label %then_234, label %end_235
-then_234:
-  call void @hkl_drop_std.string.String(i8* %slot_220)
-  %t_236 = bitcast i8* %live_223 to i1*
-  store i1 false, i1* %t_236
-  br label %end_235
-end_235:
-  %t_237 = bitcast i8* %live_214 to i1*
-  %t_238 = load i1, i1* %t_237
-  br i1 %t_238, label %then_239, label %end_240
-then_239:
-  call void @hkl_drop_std.string.String(i8* %slot_211)
-  %t_241 = bitcast i8* %live_214 to i1*
-  store i1 false, i1* %t_241
-  br label %end_240
-end_240:
-  %t_244 = bitcast i8* %live_243 to i1*
-  store i1 true, i1* %t_244
-  %t_245 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_205)
-  %t_248 = bitcast i8* %slot_247 to { i8*, i64 }*
-  store { i8*, i64 } %t_245, { i8*, i64 }* %t_248
-  call void @hkl_m_std.string.String_push_str(i8* %t_203, i8* %slot_247)
-  %t_249 = bitcast i8* %live_243 to i1*
-  %t_250 = load i1, i1* %t_249
-  br i1 %t_250, label %then_251, label %end_252
-then_251:
-  call void @hkl_drop_std.string.String(i8* %slot_205)
-  %t_253 = bitcast i8* %live_243 to i1*
-  store i1 false, i1* %t_253
-  br label %end_252
-end_252:
-  %t_254 = bitcast i8* %slot_23 to i8**
-  %t_255 = load i8*, i8** %t_254
-  %t_256 = bitcast i8* %slot_27 to i8**
-  %t_257 = load i8*, i8** %t_256
-  %t_258 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_257)
-  %t_261 = bitcast i8* %slot_260 to { i8*, i64 }*
-  store { i8*, i64 } %t_258, { i8*, i64 }* %t_261
-  %t_262 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_117)
+  %t_32 = bitcast i8* %slot_31 to i8**
+  store i8* %arg_29, i8** %t_32
+  %t_35 = bitcast i8* %slot_34 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_35
+  %t_36 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_34)
+  %t_39 = bitcast i8* %slot_38 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_36, %hkl_std.string.String* %t_39
+  %t_42 = bitcast i8* %live_41 to i1*
+  store i1 true, i1* %t_42
+  %t_43 = bitcast i8* %live_41 to i1*
+  store i1 false, i1* %t_43
+  %t_44 = bitcast i8* %slot_38 to %hkl_std.string.String*
+  %t_45 = load %hkl_std.string.String, %hkl_std.string.String* %t_44
+  %t_48 = bitcast i8* %slot_47 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_45, %hkl_std.string.String* %t_48
+  %t_51 = bitcast i8* %live_50 to i1*
+  store i1 true, i1* %t_51
+  %t_52 = bitcast i8* %slot_3 to i8**
+  %t_53 = load i8*, i8** %t_52
+  %t_54 = call i64 @hkl_m_std.list.List__std.string.String_len(i8* %t_53)
+  %t_57 = bitcast i8* %slot_56 to i64*
+  store i64 %t_54, i64* %t_57
+  %t_58 = bitcast i8* %slot_56 to i64*
+  %t_59 = load i64, i64* %t_58
+  %t_62 = bitcast i8* %slot_61 to i64*
+  store i64 0, i64* %t_62
+  br label %for_63
+for_63:
+  %t_67 = bitcast i8* %slot_61 to i64*
+  %t_68 = load i64, i64* %t_67
+  %t_69 = icmp slt i64 %t_68, %t_59
+  br i1 %t_69, label %body_64, label %end_66
+body_64:
+  %t_70 = bitcast i8* %slot_61 to i64*
+  %t_71 = load i64, i64* %t_70
+  %t_72 = icmp sgt i64 %t_71, 0
+  br i1 %t_72, label %then_73, label %end_75
+then_73:
+  %t_78 = bitcast i8* %slot_77 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([3 x i8]* @.str.7119adb50b1303c1 to i8*), i64 2 }, { i8*, i64 }* %t_78
+  call void @hkl_m_std.string.String_push_str(i8* %slot_47, i8* %slot_77)
+  br label %end_75
+end_75:
+  %t_79 = bitcast i8* %slot_3 to i8**
+  %t_80 = load i8*, i8** %t_79
+  %t_81 = bitcast i8* %slot_61 to i64*
+  %t_82 = load i64, i64* %t_81
+  %t_83 = call i8* @hkl_m_std.list.List__std.string.String_at(i8* %t_80, i64 %t_82)
+  %t_84 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_83)
+  %t_87 = bitcast i8* %slot_86 to { i8*, i64 }*
+  store { i8*, i64 } %t_84, { i8*, i64 }* %t_87
+  call void @hkl_m_std.string.String_push_str(i8* %slot_47, i8* %slot_86)
+  br label %step_65
+step_65:
+  %t_88 = bitcast i8* %slot_61 to i64*
+  %t_89 = load i64, i64* %t_88
+  %t_90 = add i64 %t_89, 1
+  %t_91 = bitcast i8* %slot_61 to i64*
+  store i64 %t_90, i64* %t_91
+  br label %for_63
+end_66:
+  %t_92 = bitcast i8* %slot_3 to i8**
+  %t_93 = load i8*, i8** %t_92
+  %t_94 = call i8* @hkl_m_std.list.List__std.string.String_at(i8* %t_93, i64 0)
+  %t_97 = bitcast i8* %slot_96 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([4 x i8]* @.str.c4820a37e2cbf156 to i8*), i64 3 }, { i8*, i64 }* %t_97
+  %t_98 = call i1 @hkl_m_std.string.String_equals(i8* %t_94, i8* %slot_96)
+  %t_101 = bitcast i8* %slot_100 to i1*
+  store i1 %t_98, i1* %t_101
+  %t_102 = bitcast i8* %slot_100 to i1*
+  %t_103 = load i1, i1* %t_102
+  br i1 %t_103, label %then_104, label %end_106
+then_104:
+  %t_109 = bitcast i8* %slot_108 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_109
+  %t_110 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_108)
+  %t_113 = bitcast i8* %slot_112 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_110, %hkl_std.string.String* %t_113
+  %t_116 = bitcast i8* %live_115 to i1*
+  store i1 true, i1* %t_116
+  %t_117 = bitcast i8* %live_115 to i1*
+  store i1 false, i1* %t_117
+  %t_118 = bitcast i8* %slot_112 to %hkl_std.string.String*
+  %t_119 = load %hkl_std.string.String, %hkl_std.string.String* %t_118
+  %t_122 = bitcast i8* %slot_121 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_119, %hkl_std.string.String* %t_122
+  %t_125 = bitcast i8* %live_124 to i1*
+  store i1 true, i1* %t_125
+  %t_126 = bitcast i8* %slot_3 to i8**
+  %t_127 = load i8*, i8** %t_126
+  %t_128 = call i64 @hkl_m_std.list.List__std.string.String_len(i8* %t_127)
+  %t_131 = bitcast i8* %slot_130 to i64*
+  store i64 %t_128, i64* %t_131
+  %t_132 = bitcast i8* %slot_130 to i64*
+  %t_133 = load i64, i64* %t_132
+  %t_136 = bitcast i8* %slot_135 to i64*
+  store i64 1, i64* %t_136
+  br label %for_137
+for_137:
+  %t_141 = bitcast i8* %slot_135 to i64*
+  %t_142 = load i64, i64* %t_141
+  %t_143 = icmp slt i64 %t_142, %t_133
+  br i1 %t_143, label %body_138, label %end_140
+body_138:
+  %t_144 = bitcast i8* %slot_135 to i64*
+  %t_145 = load i64, i64* %t_144
+  %t_146 = icmp sgt i64 %t_145, 1
+  br i1 %t_146, label %then_147, label %end_149
+then_147:
+  %t_152 = bitcast i8* %slot_151 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([2 x i8]* @.str.9db8ff02b8eab465 to i8*), i64 1 }, { i8*, i64 }* %t_152
+  call void @hkl_m_std.string.String_push_str(i8* %slot_121, i8* %slot_151)
+  br label %end_149
+end_149:
+  %t_153 = bitcast i8* %slot_3 to i8**
+  %t_154 = load i8*, i8** %t_153
+  %t_155 = bitcast i8* %slot_135 to i64*
+  %t_156 = load i64, i64* %t_155
+  %t_157 = call i8* @hkl_m_std.list.List__std.string.String_at(i8* %t_154, i64 %t_156)
+  %t_158 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_157)
+  %t_161 = bitcast i8* %slot_160 to { i8*, i64 }*
+  store { i8*, i64 } %t_158, { i8*, i64 }* %t_161
+  call void @hkl_m_std.string.String_push_str(i8* %slot_121, i8* %slot_160)
+  br label %step_139
+step_139:
+  %t_162 = bitcast i8* %slot_135 to i64*
+  %t_163 = load i64, i64* %t_162
+  %t_164 = add i64 %t_163, 1
+  %t_165 = bitcast i8* %slot_135 to i64*
+  store i64 %t_164, i64* %t_165
+  br label %for_137
+end_140:
+  %t_168 = bitcast i8* %slot_167 to i64*
+  store i64 0, i64* %t_168
+  br label %for_169
+for_169:
+  %t_173 = bitcast i8* %slot_167 to i64*
+  %t_174 = load i64, i64* %t_173
+  %t_175 = icmp slt i64 %t_174, 26
+  br i1 %t_175, label %body_170, label %end_172
+body_170:
+  %t_176 = call i64 @hkl_m_std.string.String_len(i8* %slot_121)
+  %t_179 = bitcast i8* %slot_178 to i64*
+  store i64 %t_176, i64* %t_179
+  %t_180 = bitcast i8* %slot_178 to i64*
+  %t_181 = load i64, i64* %t_180
+  %t_182 = icmp sgt i64 %t_181, 0
+  %t_185 = bitcast i8* %slot_184 to i1*
+  store i1 %t_182, i1* %t_185
+  br i1 %t_182, label %rhs_186, label %end_187
+rhs_186:
+  %t_188 = bitcast i8* %slot_167 to i64*
+  %t_189 = load i64, i64* %t_188
+  %t_190 = call { i8*, i64 } @hkl_f_hklc.load.std_name(i64 %t_189)
+  %t_193 = bitcast i8* %slot_192 to { i8*, i64 }*
+  store { i8*, i64 } %t_190, { i8*, i64 }* %t_193
+  %t_194 = call i1 @hkl_m_std.string.String_equals(i8* %slot_121, i8* %slot_192)
+  %t_197 = bitcast i8* %slot_196 to i1*
+  store i1 %t_194, i1* %t_197
+  %t_198 = bitcast i8* %slot_196 to i1*
+  %t_199 = load i1, i1* %t_198
+  %t_200 = bitcast i8* %slot_184 to i1*
+  store i1 %t_199, i1* %t_200
+  br label %end_187
+end_187:
+  %t_201 = bitcast i8* %slot_184 to i1*
+  %t_202 = load i1, i1* %t_201
+  br i1 %t_202, label %then_203, label %end_205
+then_203:
+  %t_206 = bitcast i8* %slot_31 to i8**
+  %t_207 = load i8*, i8** %t_206
+  %t_212 = bitcast i8* %slot_211 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_212
+  %t_213 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_211)
+  %t_216 = bitcast i8* %slot_215 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_213, %hkl_std.string.String* %t_216
+  %t_219 = bitcast i8* %live_218 to i1*
+  store i1 true, i1* %t_219
+  %t_220 = bitcast i8* %live_218 to i1*
+  store i1 false, i1* %t_220
+  %t_221 = bitcast i8* %slot_215 to %hkl_std.string.String*
+  %t_222 = load %hkl_std.string.String, %hkl_std.string.String* %t_221
+  %t_225 = bitcast i8* %slot_224 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_222, %hkl_std.string.String* %t_225
+  %t_228 = bitcast i8* %live_227 to i1*
+  store i1 true, i1* %t_228
+  %t_231 = bitcast i8* %slot_230 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([5 x i8]* @.str.45f5fc1ffd71ae54 to i8*), i64 4 }, { i8*, i64 }* %t_231
+  call void @hkl_m_std.string.String_push_str(i8* %slot_224, i8* %slot_230)
+  call void @hkl_m_std.string.String_show(i8* %slot_121, i8* %slot_224)
+  %t_232 = bitcast i8* %slot_224 to %hkl_std.string.String*
+  %t_233 = load %hkl_std.string.String, %hkl_std.string.String* %t_232
+  %t_234 = bitcast i8* %slot_209 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_233, %hkl_std.string.String* %t_234
+  %t_235 = bitcast i8* %live_227 to i1*
+  store i1 false, i1* %t_235
+  %t_236 = bitcast i8* %live_227 to i1*
+  %t_237 = load i1, i1* %t_236
+  br i1 %t_237, label %then_238, label %end_239
+then_238:
+  call void @hkl_drop_std.string.String(i8* %slot_224)
+  %t_240 = bitcast i8* %live_227 to i1*
+  store i1 false, i1* %t_240
+  br label %end_239
+end_239:
+  %t_241 = bitcast i8* %live_218 to i1*
+  %t_242 = load i1, i1* %t_241
+  br i1 %t_242, label %then_243, label %end_244
+then_243:
+  call void @hkl_drop_std.string.String(i8* %slot_215)
+  %t_245 = bitcast i8* %live_218 to i1*
+  store i1 false, i1* %t_245
+  br label %end_244
+end_244:
+  %t_248 = bitcast i8* %live_247 to i1*
+  store i1 true, i1* %t_248
+  %t_249 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_209)
+  %t_252 = bitcast i8* %slot_251 to { i8*, i64 }*
+  store { i8*, i64 } %t_249, { i8*, i64 }* %t_252
+  call void @hkl_m_std.string.String_push_str(i8* %t_207, i8* %slot_251)
+  %t_253 = bitcast i8* %live_247 to i1*
+  %t_254 = load i1, i1* %t_253
+  br i1 %t_254, label %then_255, label %end_256
+then_255:
+  call void @hkl_drop_std.string.String(i8* %slot_209)
+  %t_257 = bitcast i8* %live_247 to i1*
+  store i1 false, i1* %t_257
+  br label %end_256
+end_256:
+  %t_258 = bitcast i8* %slot_27 to i8**
+  %t_259 = load i8*, i8** %t_258
+  %t_260 = bitcast i8* %slot_31 to i8**
+  %t_261 = load i8*, i8** %t_260
+  %t_262 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_261)
   %t_265 = bitcast i8* %slot_264 to { i8*, i64 }*
   store { i8*, i64 } %t_262, { i8*, i64 }* %t_265
-  %t_266 = call %hkl_hklc.load.Pending @hkl_f_hklc.load.std_pending(i8* %slot_260, i8* %slot_264)
-  %t_269 = bitcast i8* %slot_268 to %hkl_hklc.load.Pending*
-  store %hkl_hklc.load.Pending %t_266, %hkl_hklc.load.Pending* %t_269
-  %t_272 = bitcast i8* %live_271 to i1*
-  store i1 true, i1* %t_272
-  %t_273 = bitcast i8* %slot_268 to %hkl_hklc.load.Pending*
-  %t_274 = load %hkl_hklc.load.Pending, %hkl_hklc.load.Pending* %t_273
-  %t_275 = bitcast i8* %live_271 to i1*
-  store i1 false, i1* %t_275
-  call void @hkl_m_std.list.List__hklc.load.Pending_push(i8* %t_255, %hkl_hklc.load.Pending %t_274)
-  %t_276 = bitcast i8* %live_271 to i1*
-  %t_277 = load i1, i1* %t_276
-  br i1 %t_277, label %then_278, label %end_279
-then_278:
-  call void @hkl_drop_hklc.load.Pending(i8* %slot_268)
-  %t_280 = bitcast i8* %live_271 to i1*
-  store i1 false, i1* %t_280
-  br label %end_279
-end_279:
-  %t_283 = bitcast i8* %slot_282 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_283
-  %t_284 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_282)
-  %t_287 = bitcast i8* %slot_286 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_284, %hkl_std.string.String* %t_287
-  %t_290 = bitcast i8* %live_289 to i1*
-  store i1 true, i1* %t_290
-  %t_291 = bitcast i8* %live_289 to i1*
-  store i1 false, i1* %t_291
-  %t_292 = bitcast i8* %slot_286 to %hkl_std.string.String*
-  %t_293 = load %hkl_std.string.String, %hkl_std.string.String* %t_292
-  %t_294 = bitcast i8* %live_289 to i1*
-  %t_295 = load i1, i1* %t_294
-  br i1 %t_295, label %then_296, label %end_297
-then_296:
-  call void @hkl_drop_std.string.String(i8* %slot_286)
-  %t_298 = bitcast i8* %live_289 to i1*
-  store i1 false, i1* %t_298
-  br label %end_297
-end_297:
-  %t_299 = bitcast i8* %live_120 to i1*
-  %t_300 = load i1, i1* %t_299
-  br i1 %t_300, label %then_301, label %end_302
-then_301:
-  call void @hkl_drop_std.string.String(i8* %slot_117)
-  %t_303 = bitcast i8* %live_120 to i1*
-  store i1 false, i1* %t_303
-  br label %end_302
-end_302:
-  %t_304 = bitcast i8* %live_111 to i1*
-  %t_305 = load i1, i1* %t_304
-  br i1 %t_305, label %then_306, label %end_307
-then_306:
-  call void @hkl_drop_std.string.String(i8* %slot_108)
-  %t_308 = bitcast i8* %live_111 to i1*
-  store i1 false, i1* %t_308
-  br label %end_307
-end_307:
-  %t_309 = bitcast i8* %live_46 to i1*
-  %t_310 = load i1, i1* %t_309
-  br i1 %t_310, label %then_311, label %end_312
-then_311:
-  call void @hkl_drop_std.string.String(i8* %slot_43)
-  %t_313 = bitcast i8* %live_46 to i1*
-  store i1 false, i1* %t_313
-  br label %end_312
-end_312:
-  %t_314 = bitcast i8* %live_37 to i1*
-  %t_315 = load i1, i1* %t_314
-  br i1 %t_315, label %then_316, label %end_317
-then_316:
-  call void @hkl_drop_std.string.String(i8* %slot_34)
-  %t_318 = bitcast i8* %live_37 to i1*
-  store i1 false, i1* %t_318
-  br label %end_317
-end_317:
-  ret %hkl_std.string.String %t_293
-dead_320:
-  %t_319 = bitcast i8* %live_289 to i1*
-  %t_321 = load i1, i1* %t_319
+  %t_266 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_121)
+  %t_269 = bitcast i8* %slot_268 to { i8*, i64 }*
+  store { i8*, i64 } %t_266, { i8*, i64 }* %t_269
+  %t_270 = bitcast i8* %slot_23 to i8**
+  %t_271 = load i8*, i8** %t_270
+  %t_272 = call %hkl_hklc.load.Pending @hkl_f_hklc.load.std_pending(i8* %slot_264, i8* %slot_268, i8* %t_271)
+  %t_275 = bitcast i8* %slot_274 to %hkl_hklc.load.Pending*
+  store %hkl_hklc.load.Pending %t_272, %hkl_hklc.load.Pending* %t_275
+  %t_278 = bitcast i8* %live_277 to i1*
+  store i1 true, i1* %t_278
+  %t_279 = bitcast i8* %slot_274 to %hkl_hklc.load.Pending*
+  %t_280 = load %hkl_hklc.load.Pending, %hkl_hklc.load.Pending* %t_279
+  %t_281 = bitcast i8* %live_277 to i1*
+  store i1 false, i1* %t_281
+  call void @hkl_m_std.list.List__hklc.load.Pending_push(i8* %t_259, %hkl_hklc.load.Pending %t_280)
+  %t_282 = bitcast i8* %live_277 to i1*
+  %t_283 = load i1, i1* %t_282
+  br i1 %t_283, label %then_284, label %end_285
+then_284:
+  call void @hkl_drop_hklc.load.Pending(i8* %slot_274)
+  %t_286 = bitcast i8* %live_277 to i1*
+  store i1 false, i1* %t_286
+  br label %end_285
+end_285:
+  %t_289 = bitcast i8* %slot_288 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_289
+  %t_290 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_288)
+  %t_293 = bitcast i8* %slot_292 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_290, %hkl_std.string.String* %t_293
+  %t_296 = bitcast i8* %live_295 to i1*
+  store i1 true, i1* %t_296
+  %t_297 = bitcast i8* %live_295 to i1*
+  store i1 false, i1* %t_297
+  %t_298 = bitcast i8* %slot_292 to %hkl_std.string.String*
+  %t_299 = load %hkl_std.string.String, %hkl_std.string.String* %t_298
+  %t_300 = bitcast i8* %live_295 to i1*
+  %t_301 = load i1, i1* %t_300
+  br i1 %t_301, label %then_302, label %end_303
+then_302:
+  call void @hkl_drop_std.string.String(i8* %slot_292)
+  %t_304 = bitcast i8* %live_295 to i1*
+  store i1 false, i1* %t_304
+  br label %end_303
+end_303:
+  %t_305 = bitcast i8* %live_124 to i1*
+  %t_306 = load i1, i1* %t_305
+  br i1 %t_306, label %then_307, label %end_308
+then_307:
+  call void @hkl_drop_std.string.String(i8* %slot_121)
+  %t_309 = bitcast i8* %live_124 to i1*
+  store i1 false, i1* %t_309
+  br label %end_308
+end_308:
+  %t_310 = bitcast i8* %live_115 to i1*
+  %t_311 = load i1, i1* %t_310
+  br i1 %t_311, label %then_312, label %end_313
+then_312:
+  call void @hkl_drop_std.string.String(i8* %slot_112)
+  %t_314 = bitcast i8* %live_115 to i1*
+  store i1 false, i1* %t_314
+  br label %end_313
+end_313:
+  %t_315 = bitcast i8* %live_50 to i1*
+  %t_316 = load i1, i1* %t_315
+  br i1 %t_316, label %then_317, label %end_318
+then_317:
+  call void @hkl_drop_std.string.String(i8* %slot_47)
+  %t_319 = bitcast i8* %live_50 to i1*
+  store i1 false, i1* %t_319
+  br label %end_318
+end_318:
+  %t_320 = bitcast i8* %live_41 to i1*
+  %t_321 = load i1, i1* %t_320
   br i1 %t_321, label %then_322, label %end_323
 then_322:
-  call void @hkl_drop_std.string.String(i8* %slot_286)
-  %t_324 = bitcast i8* %live_289 to i1*
+  call void @hkl_drop_std.string.String(i8* %slot_38)
+  %t_324 = bitcast i8* %live_41 to i1*
   store i1 false, i1* %t_324
   br label %end_323
 end_323:
-  br label %end_201
-end_201:
-  br label %step_167
-step_167:
-  %t_325 = bitcast i8* %slot_163 to i64*
-  %t_326 = load i64, i64* %t_325
-  %t_327 = add i64 %t_326, 1
-  %t_328 = bitcast i8* %slot_163 to i64*
-  store i64 %t_327, i64* %t_328
-  br label %for_165
-end_168:
-  %t_331 = bitcast i8* %slot_330 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_331
-  %t_332 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_330)
-  %t_335 = bitcast i8* %slot_334 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_332, %hkl_std.string.String* %t_335
-  %t_338 = bitcast i8* %live_337 to i1*
-  store i1 true, i1* %t_338
-  %t_339 = bitcast i8* %live_337 to i1*
-  store i1 false, i1* %t_339
-  %t_340 = bitcast i8* %slot_334 to %hkl_std.string.String*
-  %t_341 = load %hkl_std.string.String, %hkl_std.string.String* %t_340
-  %t_344 = bitcast i8* %slot_343 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_341, %hkl_std.string.String* %t_344
-  %t_347 = bitcast i8* %live_346 to i1*
-  store i1 true, i1* %t_347
-  %t_350 = bitcast i8* %slot_349 to i64*
-  store i64 0, i64* %t_350
-  br label %for_351
-for_351:
-  %t_355 = bitcast i8* %slot_349 to i64*
-  %t_356 = load i64, i64* %t_355
-  %t_357 = icmp slt i64 %t_356, 26
-  br i1 %t_357, label %body_352, label %end_354
-body_352:
-  %t_358 = bitcast i8* %slot_349 to i64*
-  %t_359 = load i64, i64* %t_358
-  %t_360 = icmp sgt i64 %t_359, 0
-  br i1 %t_360, label %then_361, label %end_363
-then_361:
-  %t_366 = bitcast i8* %slot_365 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([3 x i8]* @.str.59e0494e3338440b to i8*), i64 2 }, { i8*, i64 }* %t_366
-  call void @hkl_m_std.string.String_push_str(i8* %slot_343, i8* %slot_365)
-  br label %end_363
-end_363:
-  %t_367 = bitcast i8* %slot_349 to i64*
-  %t_368 = load i64, i64* %t_367
-  %t_369 = call { i8*, i64 } @hkl_f_hklc.load.std_name(i64 %t_368)
+  ret %hkl_std.string.String %t_299
+dead_326:
+  %t_325 = bitcast i8* %live_295 to i1*
+  %t_327 = load i1, i1* %t_325
+  br i1 %t_327, label %then_328, label %end_329
+then_328:
+  call void @hkl_drop_std.string.String(i8* %slot_292)
+  %t_330 = bitcast i8* %live_295 to i1*
+  store i1 false, i1* %t_330
+  br label %end_329
+end_329:
+  br label %end_205
+end_205:
+  br label %step_171
+step_171:
+  %t_331 = bitcast i8* %slot_167 to i64*
+  %t_332 = load i64, i64* %t_331
+  %t_333 = add i64 %t_332, 1
+  %t_334 = bitcast i8* %slot_167 to i64*
+  store i64 %t_333, i64* %t_334
+  br label %for_169
+end_172:
+  %t_337 = bitcast i8* %slot_336 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_337
+  %t_338 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_336)
+  %t_341 = bitcast i8* %slot_340 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_338, %hkl_std.string.String* %t_341
+  %t_344 = bitcast i8* %live_343 to i1*
+  store i1 true, i1* %t_344
+  %t_345 = bitcast i8* %live_343 to i1*
+  store i1 false, i1* %t_345
+  %t_346 = bitcast i8* %slot_340 to %hkl_std.string.String*
+  %t_347 = load %hkl_std.string.String, %hkl_std.string.String* %t_346
+  %t_350 = bitcast i8* %slot_349 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_347, %hkl_std.string.String* %t_350
+  %t_353 = bitcast i8* %live_352 to i1*
+  store i1 true, i1* %t_353
+  %t_356 = bitcast i8* %slot_355 to i64*
+  store i64 0, i64* %t_356
+  br label %for_357
+for_357:
+  %t_361 = bitcast i8* %slot_355 to i64*
+  %t_362 = load i64, i64* %t_361
+  %t_363 = icmp slt i64 %t_362, 26
+  br i1 %t_363, label %body_358, label %end_360
+body_358:
+  %t_364 = bitcast i8* %slot_355 to i64*
+  %t_365 = load i64, i64* %t_364
+  %t_366 = icmp sgt i64 %t_365, 0
+  br i1 %t_366, label %then_367, label %end_369
+then_367:
   %t_372 = bitcast i8* %slot_371 to { i8*, i64 }*
-  store { i8*, i64 } %t_369, { i8*, i64 }* %t_372
-  %t_373 = bitcast i8* %slot_371 to { i8*, i64 }*
-  %t_374 = load { i8*, i64 }, { i8*, i64 }* %t_373
-  %t_377 = bitcast i8* %slot_376 to { i8*, i64 }*
-  store { i8*, i64 } %t_374, { i8*, i64 }* %t_377
-  %t_382 = bitcast i8* %slot_381 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_382
-  %t_383 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_381)
-  %t_386 = bitcast i8* %slot_385 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_383, %hkl_std.string.String* %t_386
-  %t_389 = bitcast i8* %live_388 to i1*
-  store i1 true, i1* %t_389
-  %t_390 = bitcast i8* %live_388 to i1*
-  store i1 false, i1* %t_390
-  %t_391 = bitcast i8* %slot_385 to %hkl_std.string.String*
-  %t_392 = load %hkl_std.string.String, %hkl_std.string.String* %t_391
-  %t_395 = bitcast i8* %slot_394 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_392, %hkl_std.string.String* %t_395
-  %t_398 = bitcast i8* %live_397 to i1*
-  store i1 true, i1* %t_398
-  %t_401 = bitcast i8* %slot_400 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([7 x i8]* @.str.26619281b47c4207 to i8*), i64 6 }, { i8*, i64 }* %t_401
-  call void @hkl_m_std.string.String_push_str(i8* %slot_394, i8* %slot_400)
-  call void @hkl_m_str_show(i8* %slot_376, i8* %slot_394)
-  %t_404 = bitcast i8* %slot_403 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([2 x i8]* @.str.2224a83b9e008033 to i8*), i64 1 }, { i8*, i64 }* %t_404
-  call void @hkl_m_std.string.String_push_str(i8* %slot_394, i8* %slot_403)
-  %t_405 = bitcast i8* %slot_394 to %hkl_std.string.String*
-  %t_406 = load %hkl_std.string.String, %hkl_std.string.String* %t_405
-  %t_407 = bitcast i8* %slot_379 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_406, %hkl_std.string.String* %t_407
-  %t_408 = bitcast i8* %live_397 to i1*
-  store i1 false, i1* %t_408
-  %t_409 = bitcast i8* %live_397 to i1*
-  %t_410 = load i1, i1* %t_409
-  br i1 %t_410, label %then_411, label %end_412
-then_411:
-  call void @hkl_drop_std.string.String(i8* %slot_394)
-  %t_413 = bitcast i8* %live_397 to i1*
-  store i1 false, i1* %t_413
-  br label %end_412
-end_412:
-  %t_414 = bitcast i8* %live_388 to i1*
-  %t_415 = load i1, i1* %t_414
-  br i1 %t_415, label %then_416, label %end_417
-then_416:
+  store { i8*, i64 } { i8* bitcast ([3 x i8]* @.str.59e0494e3338440b to i8*), i64 2 }, { i8*, i64 }* %t_372
+  call void @hkl_m_std.string.String_push_str(i8* %slot_349, i8* %slot_371)
+  br label %end_369
+end_369:
+  %t_373 = bitcast i8* %slot_355 to i64*
+  %t_374 = load i64, i64* %t_373
+  %t_375 = call { i8*, i64 } @hkl_f_hklc.load.std_name(i64 %t_374)
+  %t_378 = bitcast i8* %slot_377 to { i8*, i64 }*
+  store { i8*, i64 } %t_375, { i8*, i64 }* %t_378
+  %t_379 = bitcast i8* %slot_377 to { i8*, i64 }*
+  %t_380 = load { i8*, i64 }, { i8*, i64 }* %t_379
+  %t_383 = bitcast i8* %slot_382 to { i8*, i64 }*
+  store { i8*, i64 } %t_380, { i8*, i64 }* %t_383
+  %t_388 = bitcast i8* %slot_387 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_388
+  %t_389 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_387)
+  %t_392 = bitcast i8* %slot_391 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_389, %hkl_std.string.String* %t_392
+  %t_395 = bitcast i8* %live_394 to i1*
+  store i1 true, i1* %t_395
+  %t_396 = bitcast i8* %live_394 to i1*
+  store i1 false, i1* %t_396
+  %t_397 = bitcast i8* %slot_391 to %hkl_std.string.String*
+  %t_398 = load %hkl_std.string.String, %hkl_std.string.String* %t_397
+  %t_401 = bitcast i8* %slot_400 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_398, %hkl_std.string.String* %t_401
+  %t_404 = bitcast i8* %live_403 to i1*
+  store i1 true, i1* %t_404
+  %t_407 = bitcast i8* %slot_406 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([7 x i8]* @.str.26619281b47c4207 to i8*), i64 6 }, { i8*, i64 }* %t_407
+  call void @hkl_m_std.string.String_push_str(i8* %slot_400, i8* %slot_406)
+  call void @hkl_m_str_show(i8* %slot_382, i8* %slot_400)
+  %t_410 = bitcast i8* %slot_409 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([2 x i8]* @.str.2224a83b9e008033 to i8*), i64 1 }, { i8*, i64 }* %t_410
+  call void @hkl_m_std.string.String_push_str(i8* %slot_400, i8* %slot_409)
+  %t_411 = bitcast i8* %slot_400 to %hkl_std.string.String*
+  %t_412 = load %hkl_std.string.String, %hkl_std.string.String* %t_411
+  %t_413 = bitcast i8* %slot_385 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_412, %hkl_std.string.String* %t_413
+  %t_414 = bitcast i8* %live_403 to i1*
+  store i1 false, i1* %t_414
+  %t_415 = bitcast i8* %live_403 to i1*
+  %t_416 = load i1, i1* %t_415
+  br i1 %t_416, label %then_417, label %end_418
+then_417:
+  call void @hkl_drop_std.string.String(i8* %slot_400)
+  %t_419 = bitcast i8* %live_403 to i1*
+  store i1 false, i1* %t_419
+  br label %end_418
+end_418:
+  %t_420 = bitcast i8* %live_394 to i1*
+  %t_421 = load i1, i1* %t_420
+  br i1 %t_421, label %then_422, label %end_423
+then_422:
+  call void @hkl_drop_std.string.String(i8* %slot_391)
+  %t_424 = bitcast i8* %live_394 to i1*
+  store i1 false, i1* %t_424
+  br label %end_423
+end_423:
+  %t_427 = bitcast i8* %live_426 to i1*
+  store i1 true, i1* %t_427
+  %t_428 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_385)
+  %t_431 = bitcast i8* %slot_430 to { i8*, i64 }*
+  store { i8*, i64 } %t_428, { i8*, i64 }* %t_431
+  call void @hkl_m_std.string.String_push_str(i8* %slot_349, i8* %slot_430)
+  %t_432 = bitcast i8* %live_426 to i1*
+  %t_433 = load i1, i1* %t_432
+  br i1 %t_433, label %then_434, label %end_435
+then_434:
   call void @hkl_drop_std.string.String(i8* %slot_385)
-  %t_418 = bitcast i8* %live_388 to i1*
-  store i1 false, i1* %t_418
-  br label %end_417
-end_417:
-  %t_421 = bitcast i8* %live_420 to i1*
-  store i1 true, i1* %t_421
-  %t_422 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_379)
-  %t_425 = bitcast i8* %slot_424 to { i8*, i64 }*
-  store { i8*, i64 } %t_422, { i8*, i64 }* %t_425
-  call void @hkl_m_std.string.String_push_str(i8* %slot_343, i8* %slot_424)
-  %t_426 = bitcast i8* %live_420 to i1*
-  %t_427 = load i1, i1* %t_426
-  br i1 %t_427, label %then_428, label %end_429
-then_428:
-  call void @hkl_drop_std.string.String(i8* %slot_379)
-  %t_430 = bitcast i8* %live_420 to i1*
-  store i1 false, i1* %t_430
-  br label %end_429
-end_429:
-  br label %step_353
-step_353:
-  %t_431 = bitcast i8* %slot_349 to i64*
-  %t_432 = load i64, i64* %t_431
-  %t_433 = add i64 %t_432, 1
-  %t_434 = bitcast i8* %slot_349 to i64*
-  store i64 %t_433, i64* %t_434
-  br label %for_351
-end_354:
-  %t_439 = bitcast i8* %slot_438 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_439
-  %t_440 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_438)
-  %t_443 = bitcast i8* %slot_442 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_440, %hkl_std.string.String* %t_443
-  %t_446 = bitcast i8* %live_445 to i1*
-  store i1 true, i1* %t_446
-  %t_447 = bitcast i8* %live_445 to i1*
-  store i1 false, i1* %t_447
-  %t_448 = bitcast i8* %slot_442 to %hkl_std.string.String*
-  %t_449 = load %hkl_std.string.String, %hkl_std.string.String* %t_448
-  %t_452 = bitcast i8* %slot_451 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_449, %hkl_std.string.String* %t_452
-  %t_455 = bitcast i8* %live_454 to i1*
-  store i1 true, i1* %t_455
-  %t_458 = bitcast i8* %slot_457 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([21 x i8]* @.str.ddf206dd520cb895 to i8*), i64 20 }, { i8*, i64 }* %t_458
-  call void @hkl_m_std.string.String_push_str(i8* %slot_451, i8* %slot_457)
-  call void @hkl_m_std.string.String_show(i8* %slot_43, i8* %slot_451)
-  %t_461 = bitcast i8* %slot_460 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([29 x i8]* @.str.fccfd199ba07d98e to i8*), i64 28 }, { i8*, i64 }* %t_461
-  call void @hkl_m_std.string.String_push_str(i8* %slot_451, i8* %slot_460)
-  call void @hkl_m_std.string.String_show(i8* %slot_343, i8* %slot_451)
-  %t_462 = bitcast i8* %slot_451 to %hkl_std.string.String*
-  %t_463 = load %hkl_std.string.String, %hkl_std.string.String* %t_462
-  %t_464 = bitcast i8* %slot_436 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_463, %hkl_std.string.String* %t_464
-  %t_465 = bitcast i8* %live_454 to i1*
-  store i1 false, i1* %t_465
-  %t_466 = bitcast i8* %live_454 to i1*
-  %t_467 = load i1, i1* %t_466
-  br i1 %t_467, label %then_468, label %end_469
-then_468:
-  call void @hkl_drop_std.string.String(i8* %slot_451)
-  %t_470 = bitcast i8* %live_454 to i1*
-  store i1 false, i1* %t_470
-  br label %end_469
-end_469:
-  %t_471 = bitcast i8* %live_445 to i1*
-  %t_472 = load i1, i1* %t_471
-  br i1 %t_472, label %then_473, label %end_474
-then_473:
+  %t_436 = bitcast i8* %live_426 to i1*
+  store i1 false, i1* %t_436
+  br label %end_435
+end_435:
+  br label %step_359
+step_359:
+  %t_437 = bitcast i8* %slot_355 to i64*
+  %t_438 = load i64, i64* %t_437
+  %t_439 = add i64 %t_438, 1
+  %t_440 = bitcast i8* %slot_355 to i64*
+  store i64 %t_439, i64* %t_440
+  br label %for_357
+end_360:
+  %t_445 = bitcast i8* %slot_444 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_445
+  %t_446 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_444)
+  %t_449 = bitcast i8* %slot_448 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_446, %hkl_std.string.String* %t_449
+  %t_452 = bitcast i8* %live_451 to i1*
+  store i1 true, i1* %t_452
+  %t_453 = bitcast i8* %live_451 to i1*
+  store i1 false, i1* %t_453
+  %t_454 = bitcast i8* %slot_448 to %hkl_std.string.String*
+  %t_455 = load %hkl_std.string.String, %hkl_std.string.String* %t_454
+  %t_458 = bitcast i8* %slot_457 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_455, %hkl_std.string.String* %t_458
+  %t_461 = bitcast i8* %live_460 to i1*
+  store i1 true, i1* %t_461
+  %t_464 = bitcast i8* %slot_463 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([21 x i8]* @.str.ddf206dd520cb895 to i8*), i64 20 }, { i8*, i64 }* %t_464
+  call void @hkl_m_std.string.String_push_str(i8* %slot_457, i8* %slot_463)
+  call void @hkl_m_std.string.String_show(i8* %slot_47, i8* %slot_457)
+  %t_467 = bitcast i8* %slot_466 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([29 x i8]* @.str.fccfd199ba07d98e to i8*), i64 28 }, { i8*, i64 }* %t_467
+  call void @hkl_m_std.string.String_push_str(i8* %slot_457, i8* %slot_466)
+  call void @hkl_m_std.string.String_show(i8* %slot_349, i8* %slot_457)
+  %t_468 = bitcast i8* %slot_457 to %hkl_std.string.String*
+  %t_469 = load %hkl_std.string.String, %hkl_std.string.String* %t_468
+  %t_470 = bitcast i8* %slot_442 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_469, %hkl_std.string.String* %t_470
+  %t_471 = bitcast i8* %live_460 to i1*
+  store i1 false, i1* %t_471
+  %t_472 = bitcast i8* %live_460 to i1*
+  %t_473 = load i1, i1* %t_472
+  br i1 %t_473, label %then_474, label %end_475
+then_474:
+  call void @hkl_drop_std.string.String(i8* %slot_457)
+  %t_476 = bitcast i8* %live_460 to i1*
+  store i1 false, i1* %t_476
+  br label %end_475
+end_475:
+  %t_477 = bitcast i8* %live_451 to i1*
+  %t_478 = load i1, i1* %t_477
+  br i1 %t_478, label %then_479, label %end_480
+then_479:
+  call void @hkl_drop_std.string.String(i8* %slot_448)
+  %t_481 = bitcast i8* %live_451 to i1*
+  store i1 false, i1* %t_481
+  br label %end_480
+end_480:
+  %t_484 = bitcast i8* %live_483 to i1*
+  store i1 true, i1* %t_484
+  %t_485 = bitcast i8* %live_483 to i1*
+  store i1 false, i1* %t_485
+  %t_486 = bitcast i8* %slot_442 to %hkl_std.string.String*
+  %t_487 = load %hkl_std.string.String, %hkl_std.string.String* %t_486
+  %t_488 = bitcast i8* %live_483 to i1*
+  %t_489 = load i1, i1* %t_488
+  br i1 %t_489, label %then_490, label %end_491
+then_490:
   call void @hkl_drop_std.string.String(i8* %slot_442)
-  %t_475 = bitcast i8* %live_445 to i1*
-  store i1 false, i1* %t_475
-  br label %end_474
-end_474:
-  %t_478 = bitcast i8* %live_477 to i1*
-  store i1 true, i1* %t_478
-  %t_479 = bitcast i8* %live_477 to i1*
-  store i1 false, i1* %t_479
-  %t_480 = bitcast i8* %slot_436 to %hkl_std.string.String*
-  %t_481 = load %hkl_std.string.String, %hkl_std.string.String* %t_480
-  %t_482 = bitcast i8* %live_477 to i1*
-  %t_483 = load i1, i1* %t_482
-  br i1 %t_483, label %then_484, label %end_485
-then_484:
-  call void @hkl_drop_std.string.String(i8* %slot_436)
-  %t_486 = bitcast i8* %live_477 to i1*
-  store i1 false, i1* %t_486
-  br label %end_485
-end_485:
-  %t_487 = bitcast i8* %live_346 to i1*
-  %t_488 = load i1, i1* %t_487
-  br i1 %t_488, label %then_489, label %end_490
-then_489:
-  call void @hkl_drop_std.string.String(i8* %slot_343)
-  %t_491 = bitcast i8* %live_346 to i1*
-  store i1 false, i1* %t_491
-  br label %end_490
-end_490:
-  %t_492 = bitcast i8* %live_337 to i1*
-  %t_493 = load i1, i1* %t_492
-  br i1 %t_493, label %then_494, label %end_495
-then_494:
-  call void @hkl_drop_std.string.String(i8* %slot_334)
-  %t_496 = bitcast i8* %live_337 to i1*
-  store i1 false, i1* %t_496
-  br label %end_495
-end_495:
-  %t_497 = bitcast i8* %live_120 to i1*
-  %t_498 = load i1, i1* %t_497
-  br i1 %t_498, label %then_499, label %end_500
-then_499:
-  call void @hkl_drop_std.string.String(i8* %slot_117)
-  %t_501 = bitcast i8* %live_120 to i1*
-  store i1 false, i1* %t_501
-  br label %end_500
-end_500:
-  %t_502 = bitcast i8* %live_111 to i1*
-  %t_503 = load i1, i1* %t_502
-  br i1 %t_503, label %then_504, label %end_505
-then_504:
-  call void @hkl_drop_std.string.String(i8* %slot_108)
-  %t_506 = bitcast i8* %live_111 to i1*
-  store i1 false, i1* %t_506
-  br label %end_505
-end_505:
-  %t_507 = bitcast i8* %live_46 to i1*
-  %t_508 = load i1, i1* %t_507
-  br i1 %t_508, label %then_509, label %end_510
-then_509:
-  call void @hkl_drop_std.string.String(i8* %slot_43)
-  %t_511 = bitcast i8* %live_46 to i1*
-  store i1 false, i1* %t_511
-  br label %end_510
-end_510:
-  %t_512 = bitcast i8* %live_37 to i1*
-  %t_513 = load i1, i1* %t_512
-  br i1 %t_513, label %then_514, label %end_515
-then_514:
-  call void @hkl_drop_std.string.String(i8* %slot_34)
-  %t_516 = bitcast i8* %live_37 to i1*
-  store i1 false, i1* %t_516
-  br label %end_515
-end_515:
-  ret %hkl_std.string.String %t_481
-dead_518:
-  %t_517 = bitcast i8* %live_477 to i1*
-  %t_519 = load i1, i1* %t_517
+  %t_492 = bitcast i8* %live_483 to i1*
+  store i1 false, i1* %t_492
+  br label %end_491
+end_491:
+  %t_493 = bitcast i8* %live_352 to i1*
+  %t_494 = load i1, i1* %t_493
+  br i1 %t_494, label %then_495, label %end_496
+then_495:
+  call void @hkl_drop_std.string.String(i8* %slot_349)
+  %t_497 = bitcast i8* %live_352 to i1*
+  store i1 false, i1* %t_497
+  br label %end_496
+end_496:
+  %t_498 = bitcast i8* %live_343 to i1*
+  %t_499 = load i1, i1* %t_498
+  br i1 %t_499, label %then_500, label %end_501
+then_500:
+  call void @hkl_drop_std.string.String(i8* %slot_340)
+  %t_502 = bitcast i8* %live_343 to i1*
+  store i1 false, i1* %t_502
+  br label %end_501
+end_501:
+  %t_503 = bitcast i8* %live_124 to i1*
+  %t_504 = load i1, i1* %t_503
+  br i1 %t_504, label %then_505, label %end_506
+then_505:
+  call void @hkl_drop_std.string.String(i8* %slot_121)
+  %t_507 = bitcast i8* %live_124 to i1*
+  store i1 false, i1* %t_507
+  br label %end_506
+end_506:
+  %t_508 = bitcast i8* %live_115 to i1*
+  %t_509 = load i1, i1* %t_508
+  br i1 %t_509, label %then_510, label %end_511
+then_510:
+  call void @hkl_drop_std.string.String(i8* %slot_112)
+  %t_512 = bitcast i8* %live_115 to i1*
+  store i1 false, i1* %t_512
+  br label %end_511
+end_511:
+  %t_513 = bitcast i8* %live_50 to i1*
+  %t_514 = load i1, i1* %t_513
+  br i1 %t_514, label %then_515, label %end_516
+then_515:
+  call void @hkl_drop_std.string.String(i8* %slot_47)
+  %t_517 = bitcast i8* %live_50 to i1*
+  store i1 false, i1* %t_517
+  br label %end_516
+end_516:
+  %t_518 = bitcast i8* %live_41 to i1*
+  %t_519 = load i1, i1* %t_518
   br i1 %t_519, label %then_520, label %end_521
 then_520:
-  call void @hkl_drop_std.string.String(i8* %slot_436)
-  %t_522 = bitcast i8* %live_477 to i1*
+  call void @hkl_drop_std.string.String(i8* %slot_38)
+  %t_522 = bitcast i8* %live_41 to i1*
   store i1 false, i1* %t_522
   br label %end_521
 end_521:
-  %t_523 = bitcast i8* %live_346 to i1*
-  %t_524 = load i1, i1* %t_523
-  br i1 %t_524, label %then_525, label %end_526
-then_525:
-  call void @hkl_drop_std.string.String(i8* %slot_343)
-  %t_527 = bitcast i8* %live_346 to i1*
-  store i1 false, i1* %t_527
-  br label %end_526
-end_526:
-  %t_528 = bitcast i8* %live_337 to i1*
-  %t_529 = load i1, i1* %t_528
-  br i1 %t_529, label %then_530, label %end_531
-then_530:
-  call void @hkl_drop_std.string.String(i8* %slot_334)
-  %t_532 = bitcast i8* %live_337 to i1*
-  store i1 false, i1* %t_532
-  br label %end_531
-end_531:
-  %t_533 = bitcast i8* %live_120 to i1*
-  %t_534 = load i1, i1* %t_533
-  br i1 %t_534, label %then_535, label %end_536
-then_535:
-  call void @hkl_drop_std.string.String(i8* %slot_117)
-  %t_537 = bitcast i8* %live_120 to i1*
-  store i1 false, i1* %t_537
-  br label %end_536
-end_536:
-  %t_538 = bitcast i8* %live_111 to i1*
-  %t_539 = load i1, i1* %t_538
-  br i1 %t_539, label %then_540, label %end_541
-then_540:
-  call void @hkl_drop_std.string.String(i8* %slot_108)
-  %t_542 = bitcast i8* %live_111 to i1*
-  store i1 false, i1* %t_542
-  br label %end_541
-end_541:
-  br label %end_102
-end_102:
-  %t_543 = bitcast i8* %slot_7 to i64*
-  %t_544 = load i64, i64* %t_543
-  %t_545 = icmp slt i64 %t_544, 0
-  br i1 %t_545, label %then_546, label %end_548
+  ret %hkl_std.string.String %t_487
+dead_524:
+  %t_523 = bitcast i8* %live_483 to i1*
+  %t_525 = load i1, i1* %t_523
+  br i1 %t_525, label %then_526, label %end_527
+then_526:
+  call void @hkl_drop_std.string.String(i8* %slot_442)
+  %t_528 = bitcast i8* %live_483 to i1*
+  store i1 false, i1* %t_528
+  br label %end_527
+end_527:
+  %t_529 = bitcast i8* %live_352 to i1*
+  %t_530 = load i1, i1* %t_529
+  br i1 %t_530, label %then_531, label %end_532
+then_531:
+  call void @hkl_drop_std.string.String(i8* %slot_349)
+  %t_533 = bitcast i8* %live_352 to i1*
+  store i1 false, i1* %t_533
+  br label %end_532
+end_532:
+  %t_534 = bitcast i8* %live_343 to i1*
+  %t_535 = load i1, i1* %t_534
+  br i1 %t_535, label %then_536, label %end_537
+then_536:
+  call void @hkl_drop_std.string.String(i8* %slot_340)
+  %t_538 = bitcast i8* %live_343 to i1*
+  store i1 false, i1* %t_538
+  br label %end_537
+end_537:
+  %t_539 = bitcast i8* %live_124 to i1*
+  %t_540 = load i1, i1* %t_539
+  br i1 %t_540, label %then_541, label %end_542
+then_541:
+  call void @hkl_drop_std.string.String(i8* %slot_121)
+  %t_543 = bitcast i8* %live_124 to i1*
+  store i1 false, i1* %t_543
+  br label %end_542
+end_542:
+  %t_544 = bitcast i8* %live_115 to i1*
+  %t_545 = load i1, i1* %t_544
+  br i1 %t_545, label %then_546, label %end_547
 then_546:
-  %t_553 = bitcast i8* %slot_552 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_553
-  %t_554 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_552)
-  %t_557 = bitcast i8* %slot_556 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_554, %hkl_std.string.String* %t_557
-  %t_560 = bitcast i8* %live_559 to i1*
-  store i1 true, i1* %t_560
-  %t_561 = bitcast i8* %live_559 to i1*
-  store i1 false, i1* %t_561
-  %t_562 = bitcast i8* %slot_556 to %hkl_std.string.String*
-  %t_563 = load %hkl_std.string.String, %hkl_std.string.String* %t_562
-  %t_566 = bitcast i8* %slot_565 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_563, %hkl_std.string.String* %t_566
-  %t_569 = bitcast i8* %live_568 to i1*
-  store i1 true, i1* %t_569
-  %t_572 = bitcast i8* %slot_571 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([21 x i8]* @.str.ddf206dd520cb895 to i8*), i64 20 }, { i8*, i64 }* %t_572
-  call void @hkl_m_std.string.String_push_str(i8* %slot_565, i8* %slot_571)
-  call void @hkl_m_std.string.String_show(i8* %slot_43, i8* %slot_565)
-  %t_575 = bitcast i8* %slot_574 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([51 x i8]* @.str.37c5162dbd538ed5 to i8*), i64 50 }, { i8*, i64 }* %t_575
-  call void @hkl_m_std.string.String_push_str(i8* %slot_565, i8* %slot_574)
-  %t_576 = bitcast i8* %slot_565 to %hkl_std.string.String*
-  %t_577 = load %hkl_std.string.String, %hkl_std.string.String* %t_576
-  %t_578 = bitcast i8* %slot_550 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_577, %hkl_std.string.String* %t_578
-  %t_579 = bitcast i8* %live_568 to i1*
-  store i1 false, i1* %t_579
-  %t_580 = bitcast i8* %live_568 to i1*
-  %t_581 = load i1, i1* %t_580
-  br i1 %t_581, label %then_582, label %end_583
-then_582:
-  call void @hkl_drop_std.string.String(i8* %slot_565)
-  %t_584 = bitcast i8* %live_568 to i1*
-  store i1 false, i1* %t_584
-  br label %end_583
-end_583:
-  %t_585 = bitcast i8* %live_559 to i1*
-  %t_586 = load i1, i1* %t_585
-  br i1 %t_586, label %then_587, label %end_588
-then_587:
+  call void @hkl_drop_std.string.String(i8* %slot_112)
+  %t_548 = bitcast i8* %live_115 to i1*
+  store i1 false, i1* %t_548
+  br label %end_547
+end_547:
+  br label %end_106
+end_106:
+  %t_549 = bitcast i8* %slot_7 to i64*
+  %t_550 = load i64, i64* %t_549
+  %t_551 = icmp slt i64 %t_550, 0
+  br i1 %t_551, label %then_552, label %end_554
+then_552:
+  %t_559 = bitcast i8* %slot_558 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_559
+  %t_560 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_558)
+  %t_563 = bitcast i8* %slot_562 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_560, %hkl_std.string.String* %t_563
+  %t_566 = bitcast i8* %live_565 to i1*
+  store i1 true, i1* %t_566
+  %t_567 = bitcast i8* %live_565 to i1*
+  store i1 false, i1* %t_567
+  %t_568 = bitcast i8* %slot_562 to %hkl_std.string.String*
+  %t_569 = load %hkl_std.string.String, %hkl_std.string.String* %t_568
+  %t_572 = bitcast i8* %slot_571 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_569, %hkl_std.string.String* %t_572
+  %t_575 = bitcast i8* %live_574 to i1*
+  store i1 true, i1* %t_575
+  %t_578 = bitcast i8* %slot_577 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([21 x i8]* @.str.ddf206dd520cb895 to i8*), i64 20 }, { i8*, i64 }* %t_578
+  call void @hkl_m_std.string.String_push_str(i8* %slot_571, i8* %slot_577)
+  call void @hkl_m_std.string.String_show(i8* %slot_47, i8* %slot_571)
+  %t_581 = bitcast i8* %slot_580 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([51 x i8]* @.str.37c5162dbd538ed5 to i8*), i64 50 }, { i8*, i64 }* %t_581
+  call void @hkl_m_std.string.String_push_str(i8* %slot_571, i8* %slot_580)
+  %t_582 = bitcast i8* %slot_571 to %hkl_std.string.String*
+  %t_583 = load %hkl_std.string.String, %hkl_std.string.String* %t_582
+  %t_584 = bitcast i8* %slot_556 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_583, %hkl_std.string.String* %t_584
+  %t_585 = bitcast i8* %live_574 to i1*
+  store i1 false, i1* %t_585
+  %t_586 = bitcast i8* %live_574 to i1*
+  %t_587 = load i1, i1* %t_586
+  br i1 %t_587, label %then_588, label %end_589
+then_588:
+  call void @hkl_drop_std.string.String(i8* %slot_571)
+  %t_590 = bitcast i8* %live_574 to i1*
+  store i1 false, i1* %t_590
+  br label %end_589
+end_589:
+  %t_591 = bitcast i8* %live_565 to i1*
+  %t_592 = load i1, i1* %t_591
+  br i1 %t_592, label %then_593, label %end_594
+then_593:
+  call void @hkl_drop_std.string.String(i8* %slot_562)
+  %t_595 = bitcast i8* %live_565 to i1*
+  store i1 false, i1* %t_595
+  br label %end_594
+end_594:
+  %t_598 = bitcast i8* %live_597 to i1*
+  store i1 true, i1* %t_598
+  %t_599 = bitcast i8* %live_597 to i1*
+  store i1 false, i1* %t_599
+  %t_600 = bitcast i8* %slot_556 to %hkl_std.string.String*
+  %t_601 = load %hkl_std.string.String, %hkl_std.string.String* %t_600
+  %t_602 = bitcast i8* %live_597 to i1*
+  %t_603 = load i1, i1* %t_602
+  br i1 %t_603, label %then_604, label %end_605
+then_604:
   call void @hkl_drop_std.string.String(i8* %slot_556)
-  %t_589 = bitcast i8* %live_559 to i1*
-  store i1 false, i1* %t_589
-  br label %end_588
-end_588:
-  %t_592 = bitcast i8* %live_591 to i1*
-  store i1 true, i1* %t_592
-  %t_593 = bitcast i8* %live_591 to i1*
-  store i1 false, i1* %t_593
-  %t_594 = bitcast i8* %slot_550 to %hkl_std.string.String*
-  %t_595 = load %hkl_std.string.String, %hkl_std.string.String* %t_594
-  %t_596 = bitcast i8* %live_591 to i1*
-  %t_597 = load i1, i1* %t_596
-  br i1 %t_597, label %then_598, label %end_599
-then_598:
-  call void @hkl_drop_std.string.String(i8* %slot_550)
-  %t_600 = bitcast i8* %live_591 to i1*
-  store i1 false, i1* %t_600
-  br label %end_599
-end_599:
-  %t_601 = bitcast i8* %live_46 to i1*
-  %t_602 = load i1, i1* %t_601
-  br i1 %t_602, label %then_603, label %end_604
-then_603:
-  call void @hkl_drop_std.string.String(i8* %slot_43)
-  %t_605 = bitcast i8* %live_46 to i1*
-  store i1 false, i1* %t_605
-  br label %end_604
-end_604:
-  %t_606 = bitcast i8* %live_37 to i1*
-  %t_607 = load i1, i1* %t_606
-  br i1 %t_607, label %then_608, label %end_609
-then_608:
-  call void @hkl_drop_std.string.String(i8* %slot_34)
-  %t_610 = bitcast i8* %live_37 to i1*
-  store i1 false, i1* %t_610
-  br label %end_609
-end_609:
-  ret %hkl_std.string.String %t_595
-dead_612:
-  %t_611 = bitcast i8* %live_591 to i1*
-  %t_613 = load i1, i1* %t_611
+  %t_606 = bitcast i8* %live_597 to i1*
+  store i1 false, i1* %t_606
+  br label %end_605
+end_605:
+  %t_607 = bitcast i8* %live_50 to i1*
+  %t_608 = load i1, i1* %t_607
+  br i1 %t_608, label %then_609, label %end_610
+then_609:
+  call void @hkl_drop_std.string.String(i8* %slot_47)
+  %t_611 = bitcast i8* %live_50 to i1*
+  store i1 false, i1* %t_611
+  br label %end_610
+end_610:
+  %t_612 = bitcast i8* %live_41 to i1*
+  %t_613 = load i1, i1* %t_612
   br i1 %t_613, label %then_614, label %end_615
 then_614:
-  call void @hkl_drop_std.string.String(i8* %slot_550)
-  %t_616 = bitcast i8* %live_591 to i1*
+  call void @hkl_drop_std.string.String(i8* %slot_38)
+  %t_616 = bitcast i8* %live_41 to i1*
   store i1 false, i1* %t_616
   br label %end_615
 end_615:
-  br label %end_548
-end_548:
-  %t_617 = bitcast i8* %slot_7 to i64*
-  %t_618 = load i64, i64* %t_617
-  %t_621 = bitcast i8* %slot_620 to i64*
-  store i64 %t_618, i64* %t_621
-  %t_624 = bitcast i8* %slot_623 to i64*
-  store i64 0, i64* %t_624
-  %t_627 = bitcast i8* %slot_626 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_627
-  %t_628 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_626)
-  %t_631 = bitcast i8* %slot_630 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_628, %hkl_std.string.String* %t_631
-  %t_634 = bitcast i8* %live_633 to i1*
-  store i1 true, i1* %t_634
-  %t_635 = bitcast i8* %live_633 to i1*
-  store i1 false, i1* %t_635
-  %t_636 = bitcast i8* %slot_630 to %hkl_std.string.String*
-  %t_637 = load %hkl_std.string.String, %hkl_std.string.String* %t_636
-  %t_640 = bitcast i8* %slot_639 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_637, %hkl_std.string.String* %t_640
-  %t_643 = bitcast i8* %live_642 to i1*
-  store i1 true, i1* %t_643
-  %t_646 = bitcast i8* %slot_645 to i1*
-  store i1 false, i1* %t_646
-  %t_647 = bitcast i8* %slot_11 to i8**
-  %t_648 = load i8*, i8** %t_647
-  %t_649 = bitcast i8* %slot_7 to i64*
-  %t_650 = load i64, i64* %t_649
-  %t_651 = call i8* @hkl_m_std.list.List__hklc.load.Package_at(i8* %t_648, i64 %t_650)
-  %t_652 = bitcast i8* %t_651 to %hkl_hklc.load.Package*
-  %t_653 = getelementptr %hkl_hklc.load.Package, %hkl_hklc.load.Package* %t_652, i32 0, i32 2
-  %t_654 = bitcast %hkl_std.list.List__hklc.packages.DependencyRoot* %t_653 to i8*
-  %t_655 = call i64 @hkl_m_std.list.List__hklc.packages.DependencyRoot_len(i8* %t_654)
-  %t_658 = bitcast i8* %slot_657 to i64*
-  store i64 %t_655, i64* %t_658
-  %t_659 = bitcast i8* %slot_657 to i64*
-  %t_660 = load i64, i64* %t_659
-  %t_663 = bitcast i8* %slot_662 to i64*
-  store i64 0, i64* %t_663
-  br label %for_664
-for_664:
-  %t_668 = bitcast i8* %slot_662 to i64*
-  %t_669 = load i64, i64* %t_668
-  %t_670 = icmp slt i64 %t_669, %t_660
-  br i1 %t_670, label %body_665, label %end_667
-body_665:
-  %t_671 = bitcast i8* %slot_11 to i8**
-  %t_672 = load i8*, i8** %t_671
-  %t_673 = bitcast i8* %slot_7 to i64*
-  %t_674 = load i64, i64* %t_673
-  %t_675 = call i8* @hkl_m_std.list.List__hklc.load.Package_at(i8* %t_672, i64 %t_674)
-  %t_676 = bitcast i8* %t_675 to %hkl_hklc.load.Package*
-  %t_677 = getelementptr %hkl_hklc.load.Package, %hkl_hklc.load.Package* %t_676, i32 0, i32 2
-  %t_678 = bitcast %hkl_std.list.List__hklc.packages.DependencyRoot* %t_677 to i8*
-  %t_679 = bitcast i8* %slot_662 to i64*
+  ret %hkl_std.string.String %t_601
+dead_618:
+  %t_617 = bitcast i8* %live_597 to i1*
+  %t_619 = load i1, i1* %t_617
+  br i1 %t_619, label %then_620, label %end_621
+then_620:
+  call void @hkl_drop_std.string.String(i8* %slot_556)
+  %t_622 = bitcast i8* %live_597 to i1*
+  store i1 false, i1* %t_622
+  br label %end_621
+end_621:
+  br label %end_554
+end_554:
+  %t_623 = bitcast i8* %slot_7 to i64*
+  %t_624 = load i64, i64* %t_623
+  %t_627 = bitcast i8* %slot_626 to i64*
+  store i64 %t_624, i64* %t_627
+  %t_630 = bitcast i8* %slot_629 to i64*
+  store i64 0, i64* %t_630
+  %t_633 = bitcast i8* %slot_632 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_633
+  %t_634 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_632)
+  %t_637 = bitcast i8* %slot_636 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_634, %hkl_std.string.String* %t_637
+  %t_640 = bitcast i8* %live_639 to i1*
+  store i1 true, i1* %t_640
+  %t_641 = bitcast i8* %live_639 to i1*
+  store i1 false, i1* %t_641
+  %t_642 = bitcast i8* %slot_636 to %hkl_std.string.String*
+  %t_643 = load %hkl_std.string.String, %hkl_std.string.String* %t_642
+  %t_646 = bitcast i8* %slot_645 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_643, %hkl_std.string.String* %t_646
+  %t_649 = bitcast i8* %live_648 to i1*
+  store i1 true, i1* %t_649
+  %t_652 = bitcast i8* %slot_651 to i1*
+  store i1 false, i1* %t_652
+  %t_653 = bitcast i8* %slot_11 to i8**
+  %t_654 = load i8*, i8** %t_653
+  %t_655 = bitcast i8* %slot_7 to i64*
+  %t_656 = load i64, i64* %t_655
+  %t_657 = call i8* @hkl_m_std.list.List__hklc.load.Package_at(i8* %t_654, i64 %t_656)
+  %t_658 = bitcast i8* %t_657 to %hkl_hklc.load.Package*
+  %t_659 = getelementptr %hkl_hklc.load.Package, %hkl_hklc.load.Package* %t_658, i32 0, i32 2
+  %t_660 = bitcast %hkl_std.list.List__hklc.packages.DependencyRoot* %t_659 to i8*
+  %t_661 = call i64 @hkl_m_std.list.List__hklc.packages.DependencyRoot_len(i8* %t_660)
+  %t_664 = bitcast i8* %slot_663 to i64*
+  store i64 %t_661, i64* %t_664
+  %t_665 = bitcast i8* %slot_663 to i64*
+  %t_666 = load i64, i64* %t_665
+  %t_669 = bitcast i8* %slot_668 to i64*
+  store i64 0, i64* %t_669
+  br label %for_670
+for_670:
+  %t_674 = bitcast i8* %slot_668 to i64*
+  %t_675 = load i64, i64* %t_674
+  %t_676 = icmp slt i64 %t_675, %t_666
+  br i1 %t_676, label %body_671, label %end_673
+body_671:
+  %t_677 = bitcast i8* %slot_11 to i8**
+  %t_678 = load i8*, i8** %t_677
+  %t_679 = bitcast i8* %slot_7 to i64*
   %t_680 = load i64, i64* %t_679
-  %t_681 = call i8* @hkl_m_std.list.List__hklc.packages.DependencyRoot_at(i8* %t_678, i64 %t_680)
-  %t_682 = bitcast i8* %t_681 to %hkl_hklc.packages.DependencyRoot*
-  %t_683 = getelementptr %hkl_hklc.packages.DependencyRoot, %hkl_hklc.packages.DependencyRoot* %t_682, i32 0, i32 0
-  %t_684 = bitcast %hkl_std.string.String* %t_683 to i8*
-  %t_685 = bitcast i8* %slot_3 to i8**
-  %t_686 = load i8*, i8** %t_685
-  %t_687 = call i8* @hkl_m_std.list.List__std.string.String_at(i8* %t_686, i64 0)
-  %t_688 = bitcast i8* %t_684 to %hkl_std.string.String*
-  %t_689 = load %hkl_std.string.String, %hkl_std.string.String* %t_688
-  %t_692 = bitcast i8* %slot_691 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_689, %hkl_std.string.String* %t_692
-  %t_693 = bitcast i8* %t_687 to %hkl_std.string.String*
-  %t_694 = load %hkl_std.string.String, %hkl_std.string.String* %t_693
-  %t_697 = bitcast i8* %slot_696 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_694, %hkl_std.string.String* %t_697
-  %t_698 = call i1 @hkl_eq_std.string.String(i8* %slot_691, i8* %slot_696)
-  br i1 %t_698, label %then_699, label %end_701
-then_699:
-  %t_702 = bitcast i8* %slot_11 to i8**
-  %t_703 = load i8*, i8** %t_702
-  %t_704 = bitcast i8* %slot_7 to i64*
-  %t_705 = load i64, i64* %t_704
-  %t_706 = call i8* @hkl_m_std.list.List__hklc.load.Package_at(i8* %t_703, i64 %t_705)
-  %t_707 = bitcast i8* %t_706 to %hkl_hklc.load.Package*
-  %t_708 = getelementptr %hkl_hklc.load.Package, %hkl_hklc.load.Package* %t_707, i32 0, i32 2
-  %t_709 = bitcast %hkl_std.list.List__hklc.packages.DependencyRoot* %t_708 to i8*
-  %t_710 = bitcast i8* %slot_662 to i64*
+  %t_681 = call i8* @hkl_m_std.list.List__hklc.load.Package_at(i8* %t_678, i64 %t_680)
+  %t_682 = bitcast i8* %t_681 to %hkl_hklc.load.Package*
+  %t_683 = getelementptr %hkl_hklc.load.Package, %hkl_hklc.load.Package* %t_682, i32 0, i32 2
+  %t_684 = bitcast %hkl_std.list.List__hklc.packages.DependencyRoot* %t_683 to i8*
+  %t_685 = bitcast i8* %slot_668 to i64*
+  %t_686 = load i64, i64* %t_685
+  %t_687 = call i8* @hkl_m_std.list.List__hklc.packages.DependencyRoot_at(i8* %t_684, i64 %t_686)
+  %t_688 = bitcast i8* %t_687 to %hkl_hklc.packages.DependencyRoot*
+  %t_689 = getelementptr %hkl_hklc.packages.DependencyRoot, %hkl_hklc.packages.DependencyRoot* %t_688, i32 0, i32 0
+  %t_690 = bitcast %hkl_std.string.String* %t_689 to i8*
+  %t_691 = bitcast i8* %slot_3 to i8**
+  %t_692 = load i8*, i8** %t_691
+  %t_693 = call i8* @hkl_m_std.list.List__std.string.String_at(i8* %t_692, i64 0)
+  %t_694 = bitcast i8* %t_690 to %hkl_std.string.String*
+  %t_695 = load %hkl_std.string.String, %hkl_std.string.String* %t_694
+  %t_698 = bitcast i8* %slot_697 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_695, %hkl_std.string.String* %t_698
+  %t_699 = bitcast i8* %t_693 to %hkl_std.string.String*
+  %t_700 = load %hkl_std.string.String, %hkl_std.string.String* %t_699
+  %t_703 = bitcast i8* %slot_702 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_700, %hkl_std.string.String* %t_703
+  %t_704 = call i1 @hkl_eq_std.string.String(i8* %slot_697, i8* %slot_702)
+  br i1 %t_704, label %then_705, label %end_707
+then_705:
+  %t_708 = bitcast i8* %slot_11 to i8**
+  %t_709 = load i8*, i8** %t_708
+  %t_710 = bitcast i8* %slot_7 to i64*
   %t_711 = load i64, i64* %t_710
-  %t_712 = call i8* @hkl_m_std.list.List__hklc.packages.DependencyRoot_at(i8* %t_709, i64 %t_711)
-  %t_713 = bitcast i8* %t_712 to %hkl_hklc.packages.DependencyRoot*
-  %t_714 = getelementptr %hkl_hklc.packages.DependencyRoot, %hkl_hklc.packages.DependencyRoot* %t_713, i32 0, i32 1
-  %t_715 = bitcast %hkl_std.string.String* %t_714 to i8*
-  %t_716 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_715)
-  %t_719 = bitcast i8* %slot_718 to { i8*, i64 }*
-  store { i8*, i64 } %t_716, { i8*, i64 }* %t_719
-  %t_720 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_718)
-  %t_723 = bitcast i8* %slot_722 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_720, %hkl_std.string.String* %t_723
-  %t_726 = bitcast i8* %live_725 to i1*
-  store i1 true, i1* %t_726
-  %t_727 = bitcast i8* %live_725 to i1*
-  store i1 false, i1* %t_727
-  %t_728 = bitcast i8* %slot_722 to %hkl_std.string.String*
-  %t_729 = load %hkl_std.string.String, %hkl_std.string.String* %t_728
-  %t_732 = bitcast i8* %slot_731 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_729, %hkl_std.string.String* %t_732
-  %t_735 = bitcast i8* %live_734 to i1*
-  store i1 true, i1* %t_735
-  %t_736 = bitcast i8* %slot_731 to %hkl_std.string.String*
-  %t_737 = load %hkl_std.string.String, %hkl_std.string.String* %t_736
-  %t_738 = bitcast i8* %live_734 to i1*
-  store i1 false, i1* %t_738
-  %t_739 = bitcast i8* %live_642 to i1*
-  %t_740 = load i1, i1* %t_739
-  br i1 %t_740, label %then_741, label %end_742
-then_741:
-  call void @hkl_drop_std.string.String(i8* %slot_639)
-  br label %end_742
-end_742:
-  %t_743 = bitcast i8* %slot_639 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_737, %hkl_std.string.String* %t_743
-  %t_744 = bitcast i8* %live_642 to i1*
-  store i1 true, i1* %t_744
-  %t_745 = bitcast i8* %live_734 to i1*
+  %t_712 = call i8* @hkl_m_std.list.List__hklc.load.Package_at(i8* %t_709, i64 %t_711)
+  %t_713 = bitcast i8* %t_712 to %hkl_hklc.load.Package*
+  %t_714 = getelementptr %hkl_hklc.load.Package, %hkl_hklc.load.Package* %t_713, i32 0, i32 2
+  %t_715 = bitcast %hkl_std.list.List__hklc.packages.DependencyRoot* %t_714 to i8*
+  %t_716 = bitcast i8* %slot_668 to i64*
+  %t_717 = load i64, i64* %t_716
+  %t_718 = call i8* @hkl_m_std.list.List__hklc.packages.DependencyRoot_at(i8* %t_715, i64 %t_717)
+  %t_719 = bitcast i8* %t_718 to %hkl_hklc.packages.DependencyRoot*
+  %t_720 = getelementptr %hkl_hklc.packages.DependencyRoot, %hkl_hklc.packages.DependencyRoot* %t_719, i32 0, i32 1
+  %t_721 = bitcast %hkl_std.string.String* %t_720 to i8*
+  %t_722 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_721)
+  %t_725 = bitcast i8* %slot_724 to { i8*, i64 }*
+  store { i8*, i64 } %t_722, { i8*, i64 }* %t_725
+  %t_726 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_724)
+  %t_729 = bitcast i8* %slot_728 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_726, %hkl_std.string.String* %t_729
+  %t_732 = bitcast i8* %live_731 to i1*
+  store i1 true, i1* %t_732
+  %t_733 = bitcast i8* %live_731 to i1*
+  store i1 false, i1* %t_733
+  %t_734 = bitcast i8* %slot_728 to %hkl_std.string.String*
+  %t_735 = load %hkl_std.string.String, %hkl_std.string.String* %t_734
+  %t_738 = bitcast i8* %slot_737 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_735, %hkl_std.string.String* %t_738
+  %t_741 = bitcast i8* %live_740 to i1*
+  store i1 true, i1* %t_741
+  %t_742 = bitcast i8* %slot_737 to %hkl_std.string.String*
+  %t_743 = load %hkl_std.string.String, %hkl_std.string.String* %t_742
+  %t_744 = bitcast i8* %live_740 to i1*
+  store i1 false, i1* %t_744
+  %t_745 = bitcast i8* %live_648 to i1*
   %t_746 = load i1, i1* %t_745
   br i1 %t_746, label %then_747, label %end_748
 then_747:
-  call void @hkl_drop_std.string.String(i8* %slot_731)
-  %t_749 = bitcast i8* %live_734 to i1*
-  store i1 false, i1* %t_749
+  call void @hkl_drop_std.string.String(i8* %slot_645)
   br label %end_748
 end_748:
-  %t_750 = bitcast i8* %live_725 to i1*
-  %t_751 = load i1, i1* %t_750
-  br i1 %t_751, label %then_752, label %end_753
-then_752:
-  call void @hkl_drop_std.string.String(i8* %slot_722)
-  %t_754 = bitcast i8* %live_725 to i1*
-  store i1 false, i1* %t_754
-  br label %end_753
-end_753:
-  %t_755 = bitcast i8* %slot_645 to i1*
-  store i1 true, i1* %t_755
-  br label %end_701
-end_701:
-  br label %step_666
-step_666:
-  %t_756 = bitcast i8* %slot_662 to i64*
-  %t_757 = load i64, i64* %t_756
-  %t_758 = add i64 %t_757, 1
-  %t_759 = bitcast i8* %slot_662 to i64*
-  store i64 %t_758, i64* %t_759
-  br label %for_664
-end_667:
-  %t_760 = bitcast i8* %slot_645 to i1*
-  %t_761 = load i1, i1* %t_760
-  br i1 %t_761, label %then_762, label %end_764
-then_762:
-  %t_765 = sub i64 0, 1
-  %t_766 = bitcast i8* %slot_620 to i64*
-  store i64 %t_765, i64* %t_766
-  %t_767 = bitcast i8* %slot_11 to i8**
-  %t_768 = load i8*, i8** %t_767
-  %t_769 = call i64 @hkl_m_std.list.List__hklc.load.Package_len(i8* %t_768)
-  %t_772 = bitcast i8* %slot_771 to i64*
-  store i64 %t_769, i64* %t_772
-  %t_773 = bitcast i8* %slot_771 to i64*
-  %t_774 = load i64, i64* %t_773
-  %t_777 = bitcast i8* %slot_776 to i64*
-  store i64 0, i64* %t_777
-  br label %for_778
-for_778:
-  %t_782 = bitcast i8* %slot_776 to i64*
-  %t_783 = load i64, i64* %t_782
-  %t_784 = icmp slt i64 %t_783, %t_774
-  br i1 %t_784, label %body_779, label %end_781
-body_779:
-  %t_785 = bitcast i8* %slot_620 to i64*
-  %t_786 = load i64, i64* %t_785
-  %t_787 = icmp slt i64 %t_786, 0
-  %t_790 = bitcast i8* %slot_789 to i1*
-  store i1 %t_787, i1* %t_790
-  br i1 %t_787, label %rhs_791, label %end_792
-rhs_791:
-  %t_793 = bitcast i8* %slot_11 to i8**
-  %t_794 = load i8*, i8** %t_793
-  %t_795 = bitcast i8* %slot_776 to i64*
-  %t_796 = load i64, i64* %t_795
-  %t_797 = call i8* @hkl_m_std.list.List__hklc.load.Package_at(i8* %t_794, i64 %t_796)
-  %t_798 = bitcast i8* %t_797 to %hkl_hklc.load.Package*
-  %t_799 = getelementptr %hkl_hklc.load.Package, %hkl_hklc.load.Package* %t_798, i32 0, i32 0
-  %t_800 = bitcast %hkl_std.string.String* %t_799 to i8*
-  %t_801 = bitcast i8* %t_800 to %hkl_std.string.String*
-  %t_802 = load %hkl_std.string.String, %hkl_std.string.String* %t_801
-  %t_805 = bitcast i8* %slot_804 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_802, %hkl_std.string.String* %t_805
-  %t_806 = bitcast i8* %slot_639 to %hkl_std.string.String*
-  %t_807 = load %hkl_std.string.String, %hkl_std.string.String* %t_806
-  %t_810 = bitcast i8* %slot_809 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_807, %hkl_std.string.String* %t_810
-  %t_811 = call i1 @hkl_eq_std.string.String(i8* %slot_804, i8* %slot_809)
-  %t_812 = bitcast i8* %slot_789 to i1*
-  store i1 %t_811, i1* %t_812
-  br label %end_792
-end_792:
-  %t_813 = bitcast i8* %slot_789 to i1*
-  %t_814 = load i1, i1* %t_813
-  br i1 %t_814, label %then_815, label %end_817
-then_815:
-  %t_818 = bitcast i8* %slot_776 to i64*
-  %t_819 = load i64, i64* %t_818
-  %t_820 = bitcast i8* %slot_620 to i64*
-  store i64 %t_819, i64* %t_820
-  br label %end_817
-end_817:
-  br label %step_780
-step_780:
-  %t_821 = bitcast i8* %slot_776 to i64*
-  %t_822 = load i64, i64* %t_821
-  %t_823 = add i64 %t_822, 1
-  %t_824 = bitcast i8* %slot_776 to i64*
-  store i64 %t_823, i64* %t_824
-  br label %for_778
-end_781:
-  %t_825 = bitcast i8* %slot_620 to i64*
-  %t_826 = load i64, i64* %t_825
-  %t_827 = icmp slt i64 %t_826, 0
-  br i1 %t_827, label %then_828, label %end_830
-then_828:
-  %t_831 = bitcast i8* %slot_11 to i8**
-  %t_832 = load i8*, i8** %t_831
-  %t_833 = bitcast i8* %live_642 to i1*
-  store i1 false, i1* %t_833
-  %t_834 = bitcast i8* %slot_639 to %hkl_std.string.String*
-  %t_835 = load %hkl_std.string.String, %hkl_std.string.String* %t_834
-  %t_836 = bitcast i8* %slot_15 to i8**
-  %t_837 = load i8*, i8** %t_836
-  %t_838 = call %hkl_hklc.load.Package @hkl_f_hklc.load.open_package(%hkl_std.string.String %t_835, i8* %t_837)
-  %t_841 = bitcast i8* %slot_840 to %hkl_hklc.load.Package*
-  store %hkl_hklc.load.Package %t_838, %hkl_hklc.load.Package* %t_841
-  %t_844 = bitcast i8* %live_843 to i1*
-  store i1 true, i1* %t_844
-  %t_845 = bitcast i8* %slot_840 to %hkl_hklc.load.Package*
-  %t_846 = load %hkl_hklc.load.Package, %hkl_hklc.load.Package* %t_845
-  %t_847 = bitcast i8* %live_843 to i1*
-  store i1 false, i1* %t_847
-  call void @hkl_m_std.list.List__hklc.load.Package_push(i8* %t_832, %hkl_hklc.load.Package %t_846)
-  %t_848 = bitcast i8* %live_843 to i1*
-  %t_849 = load i1, i1* %t_848
-  br i1 %t_849, label %then_850, label %end_851
-then_850:
-  call void @hkl_drop_hklc.load.Package(i8* %slot_840)
-  %t_852 = bitcast i8* %live_843 to i1*
-  store i1 false, i1* %t_852
-  br label %end_851
-end_851:
-  %t_853 = bitcast i8* %slot_11 to i8**
-  %t_854 = load i8*, i8** %t_853
-  %t_855 = call i64 @hkl_m_std.list.List__hklc.load.Package_len(i8* %t_854)
-  %t_858 = bitcast i8* %slot_857 to i64*
-  store i64 %t_855, i64* %t_858
-  %t_859 = bitcast i8* %slot_857 to i64*
-  %t_860 = load i64, i64* %t_859
-  %t_861 = call i64 @hkl_sub_int64(i64 %t_860, i64 1)
-  %t_862 = bitcast i8* %slot_620 to i64*
-  store i64 %t_861, i64* %t_862
-  br label %end_830
-end_830:
-  %t_863 = bitcast i8* %slot_623 to i64*
-  store i64 1, i64* %t_863
-  br label %end_764
-end_764:
-  %t_864 = bitcast i8* %slot_11 to i8**
-  %t_865 = load i8*, i8** %t_864
-  %t_866 = bitcast i8* %slot_620 to i64*
-  %t_867 = load i64, i64* %t_866
-  %t_868 = call i8* @hkl_m_std.list.List__hklc.load.Package_at(i8* %t_865, i64 %t_867)
-  %t_869 = bitcast i8* %t_868 to %hkl_hklc.load.Package*
-  %t_870 = getelementptr %hkl_hklc.load.Package, %hkl_hklc.load.Package* %t_869, i32 0, i32 0
-  %t_871 = bitcast %hkl_std.string.String* %t_870 to i8*
-  %t_872 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_871)
-  %t_875 = bitcast i8* %slot_874 to { i8*, i64 }*
-  store { i8*, i64 } %t_872, { i8*, i64 }* %t_875
-  %t_876 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_874)
-  %t_879 = bitcast i8* %slot_878 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_876, %hkl_std.string.String* %t_879
-  %t_882 = bitcast i8* %live_881 to i1*
-  store i1 true, i1* %t_882
-  %t_883 = bitcast i8* %live_881 to i1*
-  store i1 false, i1* %t_883
-  %t_884 = bitcast i8* %slot_878 to %hkl_std.string.String*
-  %t_885 = load %hkl_std.string.String, %hkl_std.string.String* %t_884
-  %t_888 = bitcast i8* %slot_887 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_885, %hkl_std.string.String* %t_888
-  %t_891 = bitcast i8* %live_890 to i1*
-  store i1 true, i1* %t_891
-  %t_892 = bitcast i8* %slot_623 to i64*
-  %t_893 = load i64, i64* %t_892
-  %t_894 = bitcast i8* %slot_3 to i8**
-  %t_895 = load i8*, i8** %t_894
-  %t_896 = call i64 @hkl_m_std.list.List__std.string.String_len(i8* %t_895)
-  %t_899 = bitcast i8* %slot_898 to i64*
-  store i64 %t_896, i64* %t_899
-  %t_900 = bitcast i8* %slot_898 to i64*
-  %t_901 = load i64, i64* %t_900
-  %t_902 = icmp eq i64 %t_893, %t_901
-  br i1 %t_902, label %then_903, label %end_905
-then_903:
-  %t_906 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_887)
-  %t_909 = bitcast i8* %slot_908 to { i8*, i64 }*
-  store { i8*, i64 } %t_906, { i8*, i64 }* %t_909
-  %t_912 = bitcast i8* %slot_911 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([4 x i8]* @.str.9e9c4e059469034b to i8*), i64 3 }, { i8*, i64 }* %t_912
-  %t_913 = call %hkl_std.string.String @hkl_f_hklc.load.join_path(i8* %slot_908, i8* %slot_911)
-  %t_916 = bitcast i8* %slot_915 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_913, %hkl_std.string.String* %t_916
-  %t_919 = bitcast i8* %live_918 to i1*
-  store i1 true, i1* %t_919
-  %t_920 = bitcast i8* %live_918 to i1*
-  store i1 false, i1* %t_920
-  %t_921 = bitcast i8* %slot_915 to %hkl_std.string.String*
-  %t_922 = load %hkl_std.string.String, %hkl_std.string.String* %t_921
-  %t_925 = bitcast i8* %slot_924 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_922, %hkl_std.string.String* %t_925
-  %t_928 = bitcast i8* %live_927 to i1*
-  store i1 true, i1* %t_928
-  %t_929 = bitcast i8* %slot_924 to %hkl_std.string.String*
-  %t_930 = load %hkl_std.string.String, %hkl_std.string.String* %t_929
-  %t_931 = bitcast i8* %live_927 to i1*
-  store i1 false, i1* %t_931
-  %t_932 = bitcast i8* %live_890 to i1*
-  %t_933 = load i1, i1* %t_932
-  br i1 %t_933, label %then_934, label %end_935
-then_934:
-  call void @hkl_drop_std.string.String(i8* %slot_887)
-  br label %end_935
-end_935:
-  %t_936 = bitcast i8* %slot_887 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_930, %hkl_std.string.String* %t_936
-  %t_937 = bitcast i8* %live_890 to i1*
-  store i1 true, i1* %t_937
-  %t_938 = bitcast i8* %live_927 to i1*
+  %t_749 = bitcast i8* %slot_645 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_743, %hkl_std.string.String* %t_749
+  %t_750 = bitcast i8* %live_648 to i1*
+  store i1 true, i1* %t_750
+  %t_751 = bitcast i8* %live_740 to i1*
+  %t_752 = load i1, i1* %t_751
+  br i1 %t_752, label %then_753, label %end_754
+then_753:
+  call void @hkl_drop_std.string.String(i8* %slot_737)
+  %t_755 = bitcast i8* %live_740 to i1*
+  store i1 false, i1* %t_755
+  br label %end_754
+end_754:
+  %t_756 = bitcast i8* %live_731 to i1*
+  %t_757 = load i1, i1* %t_756
+  br i1 %t_757, label %then_758, label %end_759
+then_758:
+  call void @hkl_drop_std.string.String(i8* %slot_728)
+  %t_760 = bitcast i8* %live_731 to i1*
+  store i1 false, i1* %t_760
+  br label %end_759
+end_759:
+  %t_761 = bitcast i8* %slot_651 to i1*
+  store i1 true, i1* %t_761
+  br label %end_707
+end_707:
+  br label %step_672
+step_672:
+  %t_762 = bitcast i8* %slot_668 to i64*
+  %t_763 = load i64, i64* %t_762
+  %t_764 = add i64 %t_763, 1
+  %t_765 = bitcast i8* %slot_668 to i64*
+  store i64 %t_764, i64* %t_765
+  br label %for_670
+end_673:
+  %t_766 = bitcast i8* %slot_651 to i1*
+  %t_767 = load i1, i1* %t_766
+  br i1 %t_767, label %then_768, label %end_770
+then_768:
+  %t_771 = sub i64 0, 1
+  %t_772 = bitcast i8* %slot_626 to i64*
+  store i64 %t_771, i64* %t_772
+  %t_773 = bitcast i8* %slot_11 to i8**
+  %t_774 = load i8*, i8** %t_773
+  %t_775 = call i64 @hkl_m_std.list.List__hklc.load.Package_len(i8* %t_774)
+  %t_778 = bitcast i8* %slot_777 to i64*
+  store i64 %t_775, i64* %t_778
+  %t_779 = bitcast i8* %slot_777 to i64*
+  %t_780 = load i64, i64* %t_779
+  %t_783 = bitcast i8* %slot_782 to i64*
+  store i64 0, i64* %t_783
+  br label %for_784
+for_784:
+  %t_788 = bitcast i8* %slot_782 to i64*
+  %t_789 = load i64, i64* %t_788
+  %t_790 = icmp slt i64 %t_789, %t_780
+  br i1 %t_790, label %body_785, label %end_787
+body_785:
+  %t_791 = bitcast i8* %slot_626 to i64*
+  %t_792 = load i64, i64* %t_791
+  %t_793 = icmp slt i64 %t_792, 0
+  %t_796 = bitcast i8* %slot_795 to i1*
+  store i1 %t_793, i1* %t_796
+  br i1 %t_793, label %rhs_797, label %end_798
+rhs_797:
+  %t_799 = bitcast i8* %slot_11 to i8**
+  %t_800 = load i8*, i8** %t_799
+  %t_801 = bitcast i8* %slot_782 to i64*
+  %t_802 = load i64, i64* %t_801
+  %t_803 = call i8* @hkl_m_std.list.List__hklc.load.Package_at(i8* %t_800, i64 %t_802)
+  %t_804 = bitcast i8* %t_803 to %hkl_hklc.load.Package*
+  %t_805 = getelementptr %hkl_hklc.load.Package, %hkl_hklc.load.Package* %t_804, i32 0, i32 0
+  %t_806 = bitcast %hkl_std.string.String* %t_805 to i8*
+  %t_807 = bitcast i8* %t_806 to %hkl_std.string.String*
+  %t_808 = load %hkl_std.string.String, %hkl_std.string.String* %t_807
+  %t_811 = bitcast i8* %slot_810 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_808, %hkl_std.string.String* %t_811
+  %t_812 = bitcast i8* %slot_645 to %hkl_std.string.String*
+  %t_813 = load %hkl_std.string.String, %hkl_std.string.String* %t_812
+  %t_816 = bitcast i8* %slot_815 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_813, %hkl_std.string.String* %t_816
+  %t_817 = call i1 @hkl_eq_std.string.String(i8* %slot_810, i8* %slot_815)
+  %t_818 = bitcast i8* %slot_795 to i1*
+  store i1 %t_817, i1* %t_818
+  br label %end_798
+end_798:
+  %t_819 = bitcast i8* %slot_795 to i1*
+  %t_820 = load i1, i1* %t_819
+  br i1 %t_820, label %then_821, label %end_823
+then_821:
+  %t_824 = bitcast i8* %slot_782 to i64*
+  %t_825 = load i64, i64* %t_824
+  %t_826 = bitcast i8* %slot_626 to i64*
+  store i64 %t_825, i64* %t_826
+  br label %end_823
+end_823:
+  br label %step_786
+step_786:
+  %t_827 = bitcast i8* %slot_782 to i64*
+  %t_828 = load i64, i64* %t_827
+  %t_829 = add i64 %t_828, 1
+  %t_830 = bitcast i8* %slot_782 to i64*
+  store i64 %t_829, i64* %t_830
+  br label %for_784
+end_787:
+  %t_831 = bitcast i8* %slot_626 to i64*
+  %t_832 = load i64, i64* %t_831
+  %t_833 = icmp slt i64 %t_832, 0
+  br i1 %t_833, label %then_834, label %end_836
+then_834:
+  %t_837 = bitcast i8* %slot_11 to i8**
+  %t_838 = load i8*, i8** %t_837
+  %t_839 = bitcast i8* %live_648 to i1*
+  store i1 false, i1* %t_839
+  %t_840 = bitcast i8* %slot_645 to %hkl_std.string.String*
+  %t_841 = load %hkl_std.string.String, %hkl_std.string.String* %t_840
+  %t_842 = bitcast i8* %slot_15 to i8**
+  %t_843 = load i8*, i8** %t_842
+  %t_844 = call %hkl_hklc.load.Package @hkl_f_hklc.load.open_package(%hkl_std.string.String %t_841, i8* %t_843)
+  %t_847 = bitcast i8* %slot_846 to %hkl_hklc.load.Package*
+  store %hkl_hklc.load.Package %t_844, %hkl_hklc.load.Package* %t_847
+  %t_850 = bitcast i8* %live_849 to i1*
+  store i1 true, i1* %t_850
+  %t_851 = bitcast i8* %slot_846 to %hkl_hklc.load.Package*
+  %t_852 = load %hkl_hklc.load.Package, %hkl_hklc.load.Package* %t_851
+  %t_853 = bitcast i8* %live_849 to i1*
+  store i1 false, i1* %t_853
+  call void @hkl_m_std.list.List__hklc.load.Package_push(i8* %t_838, %hkl_hklc.load.Package %t_852)
+  %t_854 = bitcast i8* %live_849 to i1*
+  %t_855 = load i1, i1* %t_854
+  br i1 %t_855, label %then_856, label %end_857
+then_856:
+  call void @hkl_drop_hklc.load.Package(i8* %slot_846)
+  %t_858 = bitcast i8* %live_849 to i1*
+  store i1 false, i1* %t_858
+  br label %end_857
+end_857:
+  %t_859 = bitcast i8* %slot_11 to i8**
+  %t_860 = load i8*, i8** %t_859
+  %t_861 = call i64 @hkl_m_std.list.List__hklc.load.Package_len(i8* %t_860)
+  %t_864 = bitcast i8* %slot_863 to i64*
+  store i64 %t_861, i64* %t_864
+  %t_865 = bitcast i8* %slot_863 to i64*
+  %t_866 = load i64, i64* %t_865
+  %t_867 = call i64 @hkl_sub_int64(i64 %t_866, i64 1)
+  %t_868 = bitcast i8* %slot_626 to i64*
+  store i64 %t_867, i64* %t_868
+  br label %end_836
+end_836:
+  %t_869 = bitcast i8* %slot_629 to i64*
+  store i64 1, i64* %t_869
+  br label %end_770
+end_770:
+  %t_870 = bitcast i8* %slot_11 to i8**
+  %t_871 = load i8*, i8** %t_870
+  %t_872 = bitcast i8* %slot_626 to i64*
+  %t_873 = load i64, i64* %t_872
+  %t_874 = call i8* @hkl_m_std.list.List__hklc.load.Package_at(i8* %t_871, i64 %t_873)
+  %t_875 = bitcast i8* %t_874 to %hkl_hklc.load.Package*
+  %t_876 = getelementptr %hkl_hklc.load.Package, %hkl_hklc.load.Package* %t_875, i32 0, i32 0
+  %t_877 = bitcast %hkl_std.string.String* %t_876 to i8*
+  %t_878 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_877)
+  %t_881 = bitcast i8* %slot_880 to { i8*, i64 }*
+  store { i8*, i64 } %t_878, { i8*, i64 }* %t_881
+  %t_882 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_880)
+  %t_885 = bitcast i8* %slot_884 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_882, %hkl_std.string.String* %t_885
+  %t_888 = bitcast i8* %live_887 to i1*
+  store i1 true, i1* %t_888
+  %t_889 = bitcast i8* %live_887 to i1*
+  store i1 false, i1* %t_889
+  %t_890 = bitcast i8* %slot_884 to %hkl_std.string.String*
+  %t_891 = load %hkl_std.string.String, %hkl_std.string.String* %t_890
+  %t_894 = bitcast i8* %slot_893 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_891, %hkl_std.string.String* %t_894
+  %t_897 = bitcast i8* %live_896 to i1*
+  store i1 true, i1* %t_897
+  %t_898 = bitcast i8* %slot_629 to i64*
+  %t_899 = load i64, i64* %t_898
+  %t_900 = bitcast i8* %slot_3 to i8**
+  %t_901 = load i8*, i8** %t_900
+  %t_902 = call i64 @hkl_m_std.list.List__std.string.String_len(i8* %t_901)
+  %t_905 = bitcast i8* %slot_904 to i64*
+  store i64 %t_902, i64* %t_905
+  %t_906 = bitcast i8* %slot_904 to i64*
+  %t_907 = load i64, i64* %t_906
+  %t_908 = icmp eq i64 %t_899, %t_907
+  br i1 %t_908, label %then_909, label %end_911
+then_909:
+  %t_912 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_893)
+  %t_915 = bitcast i8* %slot_914 to { i8*, i64 }*
+  store { i8*, i64 } %t_912, { i8*, i64 }* %t_915
+  %t_918 = bitcast i8* %slot_917 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([4 x i8]* @.str.9e9c4e059469034b to i8*), i64 3 }, { i8*, i64 }* %t_918
+  %t_919 = call %hkl_std.string.String @hkl_f_hklc.load.join_path(i8* %slot_914, i8* %slot_917)
+  %t_922 = bitcast i8* %slot_921 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_919, %hkl_std.string.String* %t_922
+  %t_925 = bitcast i8* %live_924 to i1*
+  store i1 true, i1* %t_925
+  %t_926 = bitcast i8* %live_924 to i1*
+  store i1 false, i1* %t_926
+  %t_927 = bitcast i8* %slot_921 to %hkl_std.string.String*
+  %t_928 = load %hkl_std.string.String, %hkl_std.string.String* %t_927
+  %t_931 = bitcast i8* %slot_930 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_928, %hkl_std.string.String* %t_931
+  %t_934 = bitcast i8* %live_933 to i1*
+  store i1 true, i1* %t_934
+  %t_935 = bitcast i8* %slot_930 to %hkl_std.string.String*
+  %t_936 = load %hkl_std.string.String, %hkl_std.string.String* %t_935
+  %t_937 = bitcast i8* %live_933 to i1*
+  store i1 false, i1* %t_937
+  %t_938 = bitcast i8* %live_896 to i1*
   %t_939 = load i1, i1* %t_938
   br i1 %t_939, label %then_940, label %end_941
 then_940:
-  call void @hkl_drop_std.string.String(i8* %slot_924)
-  %t_942 = bitcast i8* %live_927 to i1*
-  store i1 false, i1* %t_942
+  call void @hkl_drop_std.string.String(i8* %slot_893)
   br label %end_941
 end_941:
-  %t_943 = bitcast i8* %live_918 to i1*
-  %t_944 = load i1, i1* %t_943
-  br i1 %t_944, label %then_945, label %end_946
-then_945:
-  call void @hkl_drop_std.string.String(i8* %slot_915)
-  %t_947 = bitcast i8* %live_918 to i1*
-  store i1 false, i1* %t_947
-  br label %end_946
-end_946:
-  br label %end_905
-end_905:
-  %t_948 = bitcast i8* %slot_623 to i64*
-  %t_949 = load i64, i64* %t_948
-  %t_950 = bitcast i8* %slot_3 to i8**
-  %t_951 = load i8*, i8** %t_950
-  %t_952 = call i64 @hkl_m_std.list.List__std.string.String_len(i8* %t_951)
-  %t_955 = bitcast i8* %slot_954 to i64*
-  store i64 %t_952, i64* %t_955
-  %t_956 = bitcast i8* %slot_954 to i64*
-  %t_957 = load i64, i64* %t_956
-  %t_960 = bitcast i8* %slot_959 to i64*
-  store i64 %t_949, i64* %t_960
-  br label %for_961
-for_961:
-  %t_965 = bitcast i8* %slot_959 to i64*
-  %t_966 = load i64, i64* %t_965
-  %t_967 = icmp slt i64 %t_966, %t_957
-  br i1 %t_967, label %body_962, label %end_964
-body_962:
-  %t_968 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_887)
-  %t_971 = bitcast i8* %slot_970 to { i8*, i64 }*
-  store { i8*, i64 } %t_968, { i8*, i64 }* %t_971
-  %t_972 = bitcast i8* %slot_3 to i8**
-  %t_973 = load i8*, i8** %t_972
-  %t_974 = bitcast i8* %slot_959 to i64*
-  %t_975 = load i64, i64* %t_974
-  %t_976 = call i8* @hkl_m_std.list.List__std.string.String_at(i8* %t_973, i64 %t_975)
-  %t_977 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_976)
-  %t_980 = bitcast i8* %slot_979 to { i8*, i64 }*
-  store { i8*, i64 } %t_977, { i8*, i64 }* %t_980
-  %t_981 = call %hkl_std.string.String @hkl_f_hklc.load.join_path(i8* %slot_970, i8* %slot_979)
-  %t_984 = bitcast i8* %slot_983 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_981, %hkl_std.string.String* %t_984
-  %t_987 = bitcast i8* %live_986 to i1*
-  store i1 true, i1* %t_987
-  %t_988 = bitcast i8* %live_986 to i1*
-  store i1 false, i1* %t_988
-  %t_989 = bitcast i8* %slot_983 to %hkl_std.string.String*
-  %t_990 = load %hkl_std.string.String, %hkl_std.string.String* %t_989
-  %t_993 = bitcast i8* %slot_992 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_990, %hkl_std.string.String* %t_993
-  %t_996 = bitcast i8* %live_995 to i1*
-  store i1 true, i1* %t_996
-  %t_997 = bitcast i8* %slot_992 to %hkl_std.string.String*
-  %t_998 = load %hkl_std.string.String, %hkl_std.string.String* %t_997
-  %t_999 = bitcast i8* %live_995 to i1*
-  store i1 false, i1* %t_999
-  %t_1000 = bitcast i8* %live_890 to i1*
-  %t_1001 = load i1, i1* %t_1000
-  br i1 %t_1001, label %then_1002, label %end_1003
-then_1002:
-  call void @hkl_drop_std.string.String(i8* %slot_887)
-  br label %end_1003
-end_1003:
-  %t_1004 = bitcast i8* %slot_887 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_998, %hkl_std.string.String* %t_1004
-  %t_1005 = bitcast i8* %live_890 to i1*
-  store i1 true, i1* %t_1005
-  %t_1006 = bitcast i8* %live_995 to i1*
+  %t_942 = bitcast i8* %slot_893 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_936, %hkl_std.string.String* %t_942
+  %t_943 = bitcast i8* %live_896 to i1*
+  store i1 true, i1* %t_943
+  %t_944 = bitcast i8* %live_933 to i1*
+  %t_945 = load i1, i1* %t_944
+  br i1 %t_945, label %then_946, label %end_947
+then_946:
+  call void @hkl_drop_std.string.String(i8* %slot_930)
+  %t_948 = bitcast i8* %live_933 to i1*
+  store i1 false, i1* %t_948
+  br label %end_947
+end_947:
+  %t_949 = bitcast i8* %live_924 to i1*
+  %t_950 = load i1, i1* %t_949
+  br i1 %t_950, label %then_951, label %end_952
+then_951:
+  call void @hkl_drop_std.string.String(i8* %slot_921)
+  %t_953 = bitcast i8* %live_924 to i1*
+  store i1 false, i1* %t_953
+  br label %end_952
+end_952:
+  br label %end_911
+end_911:
+  %t_954 = bitcast i8* %slot_629 to i64*
+  %t_955 = load i64, i64* %t_954
+  %t_956 = bitcast i8* %slot_3 to i8**
+  %t_957 = load i8*, i8** %t_956
+  %t_958 = call i64 @hkl_m_std.list.List__std.string.String_len(i8* %t_957)
+  %t_961 = bitcast i8* %slot_960 to i64*
+  store i64 %t_958, i64* %t_961
+  %t_962 = bitcast i8* %slot_960 to i64*
+  %t_963 = load i64, i64* %t_962
+  %t_966 = bitcast i8* %slot_965 to i64*
+  store i64 %t_955, i64* %t_966
+  br label %for_967
+for_967:
+  %t_971 = bitcast i8* %slot_965 to i64*
+  %t_972 = load i64, i64* %t_971
+  %t_973 = icmp slt i64 %t_972, %t_963
+  br i1 %t_973, label %body_968, label %end_970
+body_968:
+  %t_974 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_893)
+  %t_977 = bitcast i8* %slot_976 to { i8*, i64 }*
+  store { i8*, i64 } %t_974, { i8*, i64 }* %t_977
+  %t_978 = bitcast i8* %slot_3 to i8**
+  %t_979 = load i8*, i8** %t_978
+  %t_980 = bitcast i8* %slot_965 to i64*
+  %t_981 = load i64, i64* %t_980
+  %t_982 = call i8* @hkl_m_std.list.List__std.string.String_at(i8* %t_979, i64 %t_981)
+  %t_983 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_982)
+  %t_986 = bitcast i8* %slot_985 to { i8*, i64 }*
+  store { i8*, i64 } %t_983, { i8*, i64 }* %t_986
+  %t_987 = call %hkl_std.string.String @hkl_f_hklc.load.join_path(i8* %slot_976, i8* %slot_985)
+  %t_990 = bitcast i8* %slot_989 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_987, %hkl_std.string.String* %t_990
+  %t_993 = bitcast i8* %live_992 to i1*
+  store i1 true, i1* %t_993
+  %t_994 = bitcast i8* %live_992 to i1*
+  store i1 false, i1* %t_994
+  %t_995 = bitcast i8* %slot_989 to %hkl_std.string.String*
+  %t_996 = load %hkl_std.string.String, %hkl_std.string.String* %t_995
+  %t_999 = bitcast i8* %slot_998 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_996, %hkl_std.string.String* %t_999
+  %t_1002 = bitcast i8* %live_1001 to i1*
+  store i1 true, i1* %t_1002
+  %t_1003 = bitcast i8* %slot_998 to %hkl_std.string.String*
+  %t_1004 = load %hkl_std.string.String, %hkl_std.string.String* %t_1003
+  %t_1005 = bitcast i8* %live_1001 to i1*
+  store i1 false, i1* %t_1005
+  %t_1006 = bitcast i8* %live_896 to i1*
   %t_1007 = load i1, i1* %t_1006
   br i1 %t_1007, label %then_1008, label %end_1009
 then_1008:
-  call void @hkl_drop_std.string.String(i8* %slot_992)
-  %t_1010 = bitcast i8* %live_995 to i1*
-  store i1 false, i1* %t_1010
+  call void @hkl_drop_std.string.String(i8* %slot_893)
   br label %end_1009
 end_1009:
-  %t_1011 = bitcast i8* %live_986 to i1*
-  %t_1012 = load i1, i1* %t_1011
-  br i1 %t_1012, label %then_1013, label %end_1014
-then_1013:
-  call void @hkl_drop_std.string.String(i8* %slot_983)
-  %t_1015 = bitcast i8* %live_986 to i1*
-  store i1 false, i1* %t_1015
-  br label %end_1014
-end_1014:
-  br label %step_963
-step_963:
-  %t_1016 = bitcast i8* %slot_959 to i64*
-  %t_1017 = load i64, i64* %t_1016
-  %t_1018 = add i64 %t_1017, 1
-  %t_1019 = bitcast i8* %slot_959 to i64*
-  store i64 %t_1018, i64* %t_1019
-  br label %for_961
-end_964:
-  %t_1022 = bitcast i8* %slot_1021 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([5 x i8]* @.str.1bc7f851db56f2ef to i8*), i64 4 }, { i8*, i64 }* %t_1022
-  call void @hkl_m_std.string.String_push_str(i8* %slot_887, i8* %slot_1021)
-  %t_1023 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_887)
-  %t_1026 = bitcast i8* %slot_1025 to { i8*, i64 }*
-  store { i8*, i64 } %t_1023, { i8*, i64 }* %t_1026
-  %t_1027 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_1025)
-  %t_1030 = bitcast i8* %slot_1029 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_1027, %hkl_std.string.String* %t_1030
-  %t_1033 = bitcast i8* %live_1032 to i1*
-  store i1 true, i1* %t_1033
-  %t_1034 = bitcast i8* %live_1032 to i1*
-  store i1 false, i1* %t_1034
-  %t_1035 = bitcast i8* %slot_1029 to %hkl_std.string.String*
-  %t_1036 = load %hkl_std.string.String, %hkl_std.string.String* %t_1035
-  %t_1039 = bitcast i8* %slot_1038 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_1036, %hkl_std.string.String* %t_1039
-  %t_1042 = bitcast i8* %live_1041 to i1*
-  store i1 true, i1* %t_1042
-  %t_1043 = bitcast i8* %slot_19 to i8**
-  %t_1044 = load i8*, i8** %t_1043
-  %t_1047 = bitcast i8* %slot_1046 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_1047
-  %t_1048 = call %hkl_std.string.String @hkl_f_hklc.load.join_path(i8* %t_1044, i8* %slot_1046)
-  %t_1051 = bitcast i8* %slot_1050 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_1048, %hkl_std.string.String* %t_1051
-  %t_1054 = bitcast i8* %live_1053 to i1*
-  store i1 true, i1* %t_1054
-  %t_1055 = bitcast i8* %live_1053 to i1*
-  store i1 false, i1* %t_1055
-  %t_1056 = bitcast i8* %slot_1050 to %hkl_std.string.String*
-  %t_1057 = load %hkl_std.string.String, %hkl_std.string.String* %t_1056
-  %t_1060 = bitcast i8* %slot_1059 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_1057, %hkl_std.string.String* %t_1060
-  %t_1063 = bitcast i8* %live_1062 to i1*
-  store i1 true, i1* %t_1063
-  %t_1064 = bitcast i8* %slot_19 to i8**
-  %t_1065 = load i8*, i8** %t_1064
-  %t_1066 = call i64 @hkl_m_str_len(i8* %t_1065)
-  %t_1069 = bitcast i8* %slot_1068 to i64*
-  store i64 %t_1066, i64* %t_1069
-  %t_1070 = bitcast i8* %slot_1068 to i64*
-  %t_1071 = load i64, i64* %t_1070
-  %t_1072 = icmp sgt i64 %t_1071, 0
-  %t_1075 = bitcast i8* %slot_1074 to i1*
-  store i1 %t_1072, i1* %t_1075
-  br i1 %t_1072, label %rhs_1076, label %end_1077
-rhs_1076:
-  %t_1078 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_887)
-  %t_1081 = bitcast i8* %slot_1080 to { i8*, i64 }*
-  store { i8*, i64 } %t_1078, { i8*, i64 }* %t_1081
-  %t_1082 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_1059)
-  %t_1085 = bitcast i8* %slot_1084 to { i8*, i64 }*
-  store { i8*, i64 } %t_1082, { i8*, i64 }* %t_1085
-  %t_1086 = call i1 @hkl_f_std.text.starts_with(i8* %slot_1080, i8* %slot_1084)
-  %t_1089 = bitcast i8* %slot_1088 to i1*
-  store i1 %t_1086, i1* %t_1089
-  %t_1090 = bitcast i8* %slot_1088 to i1*
-  %t_1091 = load i1, i1* %t_1090
-  %t_1092 = bitcast i8* %slot_1074 to i1*
-  store i1 %t_1091, i1* %t_1092
-  br label %end_1077
-end_1077:
-  %t_1093 = bitcast i8* %slot_1074 to i1*
-  %t_1094 = load i1, i1* %t_1093
-  br i1 %t_1094, label %then_1095, label %end_1097
-then_1095:
-  %t_1098 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_887)
-  %t_1101 = bitcast i8* %slot_1100 to { i8*, i64 }*
-  store { i8*, i64 } %t_1098, { i8*, i64 }* %t_1101
-  %t_1102 = bitcast i8* %slot_1100 to { i8*, i64 }*
-  %t_1103 = load { i8*, i64 }, { i8*, i64 }* %t_1102
-  %t_1106 = bitcast i8* %slot_1105 to { i8*, i64 }*
-  store { i8*, i64 } %t_1103, { i8*, i64 }* %t_1106
-  %t_1107 = call i64 @hkl_m_std.string.String_len(i8* %slot_1059)
-  %t_1110 = bitcast i8* %slot_1109 to i64*
-  store i64 %t_1107, i64* %t_1110
-  %t_1111 = bitcast i8* %slot_1109 to i64*
-  %t_1112 = load i64, i64* %t_1111
-  %t_1113 = call i64 @hkl_m_str_len(i8* %slot_1105)
+  %t_1010 = bitcast i8* %slot_893 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_1004, %hkl_std.string.String* %t_1010
+  %t_1011 = bitcast i8* %live_896 to i1*
+  store i1 true, i1* %t_1011
+  %t_1012 = bitcast i8* %live_1001 to i1*
+  %t_1013 = load i1, i1* %t_1012
+  br i1 %t_1013, label %then_1014, label %end_1015
+then_1014:
+  call void @hkl_drop_std.string.String(i8* %slot_998)
+  %t_1016 = bitcast i8* %live_1001 to i1*
+  store i1 false, i1* %t_1016
+  br label %end_1015
+end_1015:
+  %t_1017 = bitcast i8* %live_992 to i1*
+  %t_1018 = load i1, i1* %t_1017
+  br i1 %t_1018, label %then_1019, label %end_1020
+then_1019:
+  call void @hkl_drop_std.string.String(i8* %slot_989)
+  %t_1021 = bitcast i8* %live_992 to i1*
+  store i1 false, i1* %t_1021
+  br label %end_1020
+end_1020:
+  br label %step_969
+step_969:
+  %t_1022 = bitcast i8* %slot_965 to i64*
+  %t_1023 = load i64, i64* %t_1022
+  %t_1024 = add i64 %t_1023, 1
+  %t_1025 = bitcast i8* %slot_965 to i64*
+  store i64 %t_1024, i64* %t_1025
+  br label %for_967
+end_970:
+  %t_1028 = bitcast i8* %slot_1027 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([5 x i8]* @.str.1bc7f851db56f2ef to i8*), i64 4 }, { i8*, i64 }* %t_1028
+  call void @hkl_m_std.string.String_push_str(i8* %slot_893, i8* %slot_1027)
+  %t_1029 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_893)
+  %t_1032 = bitcast i8* %slot_1031 to { i8*, i64 }*
+  store { i8*, i64 } %t_1029, { i8*, i64 }* %t_1032
+  %t_1033 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_1031)
+  %t_1036 = bitcast i8* %slot_1035 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_1033, %hkl_std.string.String* %t_1036
+  %t_1039 = bitcast i8* %live_1038 to i1*
+  store i1 true, i1* %t_1039
+  %t_1040 = bitcast i8* %live_1038 to i1*
+  store i1 false, i1* %t_1040
+  %t_1041 = bitcast i8* %slot_1035 to %hkl_std.string.String*
+  %t_1042 = load %hkl_std.string.String, %hkl_std.string.String* %t_1041
+  %t_1045 = bitcast i8* %slot_1044 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_1042, %hkl_std.string.String* %t_1045
+  %t_1048 = bitcast i8* %live_1047 to i1*
+  store i1 true, i1* %t_1048
+  %t_1049 = bitcast i8* %slot_19 to i8**
+  %t_1050 = load i8*, i8** %t_1049
+  %t_1053 = bitcast i8* %slot_1052 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_1053
+  %t_1054 = call %hkl_std.string.String @hkl_f_hklc.load.join_path(i8* %t_1050, i8* %slot_1052)
+  %t_1057 = bitcast i8* %slot_1056 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_1054, %hkl_std.string.String* %t_1057
+  %t_1060 = bitcast i8* %live_1059 to i1*
+  store i1 true, i1* %t_1060
+  %t_1061 = bitcast i8* %live_1059 to i1*
+  store i1 false, i1* %t_1061
+  %t_1062 = bitcast i8* %slot_1056 to %hkl_std.string.String*
+  %t_1063 = load %hkl_std.string.String, %hkl_std.string.String* %t_1062
+  %t_1066 = bitcast i8* %slot_1065 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_1063, %hkl_std.string.String* %t_1066
+  %t_1069 = bitcast i8* %live_1068 to i1*
+  store i1 true, i1* %t_1069
+  %t_1070 = bitcast i8* %slot_19 to i8**
+  %t_1071 = load i8*, i8** %t_1070
+  %t_1072 = call i64 @hkl_m_str_len(i8* %t_1071)
+  %t_1075 = bitcast i8* %slot_1074 to i64*
+  store i64 %t_1072, i64* %t_1075
+  %t_1076 = bitcast i8* %slot_1074 to i64*
+  %t_1077 = load i64, i64* %t_1076
+  %t_1078 = icmp sgt i64 %t_1077, 0
+  %t_1081 = bitcast i8* %slot_1080 to i1*
+  store i1 %t_1078, i1* %t_1081
+  br i1 %t_1078, label %rhs_1082, label %end_1083
+rhs_1082:
+  %t_1084 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_893)
+  %t_1087 = bitcast i8* %slot_1086 to { i8*, i64 }*
+  store { i8*, i64 } %t_1084, { i8*, i64 }* %t_1087
+  %t_1088 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_1065)
+  %t_1091 = bitcast i8* %slot_1090 to { i8*, i64 }*
+  store { i8*, i64 } %t_1088, { i8*, i64 }* %t_1091
+  %t_1092 = call i1 @hkl_f_std.text.starts_with(i8* %slot_1086, i8* %slot_1090)
+  %t_1095 = bitcast i8* %slot_1094 to i1*
+  store i1 %t_1092, i1* %t_1095
+  %t_1096 = bitcast i8* %slot_1094 to i1*
+  %t_1097 = load i1, i1* %t_1096
+  %t_1098 = bitcast i8* %slot_1080 to i1*
+  store i1 %t_1097, i1* %t_1098
+  br label %end_1083
+end_1083:
+  %t_1099 = bitcast i8* %slot_1080 to i1*
+  %t_1100 = load i1, i1* %t_1099
+  br i1 %t_1100, label %then_1101, label %end_1103
+then_1101:
+  %t_1104 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_893)
+  %t_1107 = bitcast i8* %slot_1106 to { i8*, i64 }*
+  store { i8*, i64 } %t_1104, { i8*, i64 }* %t_1107
+  %t_1108 = bitcast i8* %slot_1106 to { i8*, i64 }*
+  %t_1109 = load { i8*, i64 }, { i8*, i64 }* %t_1108
+  %t_1112 = bitcast i8* %slot_1111 to { i8*, i64 }*
+  store { i8*, i64 } %t_1109, { i8*, i64 }* %t_1112
+  %t_1113 = call i64 @hkl_m_std.string.String_len(i8* %slot_1065)
   %t_1116 = bitcast i8* %slot_1115 to i64*
   store i64 %t_1113, i64* %t_1116
   %t_1117 = bitcast i8* %slot_1115 to i64*
   %t_1118 = load i64, i64* %t_1117
-  %t_1119 = bitcast i8* %slot_1105 to { i8*, i64 }*
-  %t_1120 = getelementptr { i8*, i64 }, { i8*, i64 }* %t_1119, i32 0, i32 0
-  %t_1121 = bitcast i8** %t_1120 to i8*
-  %t_1122 = bitcast i8* %slot_1105 to { i8*, i64 }*
-  %t_1123 = getelementptr { i8*, i64 }, { i8*, i64 }* %t_1122, i32 0, i32 1
-  %t_1124 = bitcast i64* %t_1123 to i8*
-  %t_1125 = bitcast i8* %t_1121 to i8**
-  %t_1126 = load i8*, i8** %t_1125
-  %t_1127 = bitcast i8* %t_1124 to i64*
-  %t_1128 = load i64, i64* %t_1127
-  call void @hkl_f_hkl_range(i64 %t_1112, i64 %t_1118, i64 %t_1128)
-  %t_1129 = bitcast i8* %t_1126 to i8*
-  %t_1130 = getelementptr i8, i8* %t_1129, i64 %t_1112
-  %t_1131 = bitcast i8* %t_1130 to i8*
-  %t_1132 = sub i64 %t_1118, %t_1112
-  %t_1133 = insertvalue { i8*, i64 } zeroinitializer, i8* %t_1131, 0
-  %t_1134 = insertvalue { i8*, i64 } %t_1133, i64 %t_1132, 1
-  %t_1137 = bitcast i8* %slot_1136 to { i8*, i64 }*
-  store { i8*, i64 } %t_1134, { i8*, i64 }* %t_1137
-  %t_1138 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_1136)
-  %t_1141 = bitcast i8* %slot_1140 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_1138, %hkl_std.string.String* %t_1141
-  %t_1144 = bitcast i8* %live_1143 to i1*
-  store i1 true, i1* %t_1144
-  %t_1145 = bitcast i8* %live_1143 to i1*
-  store i1 false, i1* %t_1145
-  %t_1146 = bitcast i8* %slot_1140 to %hkl_std.string.String*
-  %t_1147 = load %hkl_std.string.String, %hkl_std.string.String* %t_1146
-  %t_1150 = bitcast i8* %slot_1149 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_1147, %hkl_std.string.String* %t_1150
-  %t_1153 = bitcast i8* %live_1152 to i1*
-  store i1 true, i1* %t_1153
-  %t_1154 = bitcast i8* %slot_1149 to %hkl_std.string.String*
-  %t_1155 = load %hkl_std.string.String, %hkl_std.string.String* %t_1154
-  %t_1156 = bitcast i8* %live_1152 to i1*
-  store i1 false, i1* %t_1156
-  %t_1157 = bitcast i8* %live_1041 to i1*
-  %t_1158 = load i1, i1* %t_1157
-  br i1 %t_1158, label %then_1159, label %end_1160
-then_1159:
-  call void @hkl_drop_std.string.String(i8* %slot_1038)
-  br label %end_1160
-end_1160:
-  %t_1161 = bitcast i8* %slot_1038 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_1155, %hkl_std.string.String* %t_1161
-  %t_1162 = bitcast i8* %live_1041 to i1*
-  store i1 true, i1* %t_1162
-  %t_1163 = bitcast i8* %live_1152 to i1*
+  %t_1119 = call i64 @hkl_m_str_len(i8* %slot_1111)
+  %t_1122 = bitcast i8* %slot_1121 to i64*
+  store i64 %t_1119, i64* %t_1122
+  %t_1123 = bitcast i8* %slot_1121 to i64*
+  %t_1124 = load i64, i64* %t_1123
+  %t_1125 = bitcast i8* %slot_1111 to { i8*, i64 }*
+  %t_1126 = getelementptr { i8*, i64 }, { i8*, i64 }* %t_1125, i32 0, i32 0
+  %t_1127 = bitcast i8** %t_1126 to i8*
+  %t_1128 = bitcast i8* %slot_1111 to { i8*, i64 }*
+  %t_1129 = getelementptr { i8*, i64 }, { i8*, i64 }* %t_1128, i32 0, i32 1
+  %t_1130 = bitcast i64* %t_1129 to i8*
+  %t_1131 = bitcast i8* %t_1127 to i8**
+  %t_1132 = load i8*, i8** %t_1131
+  %t_1133 = bitcast i8* %t_1130 to i64*
+  %t_1134 = load i64, i64* %t_1133
+  call void @hkl_f_hkl_range(i64 %t_1118, i64 %t_1124, i64 %t_1134)
+  %t_1135 = bitcast i8* %t_1132 to i8*
+  %t_1136 = getelementptr i8, i8* %t_1135, i64 %t_1118
+  %t_1137 = bitcast i8* %t_1136 to i8*
+  %t_1138 = sub i64 %t_1124, %t_1118
+  %t_1139 = insertvalue { i8*, i64 } zeroinitializer, i8* %t_1137, 0
+  %t_1140 = insertvalue { i8*, i64 } %t_1139, i64 %t_1138, 1
+  %t_1143 = bitcast i8* %slot_1142 to { i8*, i64 }*
+  store { i8*, i64 } %t_1140, { i8*, i64 }* %t_1143
+  %t_1144 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_1142)
+  %t_1147 = bitcast i8* %slot_1146 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_1144, %hkl_std.string.String* %t_1147
+  %t_1150 = bitcast i8* %live_1149 to i1*
+  store i1 true, i1* %t_1150
+  %t_1151 = bitcast i8* %live_1149 to i1*
+  store i1 false, i1* %t_1151
+  %t_1152 = bitcast i8* %slot_1146 to %hkl_std.string.String*
+  %t_1153 = load %hkl_std.string.String, %hkl_std.string.String* %t_1152
+  %t_1156 = bitcast i8* %slot_1155 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_1153, %hkl_std.string.String* %t_1156
+  %t_1159 = bitcast i8* %live_1158 to i1*
+  store i1 true, i1* %t_1159
+  %t_1160 = bitcast i8* %slot_1155 to %hkl_std.string.String*
+  %t_1161 = load %hkl_std.string.String, %hkl_std.string.String* %t_1160
+  %t_1162 = bitcast i8* %live_1158 to i1*
+  store i1 false, i1* %t_1162
+  %t_1163 = bitcast i8* %live_1047 to i1*
   %t_1164 = load i1, i1* %t_1163
   br i1 %t_1164, label %then_1165, label %end_1166
 then_1165:
-  call void @hkl_drop_std.string.String(i8* %slot_1149)
-  %t_1167 = bitcast i8* %live_1152 to i1*
-  store i1 false, i1* %t_1167
+  call void @hkl_drop_std.string.String(i8* %slot_1044)
   br label %end_1166
 end_1166:
-  %t_1168 = bitcast i8* %live_1143 to i1*
-  %t_1169 = load i1, i1* %t_1168
-  br i1 %t_1169, label %then_1170, label %end_1171
-then_1170:
-  call void @hkl_drop_std.string.String(i8* %slot_1140)
-  %t_1172 = bitcast i8* %live_1143 to i1*
-  store i1 false, i1* %t_1172
-  br label %end_1171
-end_1171:
-  br label %end_1097
-end_1097:
-  %t_1173 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_887)
-  %t_1176 = bitcast i8* %slot_1175 to { i8*, i64 }*
-  store { i8*, i64 } %t_1173, { i8*, i64 }* %t_1176
-  %t_1177 = call i1 @hkl_f_std.fs.file_exists(i8* %slot_1175)
-  %t_1180 = bitcast i8* %slot_1179 to i1*
-  store i1 %t_1177, i1* %t_1180
-  %t_1181 = bitcast i8* %slot_1179 to i1*
-  %t_1182 = load i1, i1* %t_1181
-  %t_1183 = xor i1 %t_1182, true
-  br i1 %t_1183, label %then_1184, label %end_1186
-then_1184:
-  %t_1191 = bitcast i8* %slot_1190 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_1191
-  %t_1192 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_1190)
-  %t_1195 = bitcast i8* %slot_1194 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_1192, %hkl_std.string.String* %t_1195
-  %t_1198 = bitcast i8* %live_1197 to i1*
-  store i1 true, i1* %t_1198
-  %t_1199 = bitcast i8* %live_1197 to i1*
-  store i1 false, i1* %t_1199
-  %t_1200 = bitcast i8* %slot_1194 to %hkl_std.string.String*
-  %t_1201 = load %hkl_std.string.String, %hkl_std.string.String* %t_1200
-  %t_1204 = bitcast i8* %slot_1203 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_1201, %hkl_std.string.String* %t_1204
-  %t_1207 = bitcast i8* %live_1206 to i1*
-  store i1 true, i1* %t_1207
-  %t_1210 = bitcast i8* %slot_1209 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([21 x i8]* @.str.ddf206dd520cb895 to i8*), i64 20 }, { i8*, i64 }* %t_1210
-  call void @hkl_m_std.string.String_push_str(i8* %slot_1203, i8* %slot_1209)
-  call void @hkl_m_std.string.String_show(i8* %slot_43, i8* %slot_1203)
-  %t_1213 = bitcast i8* %slot_1212 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([22 x i8]* @.str.c2bbfabb1d80dc78 to i8*), i64 21 }, { i8*, i64 }* %t_1213
-  call void @hkl_m_std.string.String_push_str(i8* %slot_1203, i8* %slot_1212)
-  call void @hkl_m_std.string.String_show(i8* %slot_1038, i8* %slot_1203)
+  %t_1167 = bitcast i8* %slot_1044 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_1161, %hkl_std.string.String* %t_1167
+  %t_1168 = bitcast i8* %live_1047 to i1*
+  store i1 true, i1* %t_1168
+  %t_1169 = bitcast i8* %live_1158 to i1*
+  %t_1170 = load i1, i1* %t_1169
+  br i1 %t_1170, label %then_1171, label %end_1172
+then_1171:
+  call void @hkl_drop_std.string.String(i8* %slot_1155)
+  %t_1173 = bitcast i8* %live_1158 to i1*
+  store i1 false, i1* %t_1173
+  br label %end_1172
+end_1172:
+  %t_1174 = bitcast i8* %live_1149 to i1*
+  %t_1175 = load i1, i1* %t_1174
+  br i1 %t_1175, label %then_1176, label %end_1177
+then_1176:
+  call void @hkl_drop_std.string.String(i8* %slot_1146)
+  %t_1178 = bitcast i8* %live_1149 to i1*
+  store i1 false, i1* %t_1178
+  br label %end_1177
+end_1177:
+  br label %end_1103
+end_1103:
+  %t_1179 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_893)
+  %t_1182 = bitcast i8* %slot_1181 to { i8*, i64 }*
+  store { i8*, i64 } %t_1179, { i8*, i64 }* %t_1182
+  %t_1183 = call i1 @hkl_f_std.fs.file_exists(i8* %slot_1181)
+  %t_1186 = bitcast i8* %slot_1185 to i1*
+  store i1 %t_1183, i1* %t_1186
+  %t_1187 = bitcast i8* %slot_1185 to i1*
+  %t_1188 = load i1, i1* %t_1187
+  %t_1189 = xor i1 %t_1188, true
+  br i1 %t_1189, label %then_1190, label %end_1192
+then_1190:
+  %t_1197 = bitcast i8* %slot_1196 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_1197
+  %t_1198 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_1196)
+  %t_1201 = bitcast i8* %slot_1200 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_1198, %hkl_std.string.String* %t_1201
+  %t_1204 = bitcast i8* %live_1203 to i1*
+  store i1 true, i1* %t_1204
+  %t_1205 = bitcast i8* %live_1203 to i1*
+  store i1 false, i1* %t_1205
+  %t_1206 = bitcast i8* %slot_1200 to %hkl_std.string.String*
+  %t_1207 = load %hkl_std.string.String, %hkl_std.string.String* %t_1206
+  %t_1210 = bitcast i8* %slot_1209 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_1207, %hkl_std.string.String* %t_1210
+  %t_1213 = bitcast i8* %live_1212 to i1*
+  store i1 true, i1* %t_1213
   %t_1216 = bitcast i8* %slot_1215 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([2 x i8]* @.str.2224a83b9e008033 to i8*), i64 1 }, { i8*, i64 }* %t_1216
-  call void @hkl_m_std.string.String_push_str(i8* %slot_1203, i8* %slot_1215)
-  %t_1217 = bitcast i8* %slot_1203 to %hkl_std.string.String*
-  %t_1218 = load %hkl_std.string.String, %hkl_std.string.String* %t_1217
-  %t_1219 = bitcast i8* %slot_1188 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_1218, %hkl_std.string.String* %t_1219
-  %t_1220 = bitcast i8* %live_1206 to i1*
-  store i1 false, i1* %t_1220
-  %t_1221 = bitcast i8* %live_1206 to i1*
-  %t_1222 = load i1, i1* %t_1221
-  br i1 %t_1222, label %then_1223, label %end_1224
-then_1223:
-  call void @hkl_drop_std.string.String(i8* %slot_1203)
-  %t_1225 = bitcast i8* %live_1206 to i1*
-  store i1 false, i1* %t_1225
-  br label %end_1224
-end_1224:
-  %t_1226 = bitcast i8* %live_1197 to i1*
-  %t_1227 = load i1, i1* %t_1226
-  br i1 %t_1227, label %then_1228, label %end_1229
-then_1228:
+  store { i8*, i64 } { i8* bitcast ([21 x i8]* @.str.ddf206dd520cb895 to i8*), i64 20 }, { i8*, i64 }* %t_1216
+  call void @hkl_m_std.string.String_push_str(i8* %slot_1209, i8* %slot_1215)
+  call void @hkl_m_std.string.String_show(i8* %slot_47, i8* %slot_1209)
+  %t_1219 = bitcast i8* %slot_1218 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([22 x i8]* @.str.c2bbfabb1d80dc78 to i8*), i64 21 }, { i8*, i64 }* %t_1219
+  call void @hkl_m_std.string.String_push_str(i8* %slot_1209, i8* %slot_1218)
+  call void @hkl_m_std.string.String_show(i8* %slot_1044, i8* %slot_1209)
+  %t_1222 = bitcast i8* %slot_1221 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([2 x i8]* @.str.2224a83b9e008033 to i8*), i64 1 }, { i8*, i64 }* %t_1222
+  call void @hkl_m_std.string.String_push_str(i8* %slot_1209, i8* %slot_1221)
+  %t_1223 = bitcast i8* %slot_1209 to %hkl_std.string.String*
+  %t_1224 = load %hkl_std.string.String, %hkl_std.string.String* %t_1223
+  %t_1225 = bitcast i8* %slot_1194 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_1224, %hkl_std.string.String* %t_1225
+  %t_1226 = bitcast i8* %live_1212 to i1*
+  store i1 false, i1* %t_1226
+  %t_1227 = bitcast i8* %live_1212 to i1*
+  %t_1228 = load i1, i1* %t_1227
+  br i1 %t_1228, label %then_1229, label %end_1230
+then_1229:
+  call void @hkl_drop_std.string.String(i8* %slot_1209)
+  %t_1231 = bitcast i8* %live_1212 to i1*
+  store i1 false, i1* %t_1231
+  br label %end_1230
+end_1230:
+  %t_1232 = bitcast i8* %live_1203 to i1*
+  %t_1233 = load i1, i1* %t_1232
+  br i1 %t_1233, label %then_1234, label %end_1235
+then_1234:
+  call void @hkl_drop_std.string.String(i8* %slot_1200)
+  %t_1236 = bitcast i8* %live_1203 to i1*
+  store i1 false, i1* %t_1236
+  br label %end_1235
+end_1235:
+  %t_1239 = bitcast i8* %live_1238 to i1*
+  store i1 true, i1* %t_1239
+  %t_1240 = bitcast i8* %live_1238 to i1*
+  store i1 false, i1* %t_1240
+  %t_1241 = bitcast i8* %slot_1194 to %hkl_std.string.String*
+  %t_1242 = load %hkl_std.string.String, %hkl_std.string.String* %t_1241
+  %t_1243 = bitcast i8* %live_1238 to i1*
+  %t_1244 = load i1, i1* %t_1243
+  br i1 %t_1244, label %then_1245, label %end_1246
+then_1245:
   call void @hkl_drop_std.string.String(i8* %slot_1194)
-  %t_1230 = bitcast i8* %live_1197 to i1*
-  store i1 false, i1* %t_1230
-  br label %end_1229
-end_1229:
-  %t_1233 = bitcast i8* %live_1232 to i1*
-  store i1 true, i1* %t_1233
-  %t_1234 = bitcast i8* %live_1232 to i1*
-  store i1 false, i1* %t_1234
-  %t_1235 = bitcast i8* %slot_1188 to %hkl_std.string.String*
-  %t_1236 = load %hkl_std.string.String, %hkl_std.string.String* %t_1235
-  %t_1237 = bitcast i8* %live_1232 to i1*
-  %t_1238 = load i1, i1* %t_1237
-  br i1 %t_1238, label %then_1239, label %end_1240
-then_1239:
-  call void @hkl_drop_std.string.String(i8* %slot_1188)
-  %t_1241 = bitcast i8* %live_1232 to i1*
-  store i1 false, i1* %t_1241
-  br label %end_1240
-end_1240:
-  %t_1242 = bitcast i8* %live_1062 to i1*
-  %t_1243 = load i1, i1* %t_1242
-  br i1 %t_1243, label %then_1244, label %end_1245
-then_1244:
-  call void @hkl_drop_std.string.String(i8* %slot_1059)
-  %t_1246 = bitcast i8* %live_1062 to i1*
-  store i1 false, i1* %t_1246
-  br label %end_1245
-end_1245:
-  %t_1247 = bitcast i8* %live_1053 to i1*
-  %t_1248 = load i1, i1* %t_1247
-  br i1 %t_1248, label %then_1249, label %end_1250
-then_1249:
-  call void @hkl_drop_std.string.String(i8* %slot_1050)
-  %t_1251 = bitcast i8* %live_1053 to i1*
-  store i1 false, i1* %t_1251
-  br label %end_1250
-end_1250:
-  %t_1252 = bitcast i8* %live_1041 to i1*
-  %t_1253 = load i1, i1* %t_1252
-  br i1 %t_1253, label %then_1254, label %end_1255
-then_1254:
-  call void @hkl_drop_std.string.String(i8* %slot_1038)
-  %t_1256 = bitcast i8* %live_1041 to i1*
-  store i1 false, i1* %t_1256
-  br label %end_1255
-end_1255:
-  %t_1257 = bitcast i8* %live_1032 to i1*
-  %t_1258 = load i1, i1* %t_1257
-  br i1 %t_1258, label %then_1259, label %end_1260
-then_1259:
-  call void @hkl_drop_std.string.String(i8* %slot_1029)
-  %t_1261 = bitcast i8* %live_1032 to i1*
-  store i1 false, i1* %t_1261
-  br label %end_1260
-end_1260:
-  %t_1262 = bitcast i8* %live_890 to i1*
-  %t_1263 = load i1, i1* %t_1262
-  br i1 %t_1263, label %then_1264, label %end_1265
-then_1264:
-  call void @hkl_drop_std.string.String(i8* %slot_887)
-  %t_1266 = bitcast i8* %live_890 to i1*
-  store i1 false, i1* %t_1266
-  br label %end_1265
-end_1265:
-  %t_1267 = bitcast i8* %live_881 to i1*
-  %t_1268 = load i1, i1* %t_1267
-  br i1 %t_1268, label %then_1269, label %end_1270
-then_1269:
-  call void @hkl_drop_std.string.String(i8* %slot_878)
-  %t_1271 = bitcast i8* %live_881 to i1*
-  store i1 false, i1* %t_1271
-  br label %end_1270
-end_1270:
-  %t_1272 = bitcast i8* %live_642 to i1*
-  %t_1273 = load i1, i1* %t_1272
-  br i1 %t_1273, label %then_1274, label %end_1275
-then_1274:
-  call void @hkl_drop_std.string.String(i8* %slot_639)
-  %t_1276 = bitcast i8* %live_642 to i1*
-  store i1 false, i1* %t_1276
-  br label %end_1275
-end_1275:
-  %t_1277 = bitcast i8* %live_633 to i1*
-  %t_1278 = load i1, i1* %t_1277
-  br i1 %t_1278, label %then_1279, label %end_1280
-then_1279:
-  call void @hkl_drop_std.string.String(i8* %slot_630)
-  %t_1281 = bitcast i8* %live_633 to i1*
-  store i1 false, i1* %t_1281
-  br label %end_1280
-end_1280:
-  %t_1282 = bitcast i8* %live_46 to i1*
-  %t_1283 = load i1, i1* %t_1282
-  br i1 %t_1283, label %then_1284, label %end_1285
-then_1284:
-  call void @hkl_drop_std.string.String(i8* %slot_43)
-  %t_1286 = bitcast i8* %live_46 to i1*
-  store i1 false, i1* %t_1286
-  br label %end_1285
-end_1285:
-  %t_1287 = bitcast i8* %live_37 to i1*
-  %t_1288 = load i1, i1* %t_1287
-  br i1 %t_1288, label %then_1289, label %end_1290
-then_1289:
-  call void @hkl_drop_std.string.String(i8* %slot_34)
-  %t_1291 = bitcast i8* %live_37 to i1*
-  store i1 false, i1* %t_1291
-  br label %end_1290
-end_1290:
-  ret %hkl_std.string.String %t_1236
-dead_1293:
-  %t_1292 = bitcast i8* %live_1232 to i1*
-  %t_1294 = load i1, i1* %t_1292
+  %t_1247 = bitcast i8* %live_1238 to i1*
+  store i1 false, i1* %t_1247
+  br label %end_1246
+end_1246:
+  %t_1248 = bitcast i8* %live_1068 to i1*
+  %t_1249 = load i1, i1* %t_1248
+  br i1 %t_1249, label %then_1250, label %end_1251
+then_1250:
+  call void @hkl_drop_std.string.String(i8* %slot_1065)
+  %t_1252 = bitcast i8* %live_1068 to i1*
+  store i1 false, i1* %t_1252
+  br label %end_1251
+end_1251:
+  %t_1253 = bitcast i8* %live_1059 to i1*
+  %t_1254 = load i1, i1* %t_1253
+  br i1 %t_1254, label %then_1255, label %end_1256
+then_1255:
+  call void @hkl_drop_std.string.String(i8* %slot_1056)
+  %t_1257 = bitcast i8* %live_1059 to i1*
+  store i1 false, i1* %t_1257
+  br label %end_1256
+end_1256:
+  %t_1258 = bitcast i8* %live_1047 to i1*
+  %t_1259 = load i1, i1* %t_1258
+  br i1 %t_1259, label %then_1260, label %end_1261
+then_1260:
+  call void @hkl_drop_std.string.String(i8* %slot_1044)
+  %t_1262 = bitcast i8* %live_1047 to i1*
+  store i1 false, i1* %t_1262
+  br label %end_1261
+end_1261:
+  %t_1263 = bitcast i8* %live_1038 to i1*
+  %t_1264 = load i1, i1* %t_1263
+  br i1 %t_1264, label %then_1265, label %end_1266
+then_1265:
+  call void @hkl_drop_std.string.String(i8* %slot_1035)
+  %t_1267 = bitcast i8* %live_1038 to i1*
+  store i1 false, i1* %t_1267
+  br label %end_1266
+end_1266:
+  %t_1268 = bitcast i8* %live_896 to i1*
+  %t_1269 = load i1, i1* %t_1268
+  br i1 %t_1269, label %then_1270, label %end_1271
+then_1270:
+  call void @hkl_drop_std.string.String(i8* %slot_893)
+  %t_1272 = bitcast i8* %live_896 to i1*
+  store i1 false, i1* %t_1272
+  br label %end_1271
+end_1271:
+  %t_1273 = bitcast i8* %live_887 to i1*
+  %t_1274 = load i1, i1* %t_1273
+  br i1 %t_1274, label %then_1275, label %end_1276
+then_1275:
+  call void @hkl_drop_std.string.String(i8* %slot_884)
+  %t_1277 = bitcast i8* %live_887 to i1*
+  store i1 false, i1* %t_1277
+  br label %end_1276
+end_1276:
+  %t_1278 = bitcast i8* %live_648 to i1*
+  %t_1279 = load i1, i1* %t_1278
+  br i1 %t_1279, label %then_1280, label %end_1281
+then_1280:
+  call void @hkl_drop_std.string.String(i8* %slot_645)
+  %t_1282 = bitcast i8* %live_648 to i1*
+  store i1 false, i1* %t_1282
+  br label %end_1281
+end_1281:
+  %t_1283 = bitcast i8* %live_639 to i1*
+  %t_1284 = load i1, i1* %t_1283
+  br i1 %t_1284, label %then_1285, label %end_1286
+then_1285:
+  call void @hkl_drop_std.string.String(i8* %slot_636)
+  %t_1287 = bitcast i8* %live_639 to i1*
+  store i1 false, i1* %t_1287
+  br label %end_1286
+end_1286:
+  %t_1288 = bitcast i8* %live_50 to i1*
+  %t_1289 = load i1, i1* %t_1288
+  br i1 %t_1289, label %then_1290, label %end_1291
+then_1290:
+  call void @hkl_drop_std.string.String(i8* %slot_47)
+  %t_1292 = bitcast i8* %live_50 to i1*
+  store i1 false, i1* %t_1292
+  br label %end_1291
+end_1291:
+  %t_1293 = bitcast i8* %live_41 to i1*
+  %t_1294 = load i1, i1* %t_1293
   br i1 %t_1294, label %then_1295, label %end_1296
 then_1295:
-  call void @hkl_drop_std.string.String(i8* %slot_1188)
-  %t_1297 = bitcast i8* %live_1232 to i1*
+  call void @hkl_drop_std.string.String(i8* %slot_38)
+  %t_1297 = bitcast i8* %live_41 to i1*
   store i1 false, i1* %t_1297
   br label %end_1296
 end_1296:
-  br label %end_1186
-end_1186:
-  %t_1298 = bitcast i8* %slot_27 to i8**
-  %t_1299 = load i8*, i8** %t_1298
-  %t_1300 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_887)
-  %t_1303 = bitcast i8* %slot_1302 to { i8*, i64 }*
-  store { i8*, i64 } %t_1300, { i8*, i64 }* %t_1303
-  %t_1304 = call %hkl_std.string.String @hkl_f_hklc.load.plain_path(i8* %slot_1302)
-  %t_1307 = bitcast i8* %slot_1306 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_1304, %hkl_std.string.String* %t_1307
-  %t_1310 = bitcast i8* %live_1309 to i1*
-  store i1 true, i1* %t_1310
-  %t_1311 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_1306)
-  %t_1314 = bitcast i8* %slot_1313 to { i8*, i64 }*
-  store { i8*, i64 } %t_1311, { i8*, i64 }* %t_1314
-  call void @hkl_m_std.string.String_push_str(i8* %t_1299, i8* %slot_1313)
-  %t_1315 = bitcast i8* %live_1309 to i1*
-  %t_1316 = load i1, i1* %t_1315
-  br i1 %t_1316, label %then_1317, label %end_1318
-then_1317:
-  call void @hkl_drop_std.string.String(i8* %slot_1306)
-  %t_1319 = bitcast i8* %live_1309 to i1*
-  store i1 false, i1* %t_1319
-  br label %end_1318
-end_1318:
-  %t_1320 = bitcast i8* %slot_23 to i8**
-  %t_1321 = load i8*, i8** %t_1320
-  %t_1322 = bitcast i8* %slot_27 to i8**
-  %t_1323 = load i8*, i8** %t_1322
-  %t_1324 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_1323)
-  %t_1327 = bitcast i8* %slot_1326 to { i8*, i64 }*
-  store { i8*, i64 } %t_1324, { i8*, i64 }* %t_1327
-  %t_1328 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_1326)
-  %t_1331 = bitcast i8* %slot_1330 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_1328, %hkl_std.string.String* %t_1331
-  %t_1334 = bitcast i8* %live_1333 to i1*
-  store i1 true, i1* %t_1334
-  %t_1335 = bitcast i8* %slot_1330 to %hkl_std.string.String*
-  %t_1336 = load %hkl_std.string.String, %hkl_std.string.String* %t_1335
-  %t_1337 = bitcast i8* %live_1041 to i1*
-  store i1 false, i1* %t_1337
-  %t_1338 = bitcast i8* %slot_1038 to %hkl_std.string.String*
-  %t_1339 = load %hkl_std.string.String, %hkl_std.string.String* %t_1338
-  %t_1340 = bitcast i8* %live_890 to i1*
-  store i1 false, i1* %t_1340
-  %t_1341 = bitcast i8* %slot_887 to %hkl_std.string.String*
+  ret %hkl_std.string.String %t_1242
+dead_1299:
+  %t_1298 = bitcast i8* %live_1238 to i1*
+  %t_1300 = load i1, i1* %t_1298
+  br i1 %t_1300, label %then_1301, label %end_1302
+then_1301:
+  call void @hkl_drop_std.string.String(i8* %slot_1194)
+  %t_1303 = bitcast i8* %live_1238 to i1*
+  store i1 false, i1* %t_1303
+  br label %end_1302
+end_1302:
+  br label %end_1192
+end_1192:
+  %t_1304 = bitcast i8* %slot_31 to i8**
+  %t_1305 = load i8*, i8** %t_1304
+  %t_1306 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_893)
+  %t_1309 = bitcast i8* %slot_1308 to { i8*, i64 }*
+  store { i8*, i64 } %t_1306, { i8*, i64 }* %t_1309
+  %t_1310 = call %hkl_std.string.String @hkl_f_hklc.load.plain_path(i8* %slot_1308)
+  %t_1313 = bitcast i8* %slot_1312 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_1310, %hkl_std.string.String* %t_1313
+  %t_1316 = bitcast i8* %live_1315 to i1*
+  store i1 true, i1* %t_1316
+  %t_1317 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_1312)
+  %t_1320 = bitcast i8* %slot_1319 to { i8*, i64 }*
+  store { i8*, i64 } %t_1317, { i8*, i64 }* %t_1320
+  call void @hkl_m_std.string.String_push_str(i8* %t_1305, i8* %slot_1319)
+  %t_1321 = bitcast i8* %live_1315 to i1*
+  %t_1322 = load i1, i1* %t_1321
+  br i1 %t_1322, label %then_1323, label %end_1324
+then_1323:
+  call void @hkl_drop_std.string.String(i8* %slot_1312)
+  %t_1325 = bitcast i8* %live_1315 to i1*
+  store i1 false, i1* %t_1325
+  br label %end_1324
+end_1324:
+  %t_1326 = bitcast i8* %slot_27 to i8**
+  %t_1327 = load i8*, i8** %t_1326
+  %t_1328 = bitcast i8* %slot_31 to i8**
+  %t_1329 = load i8*, i8** %t_1328
+  %t_1330 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_1329)
+  %t_1333 = bitcast i8* %slot_1332 to { i8*, i64 }*
+  store { i8*, i64 } %t_1330, { i8*, i64 }* %t_1333
+  %t_1334 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_1332)
+  %t_1337 = bitcast i8* %slot_1336 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_1334, %hkl_std.string.String* %t_1337
+  %t_1340 = bitcast i8* %live_1339 to i1*
+  store i1 true, i1* %t_1340
+  %t_1341 = bitcast i8* %slot_1336 to %hkl_std.string.String*
   %t_1342 = load %hkl_std.string.String, %hkl_std.string.String* %t_1341
-  %t_1343 = bitcast i8* %slot_620 to i64*
-  %t_1344 = load i64, i64* %t_1343
-  %t_1345 = bitcast i8* %live_1333 to i1*
-  store i1 false, i1* %t_1345
-  %t_1346 = insertvalue %hkl_hklc.load.Pending zeroinitializer, %hkl_std.string.String %t_1336, 0
-  %t_1347 = insertvalue %hkl_hklc.load.Pending %t_1346, %hkl_std.string.String %t_1339, 1
-  %t_1348 = insertvalue %hkl_hklc.load.Pending %t_1347, %hkl_std.string.String %t_1342, 2
-  %t_1349 = insertvalue %hkl_hklc.load.Pending %t_1348, i1 false, 3
-  %t_1350 = insertvalue %hkl_hklc.load.Pending %t_1349, i64 %t_1344, 4
-  call void @hkl_m_std.list.List__hklc.load.Pending_push(i8* %t_1321, %hkl_hklc.load.Pending %t_1350)
-  %t_1351 = bitcast i8* %live_1333 to i1*
-  %t_1352 = load i1, i1* %t_1351
-  br i1 %t_1352, label %then_1353, label %end_1354
-then_1353:
-  call void @hkl_drop_std.string.String(i8* %slot_1330)
-  %t_1355 = bitcast i8* %live_1333 to i1*
-  store i1 false, i1* %t_1355
-  br label %end_1354
-end_1354:
-  %t_1358 = bitcast i8* %slot_1357 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_1358
-  %t_1359 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_1357)
-  %t_1362 = bitcast i8* %slot_1361 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_1359, %hkl_std.string.String* %t_1362
-  %t_1365 = bitcast i8* %live_1364 to i1*
-  store i1 true, i1* %t_1365
-  %t_1366 = bitcast i8* %live_1364 to i1*
-  store i1 false, i1* %t_1366
-  %t_1367 = bitcast i8* %slot_1361 to %hkl_std.string.String*
-  %t_1368 = load %hkl_std.string.String, %hkl_std.string.String* %t_1367
-  %t_1369 = bitcast i8* %live_1364 to i1*
-  %t_1370 = load i1, i1* %t_1369
-  br i1 %t_1370, label %then_1371, label %end_1372
-then_1371:
-  call void @hkl_drop_std.string.String(i8* %slot_1361)
-  %t_1373 = bitcast i8* %live_1364 to i1*
-  store i1 false, i1* %t_1373
-  br label %end_1372
-end_1372:
-  %t_1374 = bitcast i8* %live_1062 to i1*
-  %t_1375 = load i1, i1* %t_1374
-  br i1 %t_1375, label %then_1376, label %end_1377
-then_1376:
-  call void @hkl_drop_std.string.String(i8* %slot_1059)
-  %t_1378 = bitcast i8* %live_1062 to i1*
-  store i1 false, i1* %t_1378
-  br label %end_1377
-end_1377:
-  %t_1379 = bitcast i8* %live_1053 to i1*
-  %t_1380 = load i1, i1* %t_1379
-  br i1 %t_1380, label %then_1381, label %end_1382
-then_1381:
-  call void @hkl_drop_std.string.String(i8* %slot_1050)
-  %t_1383 = bitcast i8* %live_1053 to i1*
-  store i1 false, i1* %t_1383
-  br label %end_1382
-end_1382:
-  %t_1384 = bitcast i8* %live_1041 to i1*
-  %t_1385 = load i1, i1* %t_1384
-  br i1 %t_1385, label %then_1386, label %end_1387
-then_1386:
-  call void @hkl_drop_std.string.String(i8* %slot_1038)
-  %t_1388 = bitcast i8* %live_1041 to i1*
-  store i1 false, i1* %t_1388
-  br label %end_1387
-end_1387:
-  %t_1389 = bitcast i8* %live_1032 to i1*
-  %t_1390 = load i1, i1* %t_1389
-  br i1 %t_1390, label %then_1391, label %end_1392
-then_1391:
-  call void @hkl_drop_std.string.String(i8* %slot_1029)
-  %t_1393 = bitcast i8* %live_1032 to i1*
-  store i1 false, i1* %t_1393
-  br label %end_1392
-end_1392:
-  %t_1394 = bitcast i8* %live_890 to i1*
-  %t_1395 = load i1, i1* %t_1394
-  br i1 %t_1395, label %then_1396, label %end_1397
-then_1396:
-  call void @hkl_drop_std.string.String(i8* %slot_887)
-  %t_1398 = bitcast i8* %live_890 to i1*
-  store i1 false, i1* %t_1398
-  br label %end_1397
-end_1397:
-  %t_1399 = bitcast i8* %live_881 to i1*
-  %t_1400 = load i1, i1* %t_1399
-  br i1 %t_1400, label %then_1401, label %end_1402
-then_1401:
-  call void @hkl_drop_std.string.String(i8* %slot_878)
-  %t_1403 = bitcast i8* %live_881 to i1*
-  store i1 false, i1* %t_1403
-  br label %end_1402
-end_1402:
-  %t_1404 = bitcast i8* %live_642 to i1*
-  %t_1405 = load i1, i1* %t_1404
-  br i1 %t_1405, label %then_1406, label %end_1407
-then_1406:
-  call void @hkl_drop_std.string.String(i8* %slot_639)
-  %t_1408 = bitcast i8* %live_642 to i1*
-  store i1 false, i1* %t_1408
-  br label %end_1407
-end_1407:
-  %t_1409 = bitcast i8* %live_633 to i1*
-  %t_1410 = load i1, i1* %t_1409
-  br i1 %t_1410, label %then_1411, label %end_1412
-then_1411:
-  call void @hkl_drop_std.string.String(i8* %slot_630)
-  %t_1413 = bitcast i8* %live_633 to i1*
-  store i1 false, i1* %t_1413
-  br label %end_1412
-end_1412:
-  %t_1414 = bitcast i8* %live_46 to i1*
-  %t_1415 = load i1, i1* %t_1414
-  br i1 %t_1415, label %then_1416, label %end_1417
-then_1416:
-  call void @hkl_drop_std.string.String(i8* %slot_43)
-  %t_1418 = bitcast i8* %live_46 to i1*
-  store i1 false, i1* %t_1418
-  br label %end_1417
-end_1417:
-  %t_1419 = bitcast i8* %live_37 to i1*
-  %t_1420 = load i1, i1* %t_1419
-  br i1 %t_1420, label %then_1421, label %end_1422
-then_1421:
-  call void @hkl_drop_std.string.String(i8* %slot_34)
-  %t_1423 = bitcast i8* %live_37 to i1*
-  store i1 false, i1* %t_1423
-  br label %end_1422
-end_1422:
-  ret %hkl_std.string.String %t_1368
-dead_1425:
-  %t_1424 = bitcast i8* %live_1364 to i1*
-  %t_1426 = load i1, i1* %t_1424
+  %t_1343 = bitcast i8* %live_1047 to i1*
+  store i1 false, i1* %t_1343
+  %t_1344 = bitcast i8* %slot_1044 to %hkl_std.string.String*
+  %t_1345 = load %hkl_std.string.String, %hkl_std.string.String* %t_1344
+  %t_1346 = bitcast i8* %live_896 to i1*
+  store i1 false, i1* %t_1346
+  %t_1347 = bitcast i8* %slot_893 to %hkl_std.string.String*
+  %t_1348 = load %hkl_std.string.String, %hkl_std.string.String* %t_1347
+  %t_1349 = bitcast i8* %slot_626 to i64*
+  %t_1350 = load i64, i64* %t_1349
+  %t_1351 = bitcast i8* %live_1339 to i1*
+  store i1 false, i1* %t_1351
+  %t_1352 = insertvalue %hkl_hklc.load.Pending zeroinitializer, %hkl_std.string.String %t_1342, 0
+  %t_1353 = insertvalue %hkl_hklc.load.Pending %t_1352, %hkl_std.string.String %t_1345, 1
+  %t_1354 = insertvalue %hkl_hklc.load.Pending %t_1353, %hkl_std.string.String %t_1348, 2
+  %t_1355 = insertvalue %hkl_hklc.load.Pending %t_1354, i1 false, 3
+  %t_1356 = insertvalue %hkl_hklc.load.Pending %t_1355, i64 %t_1350, 4
+  call void @hkl_m_std.list.List__hklc.load.Pending_push(i8* %t_1327, %hkl_hklc.load.Pending %t_1356)
+  %t_1357 = bitcast i8* %live_1339 to i1*
+  %t_1358 = load i1, i1* %t_1357
+  br i1 %t_1358, label %then_1359, label %end_1360
+then_1359:
+  call void @hkl_drop_std.string.String(i8* %slot_1336)
+  %t_1361 = bitcast i8* %live_1339 to i1*
+  store i1 false, i1* %t_1361
+  br label %end_1360
+end_1360:
+  %t_1364 = bitcast i8* %slot_1363 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_1364
+  %t_1365 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_1363)
+  %t_1368 = bitcast i8* %slot_1367 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_1365, %hkl_std.string.String* %t_1368
+  %t_1371 = bitcast i8* %live_1370 to i1*
+  store i1 true, i1* %t_1371
+  %t_1372 = bitcast i8* %live_1370 to i1*
+  store i1 false, i1* %t_1372
+  %t_1373 = bitcast i8* %slot_1367 to %hkl_std.string.String*
+  %t_1374 = load %hkl_std.string.String, %hkl_std.string.String* %t_1373
+  %t_1375 = bitcast i8* %live_1370 to i1*
+  %t_1376 = load i1, i1* %t_1375
+  br i1 %t_1376, label %then_1377, label %end_1378
+then_1377:
+  call void @hkl_drop_std.string.String(i8* %slot_1367)
+  %t_1379 = bitcast i8* %live_1370 to i1*
+  store i1 false, i1* %t_1379
+  br label %end_1378
+end_1378:
+  %t_1380 = bitcast i8* %live_1068 to i1*
+  %t_1381 = load i1, i1* %t_1380
+  br i1 %t_1381, label %then_1382, label %end_1383
+then_1382:
+  call void @hkl_drop_std.string.String(i8* %slot_1065)
+  %t_1384 = bitcast i8* %live_1068 to i1*
+  store i1 false, i1* %t_1384
+  br label %end_1383
+end_1383:
+  %t_1385 = bitcast i8* %live_1059 to i1*
+  %t_1386 = load i1, i1* %t_1385
+  br i1 %t_1386, label %then_1387, label %end_1388
+then_1387:
+  call void @hkl_drop_std.string.String(i8* %slot_1056)
+  %t_1389 = bitcast i8* %live_1059 to i1*
+  store i1 false, i1* %t_1389
+  br label %end_1388
+end_1388:
+  %t_1390 = bitcast i8* %live_1047 to i1*
+  %t_1391 = load i1, i1* %t_1390
+  br i1 %t_1391, label %then_1392, label %end_1393
+then_1392:
+  call void @hkl_drop_std.string.String(i8* %slot_1044)
+  %t_1394 = bitcast i8* %live_1047 to i1*
+  store i1 false, i1* %t_1394
+  br label %end_1393
+end_1393:
+  %t_1395 = bitcast i8* %live_1038 to i1*
+  %t_1396 = load i1, i1* %t_1395
+  br i1 %t_1396, label %then_1397, label %end_1398
+then_1397:
+  call void @hkl_drop_std.string.String(i8* %slot_1035)
+  %t_1399 = bitcast i8* %live_1038 to i1*
+  store i1 false, i1* %t_1399
+  br label %end_1398
+end_1398:
+  %t_1400 = bitcast i8* %live_896 to i1*
+  %t_1401 = load i1, i1* %t_1400
+  br i1 %t_1401, label %then_1402, label %end_1403
+then_1402:
+  call void @hkl_drop_std.string.String(i8* %slot_893)
+  %t_1404 = bitcast i8* %live_896 to i1*
+  store i1 false, i1* %t_1404
+  br label %end_1403
+end_1403:
+  %t_1405 = bitcast i8* %live_887 to i1*
+  %t_1406 = load i1, i1* %t_1405
+  br i1 %t_1406, label %then_1407, label %end_1408
+then_1407:
+  call void @hkl_drop_std.string.String(i8* %slot_884)
+  %t_1409 = bitcast i8* %live_887 to i1*
+  store i1 false, i1* %t_1409
+  br label %end_1408
+end_1408:
+  %t_1410 = bitcast i8* %live_648 to i1*
+  %t_1411 = load i1, i1* %t_1410
+  br i1 %t_1411, label %then_1412, label %end_1413
+then_1412:
+  call void @hkl_drop_std.string.String(i8* %slot_645)
+  %t_1414 = bitcast i8* %live_648 to i1*
+  store i1 false, i1* %t_1414
+  br label %end_1413
+end_1413:
+  %t_1415 = bitcast i8* %live_639 to i1*
+  %t_1416 = load i1, i1* %t_1415
+  br i1 %t_1416, label %then_1417, label %end_1418
+then_1417:
+  call void @hkl_drop_std.string.String(i8* %slot_636)
+  %t_1419 = bitcast i8* %live_639 to i1*
+  store i1 false, i1* %t_1419
+  br label %end_1418
+end_1418:
+  %t_1420 = bitcast i8* %live_50 to i1*
+  %t_1421 = load i1, i1* %t_1420
+  br i1 %t_1421, label %then_1422, label %end_1423
+then_1422:
+  call void @hkl_drop_std.string.String(i8* %slot_47)
+  %t_1424 = bitcast i8* %live_50 to i1*
+  store i1 false, i1* %t_1424
+  br label %end_1423
+end_1423:
+  %t_1425 = bitcast i8* %live_41 to i1*
+  %t_1426 = load i1, i1* %t_1425
   br i1 %t_1426, label %then_1427, label %end_1428
 then_1427:
-  call void @hkl_drop_std.string.String(i8* %slot_1361)
-  %t_1429 = bitcast i8* %live_1364 to i1*
+  call void @hkl_drop_std.string.String(i8* %slot_38)
+  %t_1429 = bitcast i8* %live_41 to i1*
   store i1 false, i1* %t_1429
   br label %end_1428
 end_1428:
-  %t_1430 = bitcast i8* %live_1062 to i1*
-  %t_1431 = load i1, i1* %t_1430
-  br i1 %t_1431, label %then_1432, label %end_1433
-then_1432:
-  call void @hkl_drop_std.string.String(i8* %slot_1059)
-  %t_1434 = bitcast i8* %live_1062 to i1*
-  store i1 false, i1* %t_1434
-  br label %end_1433
-end_1433:
-  %t_1435 = bitcast i8* %live_1053 to i1*
-  %t_1436 = load i1, i1* %t_1435
-  br i1 %t_1436, label %then_1437, label %end_1438
-then_1437:
-  call void @hkl_drop_std.string.String(i8* %slot_1050)
-  %t_1439 = bitcast i8* %live_1053 to i1*
-  store i1 false, i1* %t_1439
-  br label %end_1438
-end_1438:
-  %t_1440 = bitcast i8* %live_1041 to i1*
-  %t_1441 = load i1, i1* %t_1440
-  br i1 %t_1441, label %then_1442, label %end_1443
-then_1442:
-  call void @hkl_drop_std.string.String(i8* %slot_1038)
-  %t_1444 = bitcast i8* %live_1041 to i1*
-  store i1 false, i1* %t_1444
-  br label %end_1443
-end_1443:
-  %t_1445 = bitcast i8* %live_1032 to i1*
-  %t_1446 = load i1, i1* %t_1445
-  br i1 %t_1446, label %then_1447, label %end_1448
-then_1447:
-  call void @hkl_drop_std.string.String(i8* %slot_1029)
-  %t_1449 = bitcast i8* %live_1032 to i1*
-  store i1 false, i1* %t_1449
-  br label %end_1448
-end_1448:
-  %t_1450 = bitcast i8* %live_890 to i1*
-  %t_1451 = load i1, i1* %t_1450
-  br i1 %t_1451, label %then_1452, label %end_1453
-then_1452:
-  call void @hkl_drop_std.string.String(i8* %slot_887)
-  %t_1454 = bitcast i8* %live_890 to i1*
-  store i1 false, i1* %t_1454
-  br label %end_1453
-end_1453:
-  %t_1455 = bitcast i8* %live_881 to i1*
-  %t_1456 = load i1, i1* %t_1455
-  br i1 %t_1456, label %then_1457, label %end_1458
-then_1457:
-  call void @hkl_drop_std.string.String(i8* %slot_878)
-  %t_1459 = bitcast i8* %live_881 to i1*
-  store i1 false, i1* %t_1459
-  br label %end_1458
-end_1458:
-  %t_1460 = bitcast i8* %live_642 to i1*
-  %t_1461 = load i1, i1* %t_1460
-  br i1 %t_1461, label %then_1462, label %end_1463
-then_1462:
-  call void @hkl_drop_std.string.String(i8* %slot_639)
-  %t_1464 = bitcast i8* %live_642 to i1*
-  store i1 false, i1* %t_1464
-  br label %end_1463
-end_1463:
-  %t_1465 = bitcast i8* %live_633 to i1*
-  %t_1466 = load i1, i1* %t_1465
-  br i1 %t_1466, label %then_1467, label %end_1468
-then_1467:
-  call void @hkl_drop_std.string.String(i8* %slot_630)
-  %t_1469 = bitcast i8* %live_633 to i1*
-  store i1 false, i1* %t_1469
-  br label %end_1468
-end_1468:
-  %t_1470 = bitcast i8* %live_46 to i1*
-  %t_1471 = load i1, i1* %t_1470
-  br i1 %t_1471, label %then_1472, label %end_1473
-then_1472:
-  call void @hkl_drop_std.string.String(i8* %slot_43)
-  %t_1474 = bitcast i8* %live_46 to i1*
-  store i1 false, i1* %t_1474
-  br label %end_1473
-end_1473:
-  %t_1475 = bitcast i8* %live_37 to i1*
-  %t_1476 = load i1, i1* %t_1475
-  br i1 %t_1476, label %then_1477, label %end_1478
-then_1477:
-  call void @hkl_drop_std.string.String(i8* %slot_34)
-  %t_1479 = bitcast i8* %live_37 to i1*
-  store i1 false, i1* %t_1479
-  br label %end_1478
-end_1478:
+  ret %hkl_std.string.String %t_1374
+dead_1431:
+  %t_1430 = bitcast i8* %live_1370 to i1*
+  %t_1432 = load i1, i1* %t_1430
+  br i1 %t_1432, label %then_1433, label %end_1434
+then_1433:
+  call void @hkl_drop_std.string.String(i8* %slot_1367)
+  %t_1435 = bitcast i8* %live_1370 to i1*
+  store i1 false, i1* %t_1435
+  br label %end_1434
+end_1434:
+  %t_1436 = bitcast i8* %live_1068 to i1*
+  %t_1437 = load i1, i1* %t_1436
+  br i1 %t_1437, label %then_1438, label %end_1439
+then_1438:
+  call void @hkl_drop_std.string.String(i8* %slot_1065)
+  %t_1440 = bitcast i8* %live_1068 to i1*
+  store i1 false, i1* %t_1440
+  br label %end_1439
+end_1439:
+  %t_1441 = bitcast i8* %live_1059 to i1*
+  %t_1442 = load i1, i1* %t_1441
+  br i1 %t_1442, label %then_1443, label %end_1444
+then_1443:
+  call void @hkl_drop_std.string.String(i8* %slot_1056)
+  %t_1445 = bitcast i8* %live_1059 to i1*
+  store i1 false, i1* %t_1445
+  br label %end_1444
+end_1444:
+  %t_1446 = bitcast i8* %live_1047 to i1*
+  %t_1447 = load i1, i1* %t_1446
+  br i1 %t_1447, label %then_1448, label %end_1449
+then_1448:
+  call void @hkl_drop_std.string.String(i8* %slot_1044)
+  %t_1450 = bitcast i8* %live_1047 to i1*
+  store i1 false, i1* %t_1450
+  br label %end_1449
+end_1449:
+  %t_1451 = bitcast i8* %live_1038 to i1*
+  %t_1452 = load i1, i1* %t_1451
+  br i1 %t_1452, label %then_1453, label %end_1454
+then_1453:
+  call void @hkl_drop_std.string.String(i8* %slot_1035)
+  %t_1455 = bitcast i8* %live_1038 to i1*
+  store i1 false, i1* %t_1455
+  br label %end_1454
+end_1454:
+  %t_1456 = bitcast i8* %live_896 to i1*
+  %t_1457 = load i1, i1* %t_1456
+  br i1 %t_1457, label %then_1458, label %end_1459
+then_1458:
+  call void @hkl_drop_std.string.String(i8* %slot_893)
+  %t_1460 = bitcast i8* %live_896 to i1*
+  store i1 false, i1* %t_1460
+  br label %end_1459
+end_1459:
+  %t_1461 = bitcast i8* %live_887 to i1*
+  %t_1462 = load i1, i1* %t_1461
+  br i1 %t_1462, label %then_1463, label %end_1464
+then_1463:
+  call void @hkl_drop_std.string.String(i8* %slot_884)
+  %t_1465 = bitcast i8* %live_887 to i1*
+  store i1 false, i1* %t_1465
+  br label %end_1464
+end_1464:
+  %t_1466 = bitcast i8* %live_648 to i1*
+  %t_1467 = load i1, i1* %t_1466
+  br i1 %t_1467, label %then_1468, label %end_1469
+then_1468:
+  call void @hkl_drop_std.string.String(i8* %slot_645)
+  %t_1470 = bitcast i8* %live_648 to i1*
+  store i1 false, i1* %t_1470
+  br label %end_1469
+end_1469:
+  %t_1471 = bitcast i8* %live_639 to i1*
+  %t_1472 = load i1, i1* %t_1471
+  br i1 %t_1472, label %then_1473, label %end_1474
+then_1473:
+  call void @hkl_drop_std.string.String(i8* %slot_636)
+  %t_1475 = bitcast i8* %live_639 to i1*
+  store i1 false, i1* %t_1475
+  br label %end_1474
+end_1474:
+  %t_1476 = bitcast i8* %live_50 to i1*
+  %t_1477 = load i1, i1* %t_1476
+  br i1 %t_1477, label %then_1478, label %end_1479
+then_1478:
+  call void @hkl_drop_std.string.String(i8* %slot_47)
+  %t_1480 = bitcast i8* %live_50 to i1*
+  store i1 false, i1* %t_1480
+  br label %end_1479
+end_1479:
+  %t_1481 = bitcast i8* %live_41 to i1*
+  %t_1482 = load i1, i1* %t_1481
+  br i1 %t_1482, label %then_1483, label %end_1484
+then_1483:
+  call void @hkl_drop_std.string.String(i8* %slot_38)
+  %t_1485 = bitcast i8* %live_41 to i1*
+  store i1 false, i1* %t_1485
+  br label %end_1484
+end_1484:
   ret %hkl_std.string.String zeroinitializer
 }
 
@@ -717655,989 +718061,1047 @@ entry:
   %live_468 = alloca i1
   store i1 false, i1* %live_468
   %live_469 = bitcast i1* %live_468 to i8*
-  %slot_472 = alloca { i8*, i64 }
-  %slot_473 = bitcast { i8*, i64 }* %slot_472 to i8*
-  %slot_477 = alloca %hkl_std.list.List__std.string.String
-  %slot_478 = bitcast %hkl_std.list.List__std.string.String* %slot_477 to i8*
-  %live_480 = alloca i1
-  store i1 false, i1* %live_480
-  %live_481 = bitcast i1* %live_480 to i8*
-  %slot_484 = alloca %hkl_hklc.packages.PackageGraph
-  %slot_485 = bitcast %hkl_hklc.packages.PackageGraph* %slot_484 to i8*
-  %live_487 = alloca i1
-  store i1 false, i1* %live_487
-  %live_488 = bitcast i1* %live_487 to i8*
-  %slot_493 = alloca %hkl_hklc.packages.PackageGraph
-  %slot_494 = bitcast %hkl_hklc.packages.PackageGraph* %slot_493 to i8*
-  %live_496 = alloca i1
-  store i1 false, i1* %live_496
-  %live_497 = bitcast i1* %live_496 to i8*
-  %slot_503 = alloca i64
-  %slot_504 = bitcast i64* %slot_503 to i8*
-  %slot_513 = alloca %hkl_std.list.List__hklc.ast.Diag
-  %slot_514 = bitcast %hkl_std.list.List__hklc.ast.Diag* %slot_513 to i8*
-  %live_516 = alloca i1
-  store i1 false, i1* %live_516
-  %live_517 = bitcast i1* %live_516 to i8*
-  %slot_522 = alloca %hkl_std.list.List__hklc.ast.Diag
-  %slot_523 = bitcast %hkl_std.list.List__hklc.ast.Diag* %slot_522 to i8*
-  %live_525 = alloca i1
-  store i1 false, i1* %live_525
-  %live_526 = bitcast i1* %live_525 to i8*
-  %slot_532 = alloca i64
-  %slot_533 = bitcast i64* %slot_532 to i8*
-  %slot_537 = alloca i64
-  %slot_538 = bitcast i64* %slot_537 to i8*
-  %slot_554 = alloca { i8*, i64 }
-  %slot_555 = bitcast { i8*, i64 }* %slot_554 to i8*
-  %slot_560 = alloca %hkl_hklc.ast.Diag
-  %slot_561 = bitcast %hkl_hklc.ast.Diag* %slot_560 to i8*
-  %live_563 = alloca i1
-  store i1 false, i1* %live_563
-  %live_564 = bitcast i1* %live_563 to i8*
-  %slot_579 = alloca %hkl_std.list.List__hklc.load.SourceFile
-  %slot_580 = bitcast %hkl_std.list.List__hklc.load.SourceFile* %slot_579 to i8*
-  %live_582 = alloca i1
-  store i1 false, i1* %live_582
-  %live_583 = bitcast i1* %live_582 to i8*
-  %slot_588 = alloca %hkl_std.list.List__hklc.ast.Item
-  %slot_589 = bitcast %hkl_std.list.List__hklc.ast.Item* %slot_588 to i8*
+  %slot_472 = alloca i64
+  %slot_473 = bitcast i64* %slot_472 to i8*
+  %slot_478 = alloca i1
+  %slot_479 = bitcast i1* %slot_478 to i8*
+  %slot_482 = alloca { i8*, i64 }
+  %slot_483 = bitcast { i8*, i64 }* %slot_482 to i8*
+  %slot_486 = alloca %hkl_std.string.String
+  %slot_487 = bitcast %hkl_std.string.String* %slot_486 to i8*
+  %live_489 = alloca i1
+  store i1 false, i1* %live_489
+  %live_490 = bitcast i1* %live_489 to i8*
+  %slot_495 = alloca %hkl_std.string.String
+  %slot_496 = bitcast %hkl_std.string.String* %slot_495 to i8*
+  %live_498 = alloca i1
+  store i1 false, i1* %live_498
+  %live_499 = bitcast i1* %live_498 to i8*
+  %slot_508 = alloca { i8*, i64 }
+  %slot_509 = bitcast { i8*, i64 }* %slot_508 to i8*
+  %slot_512 = alloca %hkl_std.string.String
+  %slot_513 = bitcast %hkl_std.string.String* %slot_512 to i8*
+  %live_515 = alloca i1
+  store i1 false, i1* %live_515
+  %live_516 = bitcast i1* %live_515 to i8*
+  %slot_521 = alloca %hkl_std.string.String
+  %slot_522 = bitcast %hkl_std.string.String* %slot_521 to i8*
+  %live_524 = alloca i1
+  store i1 false, i1* %live_524
+  %live_525 = bitcast i1* %live_524 to i8*
+  %slot_547 = alloca { i8*, i64 }
+  %slot_548 = bitcast { i8*, i64 }* %slot_547 to i8*
+  %slot_552 = alloca %hkl_std.list.List__std.string.String
+  %slot_553 = bitcast %hkl_std.list.List__std.string.String* %slot_552 to i8*
+  %live_555 = alloca i1
+  store i1 false, i1* %live_555
+  %live_556 = bitcast i1* %live_555 to i8*
+  %slot_559 = alloca %hkl_hklc.packages.PackageGraph
+  %slot_560 = bitcast %hkl_hklc.packages.PackageGraph* %slot_559 to i8*
+  %live_562 = alloca i1
+  store i1 false, i1* %live_562
+  %live_563 = bitcast i1* %live_562 to i8*
+  %slot_568 = alloca %hkl_hklc.packages.PackageGraph
+  %slot_569 = bitcast %hkl_hklc.packages.PackageGraph* %slot_568 to i8*
+  %live_571 = alloca i1
+  store i1 false, i1* %live_571
+  %live_572 = bitcast i1* %live_571 to i8*
+  %slot_578 = alloca i64
+  %slot_579 = bitcast i64* %slot_578 to i8*
+  %slot_588 = alloca %hkl_std.list.List__hklc.ast.Diag
+  %slot_589 = bitcast %hkl_std.list.List__hklc.ast.Diag* %slot_588 to i8*
   %live_591 = alloca i1
   store i1 false, i1* %live_591
   %live_592 = bitcast i1* %live_591 to i8*
-  %slot_598 = alloca %hkl_hklc.ast.Module
-  %slot_599 = bitcast %hkl_hklc.ast.Module* %slot_598 to i8*
-  %live_601 = alloca i1
-  store i1 false, i1* %live_601
-  %live_602 = bitcast i1* %live_601 to i8*
-  %slot_610 = alloca %hkl_hklc.load.Link
-  %slot_611 = bitcast %hkl_hklc.load.Link* %slot_610 to i8*
-  %live_613 = alloca i1
-  store i1 false, i1* %live_613
-  %live_614 = bitcast i1* %live_613 to i8*
-  %slot_618 = alloca { i8*, i64 }
-  %slot_619 = bitcast { i8*, i64 }* %slot_618 to i8*
-  %slot_622 = alloca %hkl_std.string.String
-  %slot_623 = bitcast %hkl_std.string.String* %slot_622 to i8*
-  %live_625 = alloca i1
-  store i1 false, i1* %live_625
-  %live_626 = bitcast i1* %live_625 to i8*
-  %slot_631 = alloca %hkl_hklc.ast.CodeUnits
-  %slot_632 = bitcast %hkl_hklc.ast.CodeUnits* %slot_631 to i8*
-  %live_634 = alloca i1
-  store i1 false, i1* %live_634
-  %live_635 = bitcast i1* %live_634 to i8*
-  %slot_639 = alloca { i8*, i64 }
-  %slot_640 = bitcast { i8*, i64 }* %slot_639 to i8*
-  %slot_643 = alloca %hkl_std.string.String
-  %slot_644 = bitcast %hkl_std.string.String* %slot_643 to i8*
-  %live_646 = alloca i1
-  store i1 false, i1* %live_646
-  %live_647 = bitcast i1* %live_646 to i8*
-  %slot_651 = alloca { i8*, i64 }
-  %slot_652 = bitcast { i8*, i64 }* %slot_651 to i8*
-  %slot_655 = alloca %hkl_std.string.String
-  %slot_656 = bitcast %hkl_std.string.String* %slot_655 to i8*
-  %live_658 = alloca i1
-  store i1 false, i1* %live_658
-  %live_659 = bitcast i1* %live_658 to i8*
-  %slot_664 = alloca %hkl_std.list.List__std.string.String
-  %slot_665 = bitcast %hkl_std.list.List__std.string.String* %slot_664 to i8*
-  %live_667 = alloca i1
-  store i1 false, i1* %live_667
-  %live_668 = bitcast i1* %live_667 to i8*
-  %slot_846 = alloca %hkl_std.list.List__hklc.load.SourceFile
-  %slot_847 = bitcast %hkl_std.list.List__hklc.load.SourceFile* %slot_846 to i8*
-  %live_849 = alloca i1
-  store i1 false, i1* %live_849
-  %live_850 = bitcast i1* %live_849 to i8*
-  %slot_855 = alloca %hkl_std.list.List__hklc.load.SourceFile
-  %slot_856 = bitcast %hkl_std.list.List__hklc.load.SourceFile* %slot_855 to i8*
-  %live_858 = alloca i1
-  store i1 false, i1* %live_858
-  %live_859 = bitcast i1* %live_858 to i8*
-  %slot_862 = alloca %hkl_std.list.List__hklc.ast.Diag
-  %slot_863 = bitcast %hkl_std.list.List__hklc.ast.Diag* %slot_862 to i8*
-  %live_865 = alloca i1
-  store i1 false, i1* %live_865
-  %live_866 = bitcast i1* %live_865 to i8*
-  %slot_871 = alloca %hkl_std.list.List__hklc.ast.Diag
-  %slot_872 = bitcast %hkl_std.list.List__hklc.ast.Diag* %slot_871 to i8*
-  %live_874 = alloca i1
-  store i1 false, i1* %live_874
-  %live_875 = bitcast i1* %live_874 to i8*
-  %slot_878 = alloca %hkl_std.list.List__hklc.load.Package
-  %slot_879 = bitcast %hkl_std.list.List__hklc.load.Package* %slot_878 to i8*
-  %live_881 = alloca i1
-  store i1 false, i1* %live_881
-  %live_882 = bitcast i1* %live_881 to i8*
-  %slot_887 = alloca %hkl_std.list.List__hklc.load.Package
-  %slot_888 = bitcast %hkl_std.list.List__hklc.load.Package* %slot_887 to i8*
-  %live_890 = alloca i1
-  store i1 false, i1* %live_890
-  %live_891 = bitcast i1* %live_890 to i8*
-  %slot_894 = alloca { i8*, i64 }
-  %slot_895 = bitcast { i8*, i64 }* %slot_894 to i8*
-  %slot_898 = alloca %hkl_std.string.String
-  %slot_899 = bitcast %hkl_std.string.String* %slot_898 to i8*
-  %live_901 = alloca i1
-  store i1 false, i1* %live_901
-  %live_902 = bitcast i1* %live_901 to i8*
-  %slot_908 = alloca %hkl_hklc.load.Package
-  %slot_909 = bitcast %hkl_hklc.load.Package* %slot_908 to i8*
-  %live_911 = alloca i1
-  store i1 false, i1* %live_911
-  %live_912 = bitcast i1* %live_911 to i8*
-  %slot_928 = alloca %hkl_std.map.Map__std.string.String__int64
-  %slot_929 = bitcast %hkl_std.map.Map__std.string.String__int64* %slot_928 to i8*
-  %live_931 = alloca i1
-  store i1 false, i1* %live_931
-  %live_932 = bitcast i1* %live_931 to i8*
-  %slot_937 = alloca %hkl_std.map.Map__std.string.String__int64
-  %slot_938 = bitcast %hkl_std.map.Map__std.string.String__int64* %slot_937 to i8*
-  %live_940 = alloca i1
-  store i1 false, i1* %live_940
-  %live_941 = bitcast i1* %live_940 to i8*
-  %slot_944 = alloca %hkl_std.list.List__hklc.link.LinkFile
-  %slot_945 = bitcast %hkl_std.list.List__hklc.link.LinkFile* %slot_944 to i8*
-  %live_947 = alloca i1
-  store i1 false, i1* %live_947
-  %live_948 = bitcast i1* %live_947 to i8*
-  %slot_953 = alloca %hkl_std.list.List__hklc.link.LinkFile
-  %slot_954 = bitcast %hkl_std.list.List__hklc.link.LinkFile* %slot_953 to i8*
-  %live_956 = alloca i1
-  store i1 false, i1* %live_956
-  %live_957 = bitcast i1* %live_956 to i8*
-  %slot_960 = alloca %hkl_std.list.List__std.string.String
-  %slot_961 = bitcast %hkl_std.list.List__std.string.String* %slot_960 to i8*
-  %live_963 = alloca i1
-  store i1 false, i1* %live_963
-  %live_964 = bitcast i1* %live_963 to i8*
-  %slot_969 = alloca %hkl_std.list.List__std.string.String
-  %slot_970 = bitcast %hkl_std.list.List__std.string.String* %slot_969 to i8*
-  %live_972 = alloca i1
-  store i1 false, i1* %live_972
-  %live_973 = bitcast i1* %live_972 to i8*
-  %slot_976 = alloca %hkl_std.list.List__std.list.List__hklc.load.Wanted
-  %slot_977 = bitcast %hkl_std.list.List__std.list.List__hklc.load.Wanted* %slot_976 to i8*
-  %live_979 = alloca i1
-  store i1 false, i1* %live_979
-  %live_980 = bitcast i1* %live_979 to i8*
-  %slot_985 = alloca %hkl_std.list.List__std.list.List__hklc.load.Wanted
-  %slot_986 = bitcast %hkl_std.list.List__std.list.List__hklc.load.Wanted* %slot_985 to i8*
-  %live_988 = alloca i1
-  store i1 false, i1* %live_988
-  %live_989 = bitcast i1* %live_988 to i8*
-  %slot_992 = alloca %hkl_std.list.List__hklc.load.Pending
-  %slot_993 = bitcast %hkl_std.list.List__hklc.load.Pending* %slot_992 to i8*
-  %live_995 = alloca i1
-  store i1 false, i1* %live_995
-  %live_996 = bitcast i1* %live_995 to i8*
-  %slot_1001 = alloca %hkl_std.list.List__hklc.load.Pending
-  %slot_1002 = bitcast %hkl_std.list.List__hklc.load.Pending* %slot_1001 to i8*
-  %live_1004 = alloca i1
-  store i1 false, i1* %live_1004
-  %live_1005 = bitcast i1* %live_1004 to i8*
-  %slot_1007 = alloca { i8*, i64 }
-  %slot_1008 = bitcast { i8*, i64 }* %slot_1007 to i8*
-  %slot_1011 = alloca %hkl_std.string.String
-  %slot_1012 = bitcast %hkl_std.string.String* %slot_1011 to i8*
-  %live_1014 = alloca i1
-  store i1 false, i1* %live_1014
-  %live_1015 = bitcast i1* %live_1014 to i8*
-  %slot_1022 = alloca %hkl_std.string.String
-  %slot_1023 = bitcast %hkl_std.string.String* %slot_1022 to i8*
+  %slot_597 = alloca %hkl_std.list.List__hklc.ast.Diag
+  %slot_598 = bitcast %hkl_std.list.List__hklc.ast.Diag* %slot_597 to i8*
+  %live_600 = alloca i1
+  store i1 false, i1* %live_600
+  %live_601 = bitcast i1* %live_600 to i8*
+  %slot_607 = alloca i64
+  %slot_608 = bitcast i64* %slot_607 to i8*
+  %slot_612 = alloca i64
+  %slot_613 = bitcast i64* %slot_612 to i8*
+  %slot_629 = alloca { i8*, i64 }
+  %slot_630 = bitcast { i8*, i64 }* %slot_629 to i8*
+  %slot_635 = alloca %hkl_hklc.ast.Diag
+  %slot_636 = bitcast %hkl_hklc.ast.Diag* %slot_635 to i8*
+  %live_638 = alloca i1
+  store i1 false, i1* %live_638
+  %live_639 = bitcast i1* %live_638 to i8*
+  %slot_654 = alloca %hkl_std.list.List__hklc.load.SourceFile
+  %slot_655 = bitcast %hkl_std.list.List__hklc.load.SourceFile* %slot_654 to i8*
+  %live_657 = alloca i1
+  store i1 false, i1* %live_657
+  %live_658 = bitcast i1* %live_657 to i8*
+  %slot_663 = alloca %hkl_std.list.List__hklc.ast.Item
+  %slot_664 = bitcast %hkl_std.list.List__hklc.ast.Item* %slot_663 to i8*
+  %live_666 = alloca i1
+  store i1 false, i1* %live_666
+  %live_667 = bitcast i1* %live_666 to i8*
+  %slot_673 = alloca %hkl_hklc.ast.Module
+  %slot_674 = bitcast %hkl_hklc.ast.Module* %slot_673 to i8*
+  %live_676 = alloca i1
+  store i1 false, i1* %live_676
+  %live_677 = bitcast i1* %live_676 to i8*
+  %slot_685 = alloca %hkl_hklc.load.Link
+  %slot_686 = bitcast %hkl_hklc.load.Link* %slot_685 to i8*
+  %live_688 = alloca i1
+  store i1 false, i1* %live_688
+  %live_689 = bitcast i1* %live_688 to i8*
+  %slot_693 = alloca { i8*, i64 }
+  %slot_694 = bitcast { i8*, i64 }* %slot_693 to i8*
+  %slot_697 = alloca %hkl_std.string.String
+  %slot_698 = bitcast %hkl_std.string.String* %slot_697 to i8*
+  %live_700 = alloca i1
+  store i1 false, i1* %live_700
+  %live_701 = bitcast i1* %live_700 to i8*
+  %slot_706 = alloca %hkl_hklc.ast.CodeUnits
+  %slot_707 = bitcast %hkl_hklc.ast.CodeUnits* %slot_706 to i8*
+  %live_709 = alloca i1
+  store i1 false, i1* %live_709
+  %live_710 = bitcast i1* %live_709 to i8*
+  %slot_714 = alloca { i8*, i64 }
+  %slot_715 = bitcast { i8*, i64 }* %slot_714 to i8*
+  %slot_718 = alloca %hkl_std.string.String
+  %slot_719 = bitcast %hkl_std.string.String* %slot_718 to i8*
+  %live_721 = alloca i1
+  store i1 false, i1* %live_721
+  %live_722 = bitcast i1* %live_721 to i8*
+  %slot_726 = alloca { i8*, i64 }
+  %slot_727 = bitcast { i8*, i64 }* %slot_726 to i8*
+  %slot_730 = alloca %hkl_std.string.String
+  %slot_731 = bitcast %hkl_std.string.String* %slot_730 to i8*
+  %live_733 = alloca i1
+  store i1 false, i1* %live_733
+  %live_734 = bitcast i1* %live_733 to i8*
+  %slot_739 = alloca %hkl_std.list.List__std.string.String
+  %slot_740 = bitcast %hkl_std.list.List__std.string.String* %slot_739 to i8*
+  %live_742 = alloca i1
+  store i1 false, i1* %live_742
+  %live_743 = bitcast i1* %live_742 to i8*
+  %slot_931 = alloca %hkl_std.list.List__hklc.load.SourceFile
+  %slot_932 = bitcast %hkl_std.list.List__hklc.load.SourceFile* %slot_931 to i8*
+  %live_934 = alloca i1
+  store i1 false, i1* %live_934
+  %live_935 = bitcast i1* %live_934 to i8*
+  %slot_940 = alloca %hkl_std.list.List__hklc.load.SourceFile
+  %slot_941 = bitcast %hkl_std.list.List__hklc.load.SourceFile* %slot_940 to i8*
+  %live_943 = alloca i1
+  store i1 false, i1* %live_943
+  %live_944 = bitcast i1* %live_943 to i8*
+  %slot_947 = alloca %hkl_std.list.List__hklc.ast.Diag
+  %slot_948 = bitcast %hkl_std.list.List__hklc.ast.Diag* %slot_947 to i8*
+  %live_950 = alloca i1
+  store i1 false, i1* %live_950
+  %live_951 = bitcast i1* %live_950 to i8*
+  %slot_956 = alloca %hkl_std.list.List__hklc.ast.Diag
+  %slot_957 = bitcast %hkl_std.list.List__hklc.ast.Diag* %slot_956 to i8*
+  %live_959 = alloca i1
+  store i1 false, i1* %live_959
+  %live_960 = bitcast i1* %live_959 to i8*
+  %slot_963 = alloca %hkl_std.list.List__hklc.load.Package
+  %slot_964 = bitcast %hkl_std.list.List__hklc.load.Package* %slot_963 to i8*
+  %live_966 = alloca i1
+  store i1 false, i1* %live_966
+  %live_967 = bitcast i1* %live_966 to i8*
+  %slot_972 = alloca %hkl_std.list.List__hklc.load.Package
+  %slot_973 = bitcast %hkl_std.list.List__hklc.load.Package* %slot_972 to i8*
+  %live_975 = alloca i1
+  store i1 false, i1* %live_975
+  %live_976 = bitcast i1* %live_975 to i8*
+  %slot_979 = alloca { i8*, i64 }
+  %slot_980 = bitcast { i8*, i64 }* %slot_979 to i8*
+  %slot_983 = alloca %hkl_std.string.String
+  %slot_984 = bitcast %hkl_std.string.String* %slot_983 to i8*
+  %live_986 = alloca i1
+  store i1 false, i1* %live_986
+  %live_987 = bitcast i1* %live_986 to i8*
+  %slot_993 = alloca %hkl_hklc.load.Package
+  %slot_994 = bitcast %hkl_hklc.load.Package* %slot_993 to i8*
+  %live_996 = alloca i1
+  store i1 false, i1* %live_996
+  %live_997 = bitcast i1* %live_996 to i8*
+  %slot_1013 = alloca %hkl_std.map.Map__std.string.String__int64
+  %slot_1014 = bitcast %hkl_std.map.Map__std.string.String__int64* %slot_1013 to i8*
+  %live_1016 = alloca i1
+  store i1 false, i1* %live_1016
+  %live_1017 = bitcast i1* %live_1016 to i8*
+  %slot_1022 = alloca %hkl_std.map.Map__std.string.String__int64
+  %slot_1023 = bitcast %hkl_std.map.Map__std.string.String__int64* %slot_1022 to i8*
   %live_1025 = alloca i1
   store i1 false, i1* %live_1025
   %live_1026 = bitcast i1* %live_1025 to i8*
-  %slot_1031 = alloca { i8*, i64 }
-  %slot_1032 = bitcast { i8*, i64 }* %slot_1031 to i8*
-  %slot_1035 = alloca %hkl_std.string.String
-  %slot_1036 = bitcast %hkl_std.string.String* %slot_1035 to i8*
-  %live_1038 = alloca i1
-  store i1 false, i1* %live_1038
-  %live_1039 = bitcast i1* %live_1038 to i8*
-  %slot_1066 = alloca { i8*, i64 }
-  %slot_1067 = bitcast { i8*, i64 }* %slot_1066 to i8*
-  %slot_1069 = alloca { i8*, i64 }
-  %slot_1070 = bitcast { i8*, i64 }* %slot_1069 to i8*
-  %slot_1073 = alloca %hkl_hklc.load.Pending
-  %slot_1074 = bitcast %hkl_hklc.load.Pending* %slot_1073 to i8*
-  %live_1076 = alloca i1
-  store i1 false, i1* %live_1076
-  %live_1077 = bitcast i1* %live_1076 to i8*
-  %slot_1087 = alloca i64
-  %slot_1088 = bitcast i64* %slot_1087 to i8*
-  %slot_1091 = alloca %hkl_std.list.List__hklc.load.Pending
-  %slot_1092 = bitcast %hkl_std.list.List__hklc.load.Pending* %slot_1091 to i8*
-  %live_1094 = alloca i1
-  store i1 false, i1* %live_1094
-  %live_1095 = bitcast i1* %live_1094 to i8*
-  %slot_1100 = alloca %hkl_std.list.List__hklc.load.Pending
-  %slot_1101 = bitcast %hkl_std.list.List__hklc.load.Pending* %slot_1100 to i8*
-  %live_1103 = alloca i1
-  store i1 false, i1* %live_1103
-  %live_1104 = bitcast i1* %live_1103 to i8*
+  %slot_1029 = alloca %hkl_std.list.List__hklc.link.LinkFile
+  %slot_1030 = bitcast %hkl_std.list.List__hklc.link.LinkFile* %slot_1029 to i8*
+  %live_1032 = alloca i1
+  store i1 false, i1* %live_1032
+  %live_1033 = bitcast i1* %live_1032 to i8*
+  %slot_1038 = alloca %hkl_std.list.List__hklc.link.LinkFile
+  %slot_1039 = bitcast %hkl_std.list.List__hklc.link.LinkFile* %slot_1038 to i8*
+  %live_1041 = alloca i1
+  store i1 false, i1* %live_1041
+  %live_1042 = bitcast i1* %live_1041 to i8*
+  %slot_1045 = alloca %hkl_std.list.List__std.string.String
+  %slot_1046 = bitcast %hkl_std.list.List__std.string.String* %slot_1045 to i8*
+  %live_1048 = alloca i1
+  store i1 false, i1* %live_1048
+  %live_1049 = bitcast i1* %live_1048 to i8*
+  %slot_1054 = alloca %hkl_std.list.List__std.string.String
+  %slot_1055 = bitcast %hkl_std.list.List__std.string.String* %slot_1054 to i8*
+  %live_1057 = alloca i1
+  store i1 false, i1* %live_1057
+  %live_1058 = bitcast i1* %live_1057 to i8*
+  %slot_1061 = alloca %hkl_std.list.List__std.list.List__hklc.load.Wanted
+  %slot_1062 = bitcast %hkl_std.list.List__std.list.List__hklc.load.Wanted* %slot_1061 to i8*
+  %live_1064 = alloca i1
+  store i1 false, i1* %live_1064
+  %live_1065 = bitcast i1* %live_1064 to i8*
+  %slot_1070 = alloca %hkl_std.list.List__std.list.List__hklc.load.Wanted
+  %slot_1071 = bitcast %hkl_std.list.List__std.list.List__hklc.load.Wanted* %slot_1070 to i8*
+  %live_1073 = alloca i1
+  store i1 false, i1* %live_1073
+  %live_1074 = bitcast i1* %live_1073 to i8*
+  %slot_1077 = alloca %hkl_std.list.List__hklc.load.Pending
+  %slot_1078 = bitcast %hkl_std.list.List__hklc.load.Pending* %slot_1077 to i8*
+  %live_1080 = alloca i1
+  store i1 false, i1* %live_1080
+  %live_1081 = bitcast i1* %live_1080 to i8*
+  %slot_1086 = alloca %hkl_std.list.List__hklc.load.Pending
+  %slot_1087 = bitcast %hkl_std.list.List__hklc.load.Pending* %slot_1086 to i8*
+  %live_1089 = alloca i1
+  store i1 false, i1* %live_1089
+  %live_1090 = bitcast i1* %live_1089 to i8*
+  %slot_1092 = alloca { i8*, i64 }
+  %slot_1093 = bitcast { i8*, i64 }* %slot_1092 to i8*
+  %slot_1096 = alloca %hkl_std.string.String
+  %slot_1097 = bitcast %hkl_std.string.String* %slot_1096 to i8*
+  %live_1099 = alloca i1
+  store i1 false, i1* %live_1099
+  %live_1100 = bitcast i1* %live_1099 to i8*
+  %slot_1105 = alloca %hkl_std.string.String
+  %slot_1106 = bitcast %hkl_std.string.String* %slot_1105 to i8*
+  %live_1108 = alloca i1
+  store i1 false, i1* %live_1108
+  %live_1109 = bitcast i1* %live_1108 to i8*
   %slot_1111 = alloca i64
   %slot_1112 = bitcast i64* %slot_1111 to i8*
-  %slot_1118 = alloca %hkl_hklc.load.Pending
-  %slot_1119 = bitcast %hkl_hklc.load.Pending* %slot_1118 to i8*
-  %live_1121 = alloca i1
-  store i1 false, i1* %live_1121
-  %live_1122 = bitcast i1* %live_1121 to i8*
-  %slot_1127 = alloca %hkl_hklc.load.Pending
-  %slot_1128 = bitcast %hkl_hklc.load.Pending* %slot_1127 to i8*
-  %live_1130 = alloca i1
-  store i1 false, i1* %live_1130
-  %live_1131 = bitcast i1* %live_1130 to i8*
-  %slot_1137 = alloca i1
-  %slot_1138 = bitcast i1* %slot_1137 to i8*
-  %slot_1155 = alloca { i8*, i64 }
-  %slot_1156 = bitcast { i8*, i64 }* %slot_1155 to i8*
-  %slot_1159 = alloca %hkl_std.string.String
-  %slot_1160 = bitcast %hkl_std.string.String* %slot_1159 to i8*
-  %live_1162 = alloca i1
-  store i1 false, i1* %live_1162
-  %live_1163 = bitcast i1* %live_1162 to i8*
-  %slot_1168 = alloca %hkl_std.string.String
-  %slot_1169 = bitcast %hkl_std.string.String* %slot_1168 to i8*
-  %live_1171 = alloca i1
-  store i1 false, i1* %live_1171
-  %live_1172 = bitcast i1* %live_1171 to i8*
-  %slot_1186 = alloca { i8*, i64 }
-  %slot_1187 = bitcast { i8*, i64 }* %slot_1186 to i8*
-  %slot_1190 = alloca { i8*, i64 }
-  %slot_1191 = bitcast { i8*, i64 }* %slot_1190 to i8*
-  %slot_1197 = alloca { i8*, i64 }
-  %slot_1198 = bitcast { i8*, i64 }* %slot_1197 to i8*
-  %slot_1201 = alloca i1
-  %slot_1202 = bitcast i1* %slot_1201 to i8*
-  %slot_1214 = alloca { i8*, i64 }
-  %slot_1215 = bitcast { i8*, i64 }* %slot_1214 to i8*
-  %slot_1218 = alloca %hkl_std.string.String
-  %slot_1219 = bitcast %hkl_std.string.String* %slot_1218 to i8*
-  %live_1221 = alloca i1
-  store i1 false, i1* %live_1221
-  %live_1222 = bitcast i1* %live_1221 to i8*
-  %slot_1227 = alloca %hkl_std.string.String
-  %slot_1228 = bitcast %hkl_std.string.String* %slot_1227 to i8*
-  %live_1230 = alloca i1
-  store i1 false, i1* %live_1230
-  %live_1231 = bitcast i1* %live_1230 to i8*
-  %slot_1233 = alloca %hkl_std.string.String
-  %slot_1234 = bitcast %hkl_std.string.String* %slot_1233 to i8*
-  %slot_1235 = alloca { i8*, i64 }
-  %slot_1236 = bitcast { i8*, i64 }* %slot_1235 to i8*
-  %slot_1239 = alloca %hkl_std.string.String
-  %slot_1240 = bitcast %hkl_std.string.String* %slot_1239 to i8*
-  %live_1242 = alloca i1
-  store i1 false, i1* %live_1242
-  %live_1243 = bitcast i1* %live_1242 to i8*
-  %slot_1248 = alloca %hkl_std.string.String
-  %slot_1249 = bitcast %hkl_std.string.String* %slot_1248 to i8*
-  %live_1251 = alloca i1
-  store i1 false, i1* %live_1251
-  %live_1252 = bitcast i1* %live_1251 to i8*
-  %slot_1254 = alloca { i8*, i64 }
-  %slot_1255 = bitcast { i8*, i64 }* %slot_1254 to i8*
-  %slot_1257 = alloca { i8*, i64 }
-  %slot_1258 = bitcast { i8*, i64 }* %slot_1257 to i8*
-  %live_1274 = alloca i1
-  store i1 false, i1* %live_1274
-  %live_1275 = bitcast i1* %live_1274 to i8*
-  %slot_1278 = alloca { i8*, i64 }
-  %slot_1279 = bitcast { i8*, i64 }* %slot_1278 to i8*
-  %slot_1284 = alloca %hkl_hklc.ast.Diag
-  %slot_1285 = bitcast %hkl_hklc.ast.Diag* %slot_1284 to i8*
-  %live_1287 = alloca i1
-  store i1 false, i1* %live_1287
-  %live_1288 = bitcast i1* %live_1287 to i8*
-  %slot_1347 = alloca { i8*, i64 }
-  %slot_1348 = bitcast { i8*, i64 }* %slot_1347 to i8*
-  %slot_1351 = alloca i1
-  %slot_1352 = bitcast i1* %slot_1351 to i8*
-  %slot_1363 = alloca i64
-  %slot_1364 = bitcast i64* %slot_1363 to i8*
-  %slot_1369 = alloca i64
-  %slot_1370 = bitcast i64* %slot_1369 to i8*
-  %slot_1378 = alloca %hkl_std.list.List__hklc.ast.Item
-  %slot_1379 = bitcast %hkl_std.list.List__hklc.ast.Item* %slot_1378 to i8*
+  %slot_1120 = alloca { i8*, i64 }
+  %slot_1121 = bitcast { i8*, i64 }* %slot_1120 to i8*
+  %slot_1124 = alloca %hkl_std.string.String
+  %slot_1125 = bitcast %hkl_std.string.String* %slot_1124 to i8*
+  %live_1127 = alloca i1
+  store i1 false, i1* %live_1127
+  %live_1128 = bitcast i1* %live_1127 to i8*
+  %slot_1133 = alloca %hkl_std.string.String
+  %slot_1134 = bitcast %hkl_std.string.String* %slot_1133 to i8*
+  %live_1136 = alloca i1
+  store i1 false, i1* %live_1136
+  %live_1137 = bitcast i1* %live_1136 to i8*
+  %slot_1161 = alloca { i8*, i64 }
+  %slot_1162 = bitcast { i8*, i64 }* %slot_1161 to i8*
+  %slot_1165 = alloca %hkl_std.string.String
+  %slot_1166 = bitcast %hkl_std.string.String* %slot_1165 to i8*
+  %live_1168 = alloca i1
+  store i1 false, i1* %live_1168
+  %live_1169 = bitcast i1* %live_1168 to i8*
+  %slot_1176 = alloca %hkl_std.string.String
+  %slot_1177 = bitcast %hkl_std.string.String* %slot_1176 to i8*
+  %live_1179 = alloca i1
+  store i1 false, i1* %live_1179
+  %live_1180 = bitcast i1* %live_1179 to i8*
+  %slot_1185 = alloca { i8*, i64 }
+  %slot_1186 = bitcast { i8*, i64 }* %slot_1185 to i8*
+  %slot_1189 = alloca %hkl_std.string.String
+  %slot_1190 = bitcast %hkl_std.string.String* %slot_1189 to i8*
+  %live_1192 = alloca i1
+  store i1 false, i1* %live_1192
+  %live_1193 = bitcast i1* %live_1192 to i8*
+  %slot_1222 = alloca { i8*, i64 }
+  %slot_1223 = bitcast { i8*, i64 }* %slot_1222 to i8*
+  %slot_1225 = alloca { i8*, i64 }
+  %slot_1226 = bitcast { i8*, i64 }* %slot_1225 to i8*
+  %slot_1229 = alloca { i8*, i64 }
+  %slot_1230 = bitcast { i8*, i64 }* %slot_1229 to i8*
+  %slot_1233 = alloca %hkl_hklc.load.Pending
+  %slot_1234 = bitcast %hkl_hklc.load.Pending* %slot_1233 to i8*
+  %live_1236 = alloca i1
+  store i1 false, i1* %live_1236
+  %live_1237 = bitcast i1* %live_1236 to i8*
+  %slot_1247 = alloca i64
+  %slot_1248 = bitcast i64* %slot_1247 to i8*
+  %slot_1251 = alloca %hkl_std.list.List__hklc.load.Pending
+  %slot_1252 = bitcast %hkl_std.list.List__hklc.load.Pending* %slot_1251 to i8*
+  %live_1254 = alloca i1
+  store i1 false, i1* %live_1254
+  %live_1255 = bitcast i1* %live_1254 to i8*
+  %slot_1260 = alloca %hkl_std.list.List__hklc.load.Pending
+  %slot_1261 = bitcast %hkl_std.list.List__hklc.load.Pending* %slot_1260 to i8*
+  %live_1263 = alloca i1
+  store i1 false, i1* %live_1263
+  %live_1264 = bitcast i1* %live_1263 to i8*
+  %slot_1271 = alloca i64
+  %slot_1272 = bitcast i64* %slot_1271 to i8*
+  %slot_1278 = alloca %hkl_hklc.load.Pending
+  %slot_1279 = bitcast %hkl_hklc.load.Pending* %slot_1278 to i8*
+  %live_1281 = alloca i1
+  store i1 false, i1* %live_1281
+  %live_1282 = bitcast i1* %live_1281 to i8*
+  %slot_1287 = alloca %hkl_hklc.load.Pending
+  %slot_1288 = bitcast %hkl_hklc.load.Pending* %slot_1287 to i8*
+  %live_1290 = alloca i1
+  store i1 false, i1* %live_1290
+  %live_1291 = bitcast i1* %live_1290 to i8*
+  %slot_1297 = alloca i1
+  %slot_1298 = bitcast i1* %slot_1297 to i8*
+  %slot_1315 = alloca { i8*, i64 }
+  %slot_1316 = bitcast { i8*, i64 }* %slot_1315 to i8*
+  %slot_1319 = alloca %hkl_std.string.String
+  %slot_1320 = bitcast %hkl_std.string.String* %slot_1319 to i8*
+  %live_1322 = alloca i1
+  store i1 false, i1* %live_1322
+  %live_1323 = bitcast i1* %live_1322 to i8*
+  %slot_1328 = alloca %hkl_std.string.String
+  %slot_1329 = bitcast %hkl_std.string.String* %slot_1328 to i8*
+  %live_1331 = alloca i1
+  store i1 false, i1* %live_1331
+  %live_1332 = bitcast i1* %live_1331 to i8*
+  %slot_1346 = alloca { i8*, i64 }
+  %slot_1347 = bitcast { i8*, i64 }* %slot_1346 to i8*
+  %slot_1350 = alloca { i8*, i64 }
+  %slot_1351 = bitcast { i8*, i64 }* %slot_1350 to i8*
+  %slot_1357 = alloca { i8*, i64 }
+  %slot_1358 = bitcast { i8*, i64 }* %slot_1357 to i8*
+  %slot_1361 = alloca i1
+  %slot_1362 = bitcast i1* %slot_1361 to i8*
+  %slot_1374 = alloca { i8*, i64 }
+  %slot_1375 = bitcast { i8*, i64 }* %slot_1374 to i8*
+  %slot_1378 = alloca %hkl_std.string.String
+  %slot_1379 = bitcast %hkl_std.string.String* %slot_1378 to i8*
   %live_1381 = alloca i1
   store i1 false, i1* %live_1381
   %live_1382 = bitcast i1* %live_1381 to i8*
-  %slot_1387 = alloca %hkl_std.list.List__hklc.ast.Item
-  %slot_1388 = bitcast %hkl_std.list.List__hklc.ast.Item* %slot_1387 to i8*
+  %slot_1387 = alloca %hkl_std.string.String
+  %slot_1388 = bitcast %hkl_std.string.String* %slot_1387 to i8*
   %live_1390 = alloca i1
   store i1 false, i1* %live_1390
   %live_1391 = bitcast i1* %live_1390 to i8*
-  %slot_1394 = alloca { i8*, i64 }
-  %slot_1395 = bitcast { i8*, i64 }* %slot_1394 to i8*
-  %slot_1403 = alloca { i8*, i64 }
-  %slot_1404 = bitcast { i8*, i64 }* %slot_1403 to i8*
-  %slot_1407 = alloca %hkl_std.string.String
-  %slot_1408 = bitcast %hkl_std.string.String* %slot_1407 to i8*
-  %live_1410 = alloca i1
-  store i1 false, i1* %live_1410
-  %live_1411 = bitcast i1* %live_1410 to i8*
+  %slot_1393 = alloca %hkl_std.string.String
+  %slot_1394 = bitcast %hkl_std.string.String* %slot_1393 to i8*
+  %slot_1395 = alloca { i8*, i64 }
+  %slot_1396 = bitcast { i8*, i64 }* %slot_1395 to i8*
+  %slot_1399 = alloca %hkl_std.string.String
+  %slot_1400 = bitcast %hkl_std.string.String* %slot_1399 to i8*
+  %live_1402 = alloca i1
+  store i1 false, i1* %live_1402
+  %live_1403 = bitcast i1* %live_1402 to i8*
+  %slot_1408 = alloca %hkl_std.string.String
+  %slot_1409 = bitcast %hkl_std.string.String* %slot_1408 to i8*
+  %live_1411 = alloca i1
+  store i1 false, i1* %live_1411
+  %live_1412 = bitcast i1* %live_1411 to i8*
   %slot_1414 = alloca { i8*, i64 }
   %slot_1415 = bitcast { i8*, i64 }* %slot_1414 to i8*
-  %slot_1432 = alloca { i8*, i64 }
-  %slot_1433 = bitcast { i8*, i64 }* %slot_1432 to i8*
-  %slot_1436 = alloca %hkl_std.string.String
-  %slot_1437 = bitcast %hkl_std.string.String* %slot_1436 to i8*
-  %live_1439 = alloca i1
-  store i1 false, i1* %live_1439
-  %live_1440 = bitcast i1* %live_1439 to i8*
-  %slot_1453 = alloca { i8*, i64 }
-  %slot_1454 = bitcast { i8*, i64 }* %slot_1453 to i8*
-  %slot_1457 = alloca %hkl_std.string.String
-  %slot_1458 = bitcast %hkl_std.string.String* %slot_1457 to i8*
-  %live_1460 = alloca i1
-  store i1 false, i1* %live_1460
-  %live_1461 = bitcast i1* %live_1460 to i8*
-  %slot_1492 = alloca { i8*, i64 }
-  %slot_1493 = bitcast { i8*, i64 }* %slot_1492 to i8*
-  %slot_1496 = alloca %hkl_std.string.String
-  %slot_1497 = bitcast %hkl_std.string.String* %slot_1496 to i8*
-  %live_1499 = alloca i1
-  store i1 false, i1* %live_1499
-  %live_1500 = bitcast i1* %live_1499 to i8*
+  %slot_1417 = alloca { i8*, i64 }
+  %slot_1418 = bitcast { i8*, i64 }* %slot_1417 to i8*
+  %live_1434 = alloca i1
+  store i1 false, i1* %live_1434
+  %live_1435 = bitcast i1* %live_1434 to i8*
+  %slot_1438 = alloca { i8*, i64 }
+  %slot_1439 = bitcast { i8*, i64 }* %slot_1438 to i8*
+  %slot_1444 = alloca %hkl_hklc.ast.Diag
+  %slot_1445 = bitcast %hkl_hklc.ast.Diag* %slot_1444 to i8*
+  %live_1447 = alloca i1
+  store i1 false, i1* %live_1447
+  %live_1448 = bitcast i1* %live_1447 to i8*
   %slot_1508 = alloca { i8*, i64 }
   %slot_1509 = bitcast { i8*, i64 }* %slot_1508 to i8*
-  %slot_1512 = alloca %hkl_std.string.String
-  %slot_1513 = bitcast %hkl_std.string.String* %slot_1512 to i8*
-  %live_1515 = alloca i1
-  store i1 false, i1* %live_1515
-  %live_1516 = bitcast i1* %live_1515 to i8*
-  %slot_1524 = alloca { i8*, i64 }
-  %slot_1525 = bitcast { i8*, i64 }* %slot_1524 to i8*
-  %slot_1528 = alloca %hkl_std.string.String
-  %slot_1529 = bitcast %hkl_std.string.String* %slot_1528 to i8*
-  %live_1531 = alloca i1
-  store i1 false, i1* %live_1531
-  %live_1532 = bitcast i1* %live_1531 to i8*
-  %slot_1573 = alloca { i8*, i64 }
-  %slot_1574 = bitcast { i8*, i64 }* %slot_1573 to i8*
-  %slot_1577 = alloca %hkl_std.string.String
-  %slot_1578 = bitcast %hkl_std.string.String* %slot_1577 to i8*
-  %live_1580 = alloca i1
-  store i1 false, i1* %live_1580
-  %live_1581 = bitcast i1* %live_1580 to i8*
-  %slot_1586 = alloca i64
-  %slot_1587 = bitcast i64* %slot_1586 to i8*
-  %slot_1601 = alloca { i8*, i64 }
-  %slot_1602 = bitcast { i8*, i64 }* %slot_1601 to i8*
-  %slot_1605 = alloca %hkl_std.string.String
-  %slot_1606 = bitcast %hkl_std.string.String* %slot_1605 to i8*
-  %live_1608 = alloca i1
-  store i1 false, i1* %live_1608
-  %live_1609 = bitcast i1* %live_1608 to i8*
-  %slot_1620 = alloca %hkl_std.list.List__hklc.ast.Item
-  %slot_1621 = bitcast %hkl_std.list.List__hklc.ast.Item* %slot_1620 to i8*
-  %live_1623 = alloca i1
-  store i1 false, i1* %live_1623
-  %live_1624 = bitcast i1* %live_1623 to i8*
-  %slot_1629 = alloca %hkl_std.list.List__hklc.link.LinkImport
-  %slot_1630 = bitcast %hkl_std.list.List__hklc.link.LinkImport* %slot_1629 to i8*
-  %live_1632 = alloca i1
-  store i1 false, i1* %live_1632
-  %live_1633 = bitcast i1* %live_1632 to i8*
-  %slot_1647 = alloca %hkl_hklc.link.LinkFile
-  %slot_1648 = bitcast %hkl_hklc.link.LinkFile* %slot_1647 to i8*
-  %live_1650 = alloca i1
-  store i1 false, i1* %live_1650
-  %live_1651 = bitcast i1* %live_1650 to i8*
-  %slot_1654 = alloca %hkl_std.list.List__hklc.load.Wanted
-  %slot_1655 = bitcast %hkl_std.list.List__hklc.load.Wanted* %slot_1654 to i8*
-  %live_1657 = alloca i1
-  store i1 false, i1* %live_1657
-  %live_1658 = bitcast i1* %live_1657 to i8*
-  %slot_1663 = alloca %hkl_std.list.List__hklc.load.Wanted
-  %slot_1664 = bitcast %hkl_std.list.List__hklc.load.Wanted* %slot_1663 to i8*
-  %live_1666 = alloca i1
-  store i1 false, i1* %live_1666
-  %live_1667 = bitcast i1* %live_1666 to i8*
-  %slot_1674 = alloca i64
-  %slot_1675 = bitcast i64* %slot_1674 to i8*
-  %slot_1681 = alloca i64
-  %slot_1682 = bitcast i64* %slot_1681 to i8*
-  %slot_1688 = alloca %hkl_hklc.ast.Item
-  %slot_1689 = bitcast %hkl_hklc.ast.Item* %slot_1688 to i8*
-  %live_1691 = alloca i1
-  store i1 false, i1* %live_1691
-  %live_1692 = bitcast i1* %live_1691 to i8*
-  %slot_1697 = alloca %hkl_hklc.ast.Item
-  %slot_1698 = bitcast %hkl_hklc.ast.Item* %slot_1697 to i8*
-  %live_1700 = alloca i1
-  store i1 false, i1* %live_1700
-  %live_1701 = bitcast i1* %live_1700 to i8*
-  %slot_1721 = alloca i8*
-  %slot_1722 = bitcast i8** %slot_1721 to i8*
-  %slot_1724 = alloca { i8*, i64 }
-  %slot_1725 = bitcast { i8*, i64 }* %slot_1724 to i8*
-  %slot_1728 = alloca %hkl_std.string.String
-  %slot_1729 = bitcast %hkl_std.string.String* %slot_1728 to i8*
-  %live_1731 = alloca i1
-  store i1 false, i1* %live_1731
-  %live_1732 = bitcast i1* %live_1731 to i8*
-  %slot_1737 = alloca %hkl_std.string.String
-  %slot_1738 = bitcast %hkl_std.string.String* %slot_1737 to i8*
-  %live_1740 = alloca i1
-  store i1 false, i1* %live_1740
-  %live_1741 = bitcast i1* %live_1740 to i8*
-  %slot_1754 = alloca { i8*, i64 }
-  %slot_1755 = bitcast { i8*, i64 }* %slot_1754 to i8*
-  %slot_1758 = alloca %hkl_std.string.String
-  %slot_1759 = bitcast %hkl_std.string.String* %slot_1758 to i8*
-  %live_1761 = alloca i1
-  store i1 false, i1* %live_1761
-  %live_1762 = bitcast i1* %live_1761 to i8*
-  %slot_1767 = alloca %hkl_std.string.String
-  %slot_1768 = bitcast %hkl_std.string.String* %slot_1767 to i8*
-  %live_1770 = alloca i1
-  store i1 false, i1* %live_1770
-  %live_1771 = bitcast i1* %live_1770 to i8*
-  %slot_1774 = alloca i64
-  %slot_1775 = bitcast i64* %slot_1774 to i8*
-  %slot_1784 = alloca { i8*, i64 }
-  %slot_1785 = bitcast { i8*, i64 }* %slot_1784 to i8*
-  %slot_1793 = alloca %hkl_hklc.ast.Diag
-  %slot_1794 = bitcast %hkl_hklc.ast.Diag* %slot_1793 to i8*
-  %live_1796 = alloca i1
-  store i1 false, i1* %live_1796
-  %live_1797 = bitcast i1* %live_1796 to i8*
-  %slot_1808 = alloca %hkl_std.list.List__std.string.String
-  %slot_1809 = bitcast %hkl_std.list.List__std.string.String* %slot_1808 to i8*
+  %slot_1512 = alloca i1
+  %slot_1513 = bitcast i1* %slot_1512 to i8*
+  %slot_1524 = alloca i64
+  %slot_1525 = bitcast i64* %slot_1524 to i8*
+  %slot_1530 = alloca i64
+  %slot_1531 = bitcast i64* %slot_1530 to i8*
+  %slot_1539 = alloca %hkl_std.list.List__hklc.ast.Item
+  %slot_1540 = bitcast %hkl_std.list.List__hklc.ast.Item* %slot_1539 to i8*
+  %live_1542 = alloca i1
+  store i1 false, i1* %live_1542
+  %live_1543 = bitcast i1* %live_1542 to i8*
+  %slot_1548 = alloca %hkl_std.list.List__hklc.ast.Item
+  %slot_1549 = bitcast %hkl_std.list.List__hklc.ast.Item* %slot_1548 to i8*
+  %live_1551 = alloca i1
+  store i1 false, i1* %live_1551
+  %live_1552 = bitcast i1* %live_1551 to i8*
+  %slot_1555 = alloca { i8*, i64 }
+  %slot_1556 = bitcast { i8*, i64 }* %slot_1555 to i8*
+  %slot_1564 = alloca { i8*, i64 }
+  %slot_1565 = bitcast { i8*, i64 }* %slot_1564 to i8*
+  %slot_1568 = alloca %hkl_std.string.String
+  %slot_1569 = bitcast %hkl_std.string.String* %slot_1568 to i8*
+  %live_1571 = alloca i1
+  store i1 false, i1* %live_1571
+  %live_1572 = bitcast i1* %live_1571 to i8*
+  %slot_1575 = alloca { i8*, i64 }
+  %slot_1576 = bitcast { i8*, i64 }* %slot_1575 to i8*
+  %slot_1593 = alloca { i8*, i64 }
+  %slot_1594 = bitcast { i8*, i64 }* %slot_1593 to i8*
+  %slot_1597 = alloca %hkl_std.string.String
+  %slot_1598 = bitcast %hkl_std.string.String* %slot_1597 to i8*
+  %live_1600 = alloca i1
+  store i1 false, i1* %live_1600
+  %live_1601 = bitcast i1* %live_1600 to i8*
+  %slot_1614 = alloca { i8*, i64 }
+  %slot_1615 = bitcast { i8*, i64 }* %slot_1614 to i8*
+  %slot_1618 = alloca %hkl_std.string.String
+  %slot_1619 = bitcast %hkl_std.string.String* %slot_1618 to i8*
+  %live_1621 = alloca i1
+  store i1 false, i1* %live_1621
+  %live_1622 = bitcast i1* %live_1621 to i8*
+  %slot_1653 = alloca { i8*, i64 }
+  %slot_1654 = bitcast { i8*, i64 }* %slot_1653 to i8*
+  %slot_1657 = alloca %hkl_std.string.String
+  %slot_1658 = bitcast %hkl_std.string.String* %slot_1657 to i8*
+  %live_1660 = alloca i1
+  store i1 false, i1* %live_1660
+  %live_1661 = bitcast i1* %live_1660 to i8*
+  %slot_1669 = alloca { i8*, i64 }
+  %slot_1670 = bitcast { i8*, i64 }* %slot_1669 to i8*
+  %slot_1673 = alloca %hkl_std.string.String
+  %slot_1674 = bitcast %hkl_std.string.String* %slot_1673 to i8*
+  %live_1676 = alloca i1
+  store i1 false, i1* %live_1676
+  %live_1677 = bitcast i1* %live_1676 to i8*
+  %slot_1685 = alloca { i8*, i64 }
+  %slot_1686 = bitcast { i8*, i64 }* %slot_1685 to i8*
+  %slot_1689 = alloca %hkl_std.string.String
+  %slot_1690 = bitcast %hkl_std.string.String* %slot_1689 to i8*
+  %live_1692 = alloca i1
+  store i1 false, i1* %live_1692
+  %live_1693 = bitcast i1* %live_1692 to i8*
+  %slot_1734 = alloca { i8*, i64 }
+  %slot_1735 = bitcast { i8*, i64 }* %slot_1734 to i8*
+  %slot_1738 = alloca %hkl_std.string.String
+  %slot_1739 = bitcast %hkl_std.string.String* %slot_1738 to i8*
+  %live_1741 = alloca i1
+  store i1 false, i1* %live_1741
+  %live_1742 = bitcast i1* %live_1741 to i8*
+  %slot_1747 = alloca i64
+  %slot_1748 = bitcast i64* %slot_1747 to i8*
+  %slot_1762 = alloca { i8*, i64 }
+  %slot_1763 = bitcast { i8*, i64 }* %slot_1762 to i8*
+  %slot_1766 = alloca %hkl_std.string.String
+  %slot_1767 = bitcast %hkl_std.string.String* %slot_1766 to i8*
+  %live_1769 = alloca i1
+  store i1 false, i1* %live_1769
+  %live_1770 = bitcast i1* %live_1769 to i8*
+  %slot_1781 = alloca %hkl_std.list.List__hklc.ast.Item
+  %slot_1782 = bitcast %hkl_std.list.List__hklc.ast.Item* %slot_1781 to i8*
+  %live_1784 = alloca i1
+  store i1 false, i1* %live_1784
+  %live_1785 = bitcast i1* %live_1784 to i8*
+  %slot_1790 = alloca %hkl_std.list.List__hklc.link.LinkImport
+  %slot_1791 = bitcast %hkl_std.list.List__hklc.link.LinkImport* %slot_1790 to i8*
+  %live_1793 = alloca i1
+  store i1 false, i1* %live_1793
+  %live_1794 = bitcast i1* %live_1793 to i8*
+  %slot_1808 = alloca %hkl_hklc.link.LinkFile
+  %slot_1809 = bitcast %hkl_hklc.link.LinkFile* %slot_1808 to i8*
   %live_1811 = alloca i1
   store i1 false, i1* %live_1811
   %live_1812 = bitcast i1* %live_1811 to i8*
-  %slot_1817 = alloca %hkl_std.list.List__std.string.String
-  %slot_1818 = bitcast %hkl_std.list.List__std.string.String* %slot_1817 to i8*
-  %live_1820 = alloca i1
-  store i1 false, i1* %live_1820
-  %live_1821 = bitcast i1* %live_1820 to i8*
-  %slot_1839 = alloca i8*
-  %slot_1840 = bitcast i8** %slot_1839 to i8*
-  %slot_1845 = alloca { i8*, i64 }
-  %slot_1846 = bitcast { i8*, i64 }* %slot_1845 to i8*
-  %slot_1849 = alloca %hkl_std.string.String
-  %slot_1850 = bitcast %hkl_std.string.String* %slot_1849 to i8*
+  %slot_1815 = alloca %hkl_std.list.List__hklc.load.Wanted
+  %slot_1816 = bitcast %hkl_std.list.List__hklc.load.Wanted* %slot_1815 to i8*
+  %live_1818 = alloca i1
+  store i1 false, i1* %live_1818
+  %live_1819 = bitcast i1* %live_1818 to i8*
+  %slot_1824 = alloca %hkl_std.list.List__hklc.load.Wanted
+  %slot_1825 = bitcast %hkl_std.list.List__hklc.load.Wanted* %slot_1824 to i8*
+  %live_1827 = alloca i1
+  store i1 false, i1* %live_1827
+  %live_1828 = bitcast i1* %live_1827 to i8*
+  %slot_1835 = alloca i64
+  %slot_1836 = bitcast i64* %slot_1835 to i8*
+  %slot_1842 = alloca i64
+  %slot_1843 = bitcast i64* %slot_1842 to i8*
+  %slot_1849 = alloca %hkl_hklc.ast.Item
+  %slot_1850 = bitcast %hkl_hklc.ast.Item* %slot_1849 to i8*
   %live_1852 = alloca i1
   store i1 false, i1* %live_1852
   %live_1853 = bitcast i1* %live_1852 to i8*
-  %slot_1877 = alloca i64
-  %slot_1878 = bitcast i64* %slot_1877 to i8*
-  %slot_1882 = alloca i64
-  %slot_1883 = bitcast i64* %slot_1882 to i8*
-  %slot_1901 = alloca { i8*, i64 }
-  %slot_1902 = bitcast { i8*, i64 }* %slot_1901 to i8*
-  %slot_1905 = alloca %hkl_std.string.String
-  %slot_1906 = bitcast %hkl_std.string.String* %slot_1905 to i8*
-  %live_1908 = alloca i1
-  store i1 false, i1* %live_1908
-  %live_1909 = bitcast i1* %live_1908 to i8*
-  %slot_1932 = alloca { i1, %hkl_std.list.List__std.string.String }
-  %slot_1933 = bitcast { i1, %hkl_std.list.List__std.string.String }* %slot_1932 to i8*
+  %slot_1858 = alloca %hkl_hklc.ast.Item
+  %slot_1859 = bitcast %hkl_hklc.ast.Item* %slot_1858 to i8*
+  %live_1861 = alloca i1
+  store i1 false, i1* %live_1861
+  %live_1862 = bitcast i1* %live_1861 to i8*
+  %slot_1882 = alloca i8*
+  %slot_1883 = bitcast i8** %slot_1882 to i8*
+  %slot_1885 = alloca { i8*, i64 }
+  %slot_1886 = bitcast { i8*, i64 }* %slot_1885 to i8*
+  %slot_1889 = alloca %hkl_std.string.String
+  %slot_1890 = bitcast %hkl_std.string.String* %slot_1889 to i8*
+  %live_1892 = alloca i1
+  store i1 false, i1* %live_1892
+  %live_1893 = bitcast i1* %live_1892 to i8*
+  %slot_1898 = alloca %hkl_std.string.String
+  %slot_1899 = bitcast %hkl_std.string.String* %slot_1898 to i8*
+  %live_1901 = alloca i1
+  store i1 false, i1* %live_1901
+  %live_1902 = bitcast i1* %live_1901 to i8*
+  %slot_1915 = alloca { i8*, i64 }
+  %slot_1916 = bitcast { i8*, i64 }* %slot_1915 to i8*
+  %slot_1919 = alloca { i8*, i64 }
+  %slot_1920 = bitcast { i8*, i64 }* %slot_1919 to i8*
+  %slot_1923 = alloca %hkl_std.string.String
+  %slot_1924 = bitcast %hkl_std.string.String* %slot_1923 to i8*
+  %live_1926 = alloca i1
+  store i1 false, i1* %live_1926
+  %live_1927 = bitcast i1* %live_1926 to i8*
+  %slot_1932 = alloca %hkl_std.string.String
+  %slot_1933 = bitcast %hkl_std.string.String* %slot_1932 to i8*
   %live_1935 = alloca i1
   store i1 false, i1* %live_1935
   %live_1936 = bitcast i1* %live_1935 to i8*
-  %slot_1954 = alloca %hkl_hklc.ast.Visibility
-  %slot_1955 = bitcast %hkl_hklc.ast.Visibility* %slot_1954 to i8*
-  %slot_1957 = alloca %hkl_hklc.ast.Visibility
-  %slot_1958 = bitcast %hkl_hklc.ast.Visibility* %slot_1957 to i8*
-  %slot_2112 = alloca i64
-  %slot_2113 = bitcast i64* %slot_2112 to i8*
-  %slot_2117 = alloca i64
-  %slot_2118 = bitcast i64* %slot_2117 to i8*
-  %slot_2131 = alloca i64
-  %slot_2132 = bitcast i64* %slot_2131 to i8*
-  %slot_2136 = alloca i64
-  %slot_2137 = bitcast i64* %slot_2136 to i8*
-  %slot_2152 = alloca i8*
-  %slot_2153 = bitcast i8** %slot_2152 to i8*
-  %slot_2161 = alloca i1
-  %slot_2162 = bitcast i1* %slot_2161 to i8*
-  %slot_2175 = alloca i8*
-  %slot_2176 = bitcast i8** %slot_2175 to i8*
-  %slot_2182 = alloca i64
-  %slot_2183 = bitcast i64* %slot_2182 to i8*
-  %slot_2186 = alloca %hkl_std.list.List__std.string.String
-  %slot_2187 = bitcast %hkl_std.list.List__std.string.String* %slot_2186 to i8*
-  %live_2189 = alloca i1
-  store i1 false, i1* %live_2189
-  %live_2190 = bitcast i1* %live_2189 to i8*
-  %slot_2195 = alloca %hkl_std.list.List__std.string.String
-  %slot_2196 = bitcast %hkl_std.list.List__std.string.String* %slot_2195 to i8*
-  %live_2198 = alloca i1
-  store i1 false, i1* %live_2198
-  %live_2199 = bitcast i1* %live_2198 to i8*
-  %slot_2207 = alloca i64
-  %slot_2208 = bitcast i64* %slot_2207 to i8*
-  %slot_2212 = alloca i64
-  %slot_2213 = bitcast i64* %slot_2212 to i8*
-  %slot_2231 = alloca { i8*, i64 }
-  %slot_2232 = bitcast { i8*, i64 }* %slot_2231 to i8*
-  %slot_2235 = alloca %hkl_std.string.String
-  %slot_2236 = bitcast %hkl_std.string.String* %slot_2235 to i8*
-  %live_2238 = alloca i1
-  store i1 false, i1* %live_2238
-  %live_2239 = bitcast i1* %live_2238 to i8*
-  %slot_2270 = alloca { i1, %hkl_std.list.List__std.string.String }
-  %slot_2271 = bitcast { i1, %hkl_std.list.List__std.string.String }* %slot_2270 to i8*
-  %live_2273 = alloca i1
-  store i1 false, i1* %live_2273
-  %live_2274 = bitcast i1* %live_2273 to i8*
-  %slot_2326 = alloca { i8*, i64 }
-  %slot_2327 = bitcast { i8*, i64 }* %slot_2326 to i8*
-  %slot_2330 = alloca %hkl_std.string.String
-  %slot_2331 = bitcast %hkl_std.string.String* %slot_2330 to i8*
-  %live_2333 = alloca i1
-  store i1 false, i1* %live_2333
-  %live_2334 = bitcast i1* %live_2333 to i8*
-  %slot_2339 = alloca %hkl_std.string.String
-  %slot_2340 = bitcast %hkl_std.string.String* %slot_2339 to i8*
-  %live_2342 = alloca i1
-  store i1 false, i1* %live_2342
-  %live_2343 = bitcast i1* %live_2342 to i8*
-  %slot_2346 = alloca { i8*, i64 }
-  %slot_2347 = bitcast { i8*, i64 }* %slot_2346 to i8*
-  %slot_2354 = alloca { i8*, i64 }
-  %slot_2355 = bitcast { i8*, i64 }* %slot_2354 to i8*
-  %slot_2358 = alloca %hkl_std.string.String
-  %slot_2359 = bitcast %hkl_std.string.String* %slot_2358 to i8*
-  %live_2361 = alloca i1
-  store i1 false, i1* %live_2361
-  %live_2362 = bitcast i1* %live_2361 to i8*
-  %slot_2367 = alloca %hkl_std.string.String
-  %slot_2368 = bitcast %hkl_std.string.String* %slot_2367 to i8*
-  %live_2370 = alloca i1
-  store i1 false, i1* %live_2370
-  %live_2371 = bitcast i1* %live_2370 to i8*
-  %slot_2374 = alloca i64
-  %slot_2375 = bitcast i64* %slot_2374 to i8*
-  %slot_2384 = alloca { i8*, i64 }
-  %slot_2385 = bitcast { i8*, i64 }* %slot_2384 to i8*
-  %slot_2390 = alloca %hkl_hklc.ast.Diag
-  %slot_2391 = bitcast %hkl_hklc.ast.Diag* %slot_2390 to i8*
-  %live_2393 = alloca i1
-  store i1 false, i1* %live_2393
-  %live_2394 = bitcast i1* %live_2393 to i8*
-  %slot_2409 = alloca { i8*, i64 }
-  %slot_2410 = bitcast { i8*, i64 }* %slot_2409 to i8*
-  %slot_2413 = alloca %hkl_std.string.String
-  %slot_2414 = bitcast %hkl_std.string.String* %slot_2413 to i8*
-  %live_2416 = alloca i1
-  store i1 false, i1* %live_2416
-  %live_2417 = bitcast i1* %live_2416 to i8*
-  %slot_2422 = alloca %hkl_std.string.String
-  %slot_2423 = bitcast %hkl_std.string.String* %slot_2422 to i8*
-  %live_2425 = alloca i1
-  store i1 false, i1* %live_2425
-  %live_2426 = bitcast i1* %live_2425 to i8*
-  %slot_2434 = alloca i1
-  %slot_2435 = bitcast i1* %slot_2434 to i8*
-  %slot_2439 = alloca { i8*, i64 }
-  %slot_2440 = bitcast { i8*, i64 }* %slot_2439 to i8*
-  %slot_2443 = alloca i1
-  %slot_2444 = bitcast i1* %slot_2443 to i8*
-  %slot_2452 = alloca i1
-  %slot_2453 = bitcast i1* %slot_2452 to i8*
-  %slot_2457 = alloca { i8*, i64 }
-  %slot_2458 = bitcast { i8*, i64 }* %slot_2457 to i8*
-  %slot_2461 = alloca i1
-  %slot_2462 = bitcast i1* %slot_2461 to i8*
-  %slot_2478 = alloca { i8*, i64 }
-  %slot_2479 = bitcast { i8*, i64 }* %slot_2478 to i8*
-  %slot_2481 = alloca { i8*, i64 }
-  %slot_2482 = bitcast { i8*, i64 }* %slot_2481 to i8*
-  %slot_2485 = alloca %hkl_std.string.String
-  %slot_2486 = bitcast %hkl_std.string.String* %slot_2485 to i8*
-  %live_2488 = alloca i1
-  store i1 false, i1* %live_2488
-  %live_2489 = bitcast i1* %live_2488 to i8*
-  %slot_2494 = alloca %hkl_std.string.String
-  %slot_2495 = bitcast %hkl_std.string.String* %slot_2494 to i8*
-  %live_2497 = alloca i1
-  store i1 false, i1* %live_2497
-  %live_2498 = bitcast i1* %live_2497 to i8*
-  %slot_2500 = alloca %hkl_std.string.String
-  %slot_2501 = bitcast %hkl_std.string.String* %slot_2500 to i8*
-  %slot_2502 = alloca { i8*, i64 }
-  %slot_2503 = bitcast { i8*, i64 }* %slot_2502 to i8*
-  %slot_2506 = alloca %hkl_std.string.String
-  %slot_2507 = bitcast %hkl_std.string.String* %slot_2506 to i8*
-  %live_2509 = alloca i1
-  store i1 false, i1* %live_2509
-  %live_2510 = bitcast i1* %live_2509 to i8*
-  %slot_2515 = alloca %hkl_std.string.String
-  %slot_2516 = bitcast %hkl_std.string.String* %slot_2515 to i8*
-  %live_2518 = alloca i1
-  store i1 false, i1* %live_2518
-  %live_2519 = bitcast i1* %live_2518 to i8*
-  %slot_2521 = alloca { i8*, i64 }
-  %slot_2522 = bitcast { i8*, i64 }* %slot_2521 to i8*
-  %slot_2524 = alloca { i8*, i64 }
-  %slot_2525 = bitcast { i8*, i64 }* %slot_2524 to i8*
-  %slot_2527 = alloca { i8*, i64 }
-  %slot_2528 = bitcast { i8*, i64 }* %slot_2527 to i8*
-  %live_2544 = alloca i1
-  store i1 false, i1* %live_2544
-  %live_2545 = bitcast i1* %live_2544 to i8*
-  %slot_2548 = alloca { i8*, i64 }
-  %slot_2549 = bitcast { i8*, i64 }* %slot_2548 to i8*
-  %slot_2554 = alloca %hkl_hklc.ast.Diag
-  %slot_2555 = bitcast %hkl_hklc.ast.Diag* %slot_2554 to i8*
-  %live_2557 = alloca i1
-  store i1 false, i1* %live_2557
-  %live_2558 = bitcast i1* %live_2557 to i8*
-  %slot_2584 = alloca i64
-  %slot_2585 = bitcast i64* %slot_2584 to i8*
-  %slot_2597 = alloca %hkl_std.list.List__hklc.ast.Item
-  %slot_2598 = bitcast %hkl_std.list.List__hklc.ast.Item* %slot_2597 to i8*
-  %live_2600 = alloca i1
-  store i1 false, i1* %live_2600
-  %live_2601 = bitcast i1* %live_2600 to i8*
-  %slot_2607 = alloca %hkl_hklc.ast.Module
-  %slot_2608 = bitcast %hkl_hklc.ast.Module* %slot_2607 to i8*
-  %live_2610 = alloca i1
-  store i1 false, i1* %live_2610
-  %live_2611 = bitcast i1* %live_2610 to i8*
-  %slot_2619 = alloca %hkl_hklc.load.Link
-  %slot_2620 = bitcast %hkl_hklc.load.Link* %slot_2619 to i8*
-  %live_2622 = alloca i1
-  store i1 false, i1* %live_2622
-  %live_2623 = bitcast i1* %live_2622 to i8*
-  %slot_2627 = alloca { i8*, i64 }
-  %slot_2628 = bitcast { i8*, i64 }* %slot_2627 to i8*
-  %slot_2631 = alloca %hkl_std.string.String
-  %slot_2632 = bitcast %hkl_std.string.String* %slot_2631 to i8*
-  %live_2634 = alloca i1
-  store i1 false, i1* %live_2634
-  %live_2635 = bitcast i1* %live_2634 to i8*
-  %slot_2640 = alloca %hkl_hklc.ast.CodeUnits
-  %slot_2641 = bitcast %hkl_hklc.ast.CodeUnits* %slot_2640 to i8*
-  %live_2643 = alloca i1
-  store i1 false, i1* %live_2643
-  %live_2644 = bitcast i1* %live_2643 to i8*
-  %slot_2648 = alloca { i8*, i64 }
-  %slot_2649 = bitcast { i8*, i64 }* %slot_2648 to i8*
-  %slot_2652 = alloca %hkl_std.string.String
-  %slot_2653 = bitcast %hkl_std.string.String* %slot_2652 to i8*
-  %live_2655 = alloca i1
-  store i1 false, i1* %live_2655
-  %live_2656 = bitcast i1* %live_2655 to i8*
-  %slot_2660 = alloca { i8*, i64 }
-  %slot_2661 = bitcast { i8*, i64 }* %slot_2660 to i8*
-  %slot_2664 = alloca %hkl_std.string.String
-  %slot_2665 = bitcast %hkl_std.string.String* %slot_2664 to i8*
-  %live_2667 = alloca i1
-  store i1 false, i1* %live_2667
-  %live_2668 = bitcast i1* %live_2667 to i8*
-  %slot_2673 = alloca %hkl_std.list.List__std.string.String
-  %slot_2674 = bitcast %hkl_std.list.List__std.string.String* %slot_2673 to i8*
-  %live_2676 = alloca i1
-  store i1 false, i1* %live_2676
-  %live_2677 = bitcast i1* %live_2676 to i8*
-  %slot_2944 = alloca %hkl_hklc.load.Link
-  %slot_2945 = bitcast %hkl_hklc.load.Link* %slot_2944 to i8*
-  %live_2947 = alloca i1
-  store i1 false, i1* %live_2947
-  %live_2948 = bitcast i1* %live_2947 to i8*
-  %slot_2953 = alloca %hkl_hklc.load.Link
-  %slot_2954 = bitcast %hkl_hklc.load.Link* %slot_2953 to i8*
-  %live_2956 = alloca i1
-  store i1 false, i1* %live_2956
-  %live_2957 = bitcast i1* %live_2956 to i8*
-  %slot_2960 = alloca i64
-  %slot_2961 = bitcast i64* %slot_2960 to i8*
-  %slot_2965 = alloca i64
-  %slot_2966 = bitcast i64* %slot_2965 to i8*
-  %slot_2981 = alloca i8*
-  %slot_2982 = bitcast i8** %slot_2981 to i8*
-  %slot_2990 = alloca i64
-  %slot_2991 = bitcast i64* %slot_2990 to i8*
-  %slot_2995 = alloca i64
-  %slot_2996 = bitcast i64* %slot_2995 to i8*
-  %slot_3017 = alloca i1
-  %slot_3018 = bitcast i1* %slot_3017 to i8*
-  %slot_3038 = alloca { i8*, i64 }
-  %slot_3039 = bitcast { i8*, i64 }* %slot_3038 to i8*
-  %slot_3042 = alloca %hkl_std.string.String
-  %slot_3043 = bitcast %hkl_std.string.String* %slot_3042 to i8*
-  %live_3045 = alloca i1
-  store i1 false, i1* %live_3045
-  %live_3046 = bitcast i1* %live_3045 to i8*
-  %slot_3066 = alloca i64
-  %slot_3067 = bitcast i64* %slot_3066 to i8*
-  %slot_3071 = alloca i64
-  %slot_3072 = bitcast i64* %slot_3071 to i8*
-  %slot_3093 = alloca { i8*, i64 }
-  %slot_3094 = bitcast { i8*, i64 }* %slot_3093 to i8*
-  %slot_3097 = alloca %hkl_std.string.String
-  %slot_3098 = bitcast %hkl_std.string.String* %slot_3097 to i8*
-  %live_3100 = alloca i1
-  store i1 false, i1* %live_3100
-  %live_3101 = bitcast i1* %live_3100 to i8*
-  %slot_3121 = alloca i64
-  %slot_3122 = bitcast i64* %slot_3121 to i8*
-  %slot_3126 = alloca i64
-  %slot_3127 = bitcast i64* %slot_3126 to i8*
-  %slot_3148 = alloca { i8*, i64 }
-  %slot_3149 = bitcast { i8*, i64 }* %slot_3148 to i8*
-  %slot_3152 = alloca %hkl_std.string.String
-  %slot_3153 = bitcast %hkl_std.string.String* %slot_3152 to i8*
-  %live_3155 = alloca i1
-  store i1 false, i1* %live_3155
-  %live_3156 = bitcast i1* %live_3155 to i8*
-  %slot_3176 = alloca i64
-  %slot_3177 = bitcast i64* %slot_3176 to i8*
-  %slot_3181 = alloca i64
-  %slot_3182 = bitcast i64* %slot_3181 to i8*
-  %slot_3203 = alloca { i8*, i64 }
-  %slot_3204 = bitcast { i8*, i64 }* %slot_3203 to i8*
-  %slot_3207 = alloca %hkl_std.string.String
-  %slot_3208 = bitcast %hkl_std.string.String* %slot_3207 to i8*
-  %live_3210 = alloca i1
-  store i1 false, i1* %live_3210
-  %live_3211 = bitcast i1* %live_3210 to i8*
-  %slot_3230 = alloca i64
-  %slot_3231 = bitcast i64* %slot_3230 to i8*
-  %slot_3233 = alloca { i8*, i64 }
-  %slot_3234 = bitcast { i8*, i64 }* %slot_3233 to i8*
-  %slot_3237 = alloca %hkl_std.string.String
-  %slot_3238 = bitcast %hkl_std.string.String* %slot_3237 to i8*
-  %live_3240 = alloca i1
-  store i1 false, i1* %live_3240
-  %live_3241 = bitcast i1* %live_3240 to i8*
-  %slot_3246 = alloca %hkl_std.string.String
-  %slot_3247 = bitcast %hkl_std.string.String* %slot_3246 to i8*
-  %live_3249 = alloca i1
-  store i1 false, i1* %live_3249
-  %live_3250 = bitcast i1* %live_3249 to i8*
-  %slot_3253 = alloca i1
-  %slot_3254 = bitcast i1* %slot_3253 to i8*
-  %slot_3262 = alloca i8*
-  %slot_3263 = bitcast i8** %slot_3262 to i8*
-  %slot_3271 = alloca %hkl_std.list.List__std.string.String
-  %slot_3272 = bitcast %hkl_std.list.List__std.string.String* %slot_3271 to i8*
-  %live_3274 = alloca i1
-  store i1 false, i1* %live_3274
-  %live_3275 = bitcast i1* %live_3274 to i8*
-  %slot_3280 = alloca %hkl_std.list.List__std.string.String
-  %slot_3281 = bitcast %hkl_std.list.List__std.string.String* %slot_3280 to i8*
-  %live_3283 = alloca i1
-  store i1 false, i1* %live_3283
-  %live_3284 = bitcast i1* %live_3283 to i8*
-  %slot_3287 = alloca %hkl_std.list.List__std.string.String
-  %slot_3288 = bitcast %hkl_std.list.List__std.string.String* %slot_3287 to i8*
-  %live_3290 = alloca i1
-  store i1 false, i1* %live_3290
-  %live_3291 = bitcast i1* %live_3290 to i8*
-  %slot_3296 = alloca %hkl_std.list.List__std.string.String
-  %slot_3297 = bitcast %hkl_std.list.List__std.string.String* %slot_3296 to i8*
-  %live_3299 = alloca i1
-  store i1 false, i1* %live_3299
-  %live_3300 = bitcast i1* %live_3299 to i8*
-  %slot_3303 = alloca %hkl_std.list.List__hklc.token.Span
-  %slot_3304 = bitcast %hkl_std.list.List__hklc.token.Span* %slot_3303 to i8*
-  %live_3306 = alloca i1
-  store i1 false, i1* %live_3306
-  %live_3307 = bitcast i1* %live_3306 to i8*
-  %slot_3312 = alloca %hkl_std.list.List__hklc.token.Span
-  %slot_3313 = bitcast %hkl_std.list.List__hklc.token.Span* %slot_3312 to i8*
-  %live_3315 = alloca i1
-  store i1 false, i1* %live_3315
-  %live_3316 = bitcast i1* %live_3315 to i8*
-  %slot_3319 = alloca i64
-  %slot_3320 = bitcast i64* %slot_3319 to i8*
-  %slot_3324 = alloca i64
-  %slot_3325 = bitcast i64* %slot_3324 to i8*
-  %slot_3337 = alloca i8*
-  %slot_3338 = bitcast i8** %slot_3337 to i8*
-  %slot_3346 = alloca { i8*, i64 }
-  %slot_3347 = bitcast { i8*, i64 }* %slot_3346 to i8*
-  %slot_3355 = alloca { i8*, i64 }
-  %slot_3356 = bitcast { i8*, i64 }* %slot_3355 to i8*
-  %slot_3366 = alloca %hkl_std.string.String
-  %slot_3367 = bitcast %hkl_std.string.String* %slot_3366 to i8*
-  %live_3369 = alloca i1
-  store i1 false, i1* %live_3369
-  %live_3370 = bitcast i1* %live_3369 to i8*
-  %slot_3388 = alloca i64
-  %slot_3389 = bitcast i64* %slot_3388 to i8*
-  %slot_3402 = alloca i64
-  %slot_3403 = bitcast i64* %slot_3402 to i8*
-  %slot_3418 = alloca %hkl_hklc.ast.CodeUnits
-  %slot_3419 = bitcast %hkl_hklc.ast.CodeUnits* %slot_3418 to i8*
-  %live_3421 = alloca i1
-  store i1 false, i1* %live_3421
-  %live_3422 = bitcast i1* %live_3421 to i8*
-  %slot_3427 = alloca %hkl_hklc.ast.CodeUnits
-  %slot_3428 = bitcast %hkl_hklc.ast.CodeUnits* %slot_3427 to i8*
-  %live_3430 = alloca i1
-  store i1 false, i1* %live_3430
-  %live_3431 = bitcast i1* %live_3430 to i8*
-  %slot_3434 = alloca i64
-  %slot_3435 = bitcast i64* %slot_3434 to i8*
-  %slot_3447 = alloca %hkl_std.list.List__hklc.ast.Item
-  %slot_3448 = bitcast %hkl_std.list.List__hklc.ast.Item* %slot_3447 to i8*
-  %live_3450 = alloca i1
-  store i1 false, i1* %live_3450
-  %live_3451 = bitcast i1* %live_3450 to i8*
-  %slot_3457 = alloca %hkl_hklc.ast.Module
-  %slot_3458 = bitcast %hkl_hklc.ast.Module* %slot_3457 to i8*
-  %live_3460 = alloca i1
-  store i1 false, i1* %live_3460
-  %live_3461 = bitcast i1* %live_3460 to i8*
-  %slot_3475 = alloca %hkl_hklc.ast.CodeUnits
-  %slot_3476 = bitcast %hkl_hklc.ast.CodeUnits* %slot_3475 to i8*
-  %live_3478 = alloca i1
-  store i1 false, i1* %live_3478
-  %live_3479 = bitcast i1* %live_3478 to i8*
-  %slot_3483 = alloca { i8*, i64 }
-  %slot_3484 = bitcast { i8*, i64 }* %slot_3483 to i8*
-  %slot_3487 = alloca %hkl_std.string.String
-  %slot_3488 = bitcast %hkl_std.string.String* %slot_3487 to i8*
-  %live_3490 = alloca i1
-  store i1 false, i1* %live_3490
-  %live_3491 = bitcast i1* %live_3490 to i8*
-  %slot_3495 = alloca { i8*, i64 }
-  %slot_3496 = bitcast { i8*, i64 }* %slot_3495 to i8*
-  %slot_3499 = alloca %hkl_std.string.String
-  %slot_3500 = bitcast %hkl_std.string.String* %slot_3499 to i8*
-  %live_3502 = alloca i1
-  store i1 false, i1* %live_3502
-  %live_3503 = bitcast i1* %live_3502 to i8*
-  %slot_3508 = alloca %hkl_std.list.List__std.string.String
-  %slot_3509 = bitcast %hkl_std.list.List__std.string.String* %slot_3508 to i8*
-  %live_3511 = alloca i1
-  store i1 false, i1* %live_3511
-  %live_3512 = bitcast i1* %live_3511 to i8*
-  %slot_3817 = alloca %hkl_std.list.List__hklc.ast.Item
-  %slot_3818 = bitcast %hkl_std.list.List__hklc.ast.Item* %slot_3817 to i8*
-  %live_3820 = alloca i1
-  store i1 false, i1* %live_3820
-  %live_3821 = bitcast i1* %live_3820 to i8*
-  %slot_3826 = alloca %hkl_std.list.List__hklc.ast.Item
-  %slot_3827 = bitcast %hkl_std.list.List__hklc.ast.Item* %slot_3826 to i8*
-  %live_3829 = alloca i1
-  store i1 false, i1* %live_3829
-  %live_3830 = bitcast i1* %live_3829 to i8*
-  %slot_3833 = alloca %hkl_std.list.List__int64
-  %slot_3834 = bitcast %hkl_std.list.List__int64* %slot_3833 to i8*
-  %live_3836 = alloca i1
-  store i1 false, i1* %live_3836
-  %live_3837 = bitcast i1* %live_3836 to i8*
-  %slot_3842 = alloca %hkl_std.list.List__int64
-  %slot_3843 = bitcast %hkl_std.list.List__int64* %slot_3842 to i8*
-  %live_3845 = alloca i1
-  store i1 false, i1* %live_3845
-  %live_3846 = bitcast i1* %live_3845 to i8*
-  %slot_3849 = alloca %hkl_std.list.List__std.list.List__hklc.ast.FileImport
-  %slot_3850 = bitcast %hkl_std.list.List__std.list.List__hklc.ast.FileImport* %slot_3849 to i8*
-  %live_3852 = alloca i1
-  store i1 false, i1* %live_3852
-  %live_3853 = bitcast i1* %live_3852 to i8*
-  %slot_3858 = alloca %hkl_std.list.List__std.list.List__hklc.ast.FileImport
-  %slot_3859 = bitcast %hkl_std.list.List__std.list.List__hklc.ast.FileImport* %slot_3858 to i8*
-  %live_3861 = alloca i1
-  store i1 false, i1* %live_3861
-  %live_3862 = bitcast i1* %live_3861 to i8*
-  %slot_3865 = alloca %hkl_std.list.List__int64
-  %slot_3866 = bitcast %hkl_std.list.List__int64* %slot_3865 to i8*
-  %live_3868 = alloca i1
-  store i1 false, i1* %live_3868
-  %live_3869 = bitcast i1* %live_3868 to i8*
-  %slot_3874 = alloca %hkl_std.list.List__int64
-  %slot_3875 = bitcast %hkl_std.list.List__int64* %slot_3874 to i8*
-  %live_3877 = alloca i1
-  store i1 false, i1* %live_3877
-  %live_3878 = bitcast i1* %live_3877 to i8*
-  %slot_3881 = alloca i64
-  %slot_3882 = bitcast i64* %slot_3881 to i8*
-  %slot_3886 = alloca i64
-  %slot_3887 = bitcast i64* %slot_3886 to i8*
-  %slot_3913 = alloca %hkl_std.list.List__hklc.ast.FileImport
-  %slot_3914 = bitcast %hkl_std.list.List__hklc.ast.FileImport* %slot_3913 to i8*
-  %live_3916 = alloca i1
-  store i1 false, i1* %live_3916
-  %live_3917 = bitcast i1* %live_3916 to i8*
-  %slot_3922 = alloca %hkl_std.list.List__hklc.ast.FileImport
-  %slot_3923 = bitcast %hkl_std.list.List__hklc.ast.FileImport* %slot_3922 to i8*
-  %live_3925 = alloca i1
-  store i1 false, i1* %live_3925
-  %live_3926 = bitcast i1* %live_3925 to i8*
-  %slot_3935 = alloca i64
-  %slot_3936 = bitcast i64* %slot_3935 to i8*
-  %slot_3940 = alloca i64
-  %slot_3941 = bitcast i64* %slot_3940 to i8*
-  %slot_3977 = alloca { i1, %hkl_std.list.List__std.string.String }
-  %slot_3978 = bitcast { i1, %hkl_std.list.List__std.string.String }* %slot_3977 to i8*
-  %live_3980 = alloca i1
-  store i1 false, i1* %live_3980
-  %live_3981 = bitcast i1* %live_3980 to i8*
-  %slot_4021 = alloca %hkl_std.list.List__std.list.List__std.string.String
-  %slot_4022 = bitcast %hkl_std.list.List__std.list.List__std.string.String* %slot_4021 to i8*
-  %live_4024 = alloca i1
-  store i1 false, i1* %live_4024
-  %live_4025 = bitcast i1* %live_4024 to i8*
-  %slot_4030 = alloca %hkl_std.list.List__std.list.List__std.string.String
-  %slot_4031 = bitcast %hkl_std.list.List__std.list.List__std.string.String* %slot_4030 to i8*
-  %live_4033 = alloca i1
-  store i1 false, i1* %live_4033
-  %live_4034 = bitcast i1* %live_4033 to i8*
-  %slot_4037 = alloca i64
-  %slot_4038 = bitcast i64* %slot_4037 to i8*
-  %slot_4042 = alloca i64
-  %slot_4043 = bitcast i64* %slot_4042 to i8*
-  %slot_4056 = alloca %hkl_std.list.List__std.string.String
-  %slot_4057 = bitcast %hkl_std.list.List__std.string.String* %slot_4056 to i8*
-  %live_4059 = alloca i1
-  store i1 false, i1* %live_4059
-  %live_4060 = bitcast i1* %live_4059 to i8*
-  %slot_4092 = alloca %hkl_std.list.List__hklc.ast.Written
-  %slot_4093 = bitcast %hkl_std.list.List__hklc.ast.Written* %slot_4092 to i8*
-  %live_4095 = alloca i1
-  store i1 false, i1* %live_4095
-  %live_4096 = bitcast i1* %live_4095 to i8*
-  %slot_4112 = alloca %hkl_hklc.ast.Module
-  %slot_4113 = bitcast %hkl_hklc.ast.Module* %slot_4112 to i8*
-  %live_4115 = alloca i1
-  store i1 false, i1* %live_4115
-  %live_4116 = bitcast i1* %live_4115 to i8*
-  %slot_4120 = alloca { i8*, i64 }
-  %slot_4121 = bitcast { i8*, i64 }* %slot_4120 to i8*
-  %slot_4124 = alloca %hkl_std.string.String
-  %slot_4125 = bitcast %hkl_std.string.String* %slot_4124 to i8*
-  %live_4127 = alloca i1
-  store i1 false, i1* %live_4127
-  %live_4128 = bitcast i1* %live_4127 to i8*
-  %slot_4133 = alloca %hkl_std.string.String
-  %slot_4134 = bitcast %hkl_std.string.String* %slot_4133 to i8*
-  %live_4136 = alloca i1
-  store i1 false, i1* %live_4136
-  %live_4137 = bitcast i1* %live_4136 to i8*
-  %slot_4140 = alloca %hkl_std.list.List__std.string.String
-  %slot_4141 = bitcast %hkl_std.list.List__std.string.String* %slot_4140 to i8*
-  %live_4143 = alloca i1
-  store i1 false, i1* %live_4143
-  %live_4144 = bitcast i1* %live_4143 to i8*
-  %slot_4149 = alloca %hkl_std.list.List__std.string.String
-  %slot_4150 = bitcast %hkl_std.list.List__std.string.String* %slot_4149 to i8*
-  %live_4152 = alloca i1
-  store i1 false, i1* %live_4152
-  %live_4153 = bitcast i1* %live_4152 to i8*
-  %slot_4159 = alloca i64
-  %slot_4160 = bitcast i64* %slot_4159 to i8*
-  %slot_4164 = alloca i64
-  %slot_4165 = bitcast i64* %slot_4164 to i8*
-  %slot_4181 = alloca { i8*, i64 }
-  %slot_4182 = bitcast { i8*, i64 }* %slot_4181 to i8*
-  %slot_4185 = alloca %hkl_std.string.String
-  %slot_4186 = bitcast %hkl_std.string.String* %slot_4185 to i8*
-  %live_4188 = alloca i1
-  store i1 false, i1* %live_4188
-  %live_4189 = bitcast i1* %live_4188 to i8*
+  %slot_1939 = alloca i64
+  %slot_1940 = bitcast i64* %slot_1939 to i8*
+  %slot_1949 = alloca { i8*, i64 }
+  %slot_1950 = bitcast { i8*, i64 }* %slot_1949 to i8*
+  %slot_1958 = alloca %hkl_hklc.ast.Diag
+  %slot_1959 = bitcast %hkl_hklc.ast.Diag* %slot_1958 to i8*
+  %live_1961 = alloca i1
+  store i1 false, i1* %live_1961
+  %live_1962 = bitcast i1* %live_1961 to i8*
+  %slot_1973 = alloca %hkl_std.list.List__std.string.String
+  %slot_1974 = bitcast %hkl_std.list.List__std.string.String* %slot_1973 to i8*
+  %live_1976 = alloca i1
+  store i1 false, i1* %live_1976
+  %live_1977 = bitcast i1* %live_1976 to i8*
+  %slot_1982 = alloca %hkl_std.list.List__std.string.String
+  %slot_1983 = bitcast %hkl_std.list.List__std.string.String* %slot_1982 to i8*
+  %live_1985 = alloca i1
+  store i1 false, i1* %live_1985
+  %live_1986 = bitcast i1* %live_1985 to i8*
+  %slot_2004 = alloca i8*
+  %slot_2005 = bitcast i8** %slot_2004 to i8*
+  %slot_2010 = alloca { i8*, i64 }
+  %slot_2011 = bitcast { i8*, i64 }* %slot_2010 to i8*
+  %slot_2014 = alloca %hkl_std.string.String
+  %slot_2015 = bitcast %hkl_std.string.String* %slot_2014 to i8*
+  %live_2017 = alloca i1
+  store i1 false, i1* %live_2017
+  %live_2018 = bitcast i1* %live_2017 to i8*
+  %slot_2042 = alloca i64
+  %slot_2043 = bitcast i64* %slot_2042 to i8*
+  %slot_2047 = alloca i64
+  %slot_2048 = bitcast i64* %slot_2047 to i8*
+  %slot_2066 = alloca { i8*, i64 }
+  %slot_2067 = bitcast { i8*, i64 }* %slot_2066 to i8*
+  %slot_2070 = alloca %hkl_std.string.String
+  %slot_2071 = bitcast %hkl_std.string.String* %slot_2070 to i8*
+  %live_2073 = alloca i1
+  store i1 false, i1* %live_2073
+  %live_2074 = bitcast i1* %live_2073 to i8*
+  %slot_2097 = alloca { i1, %hkl_std.list.List__std.string.String }
+  %slot_2098 = bitcast { i1, %hkl_std.list.List__std.string.String }* %slot_2097 to i8*
+  %live_2100 = alloca i1
+  store i1 false, i1* %live_2100
+  %live_2101 = bitcast i1* %live_2100 to i8*
+  %slot_2119 = alloca %hkl_hklc.ast.Visibility
+  %slot_2120 = bitcast %hkl_hklc.ast.Visibility* %slot_2119 to i8*
+  %slot_2122 = alloca %hkl_hklc.ast.Visibility
+  %slot_2123 = bitcast %hkl_hklc.ast.Visibility* %slot_2122 to i8*
+  %slot_2277 = alloca i64
+  %slot_2278 = bitcast i64* %slot_2277 to i8*
+  %slot_2282 = alloca i64
+  %slot_2283 = bitcast i64* %slot_2282 to i8*
+  %slot_2296 = alloca i64
+  %slot_2297 = bitcast i64* %slot_2296 to i8*
+  %slot_2301 = alloca i64
+  %slot_2302 = bitcast i64* %slot_2301 to i8*
+  %slot_2317 = alloca i8*
+  %slot_2318 = bitcast i8** %slot_2317 to i8*
+  %slot_2326 = alloca i1
+  %slot_2327 = bitcast i1* %slot_2326 to i8*
+  %slot_2340 = alloca i8*
+  %slot_2341 = bitcast i8** %slot_2340 to i8*
+  %slot_2347 = alloca i64
+  %slot_2348 = bitcast i64* %slot_2347 to i8*
+  %slot_2351 = alloca %hkl_std.list.List__std.string.String
+  %slot_2352 = bitcast %hkl_std.list.List__std.string.String* %slot_2351 to i8*
+  %live_2354 = alloca i1
+  store i1 false, i1* %live_2354
+  %live_2355 = bitcast i1* %live_2354 to i8*
+  %slot_2360 = alloca %hkl_std.list.List__std.string.String
+  %slot_2361 = bitcast %hkl_std.list.List__std.string.String* %slot_2360 to i8*
+  %live_2363 = alloca i1
+  store i1 false, i1* %live_2363
+  %live_2364 = bitcast i1* %live_2363 to i8*
+  %slot_2372 = alloca i64
+  %slot_2373 = bitcast i64* %slot_2372 to i8*
+  %slot_2377 = alloca i64
+  %slot_2378 = bitcast i64* %slot_2377 to i8*
+  %slot_2396 = alloca { i8*, i64 }
+  %slot_2397 = bitcast { i8*, i64 }* %slot_2396 to i8*
+  %slot_2400 = alloca %hkl_std.string.String
+  %slot_2401 = bitcast %hkl_std.string.String* %slot_2400 to i8*
+  %live_2403 = alloca i1
+  store i1 false, i1* %live_2403
+  %live_2404 = bitcast i1* %live_2403 to i8*
+  %slot_2435 = alloca { i1, %hkl_std.list.List__std.string.String }
+  %slot_2436 = bitcast { i1, %hkl_std.list.List__std.string.String }* %slot_2435 to i8*
+  %live_2438 = alloca i1
+  store i1 false, i1* %live_2438
+  %live_2439 = bitcast i1* %live_2438 to i8*
+  %slot_2491 = alloca { i8*, i64 }
+  %slot_2492 = bitcast { i8*, i64 }* %slot_2491 to i8*
+  %slot_2495 = alloca %hkl_std.string.String
+  %slot_2496 = bitcast %hkl_std.string.String* %slot_2495 to i8*
+  %live_2498 = alloca i1
+  store i1 false, i1* %live_2498
+  %live_2499 = bitcast i1* %live_2498 to i8*
+  %slot_2504 = alloca %hkl_std.string.String
+  %slot_2505 = bitcast %hkl_std.string.String* %slot_2504 to i8*
+  %live_2507 = alloca i1
+  store i1 false, i1* %live_2507
+  %live_2508 = bitcast i1* %live_2507 to i8*
+  %slot_2511 = alloca { i8*, i64 }
+  %slot_2512 = bitcast { i8*, i64 }* %slot_2511 to i8*
+  %slot_2519 = alloca { i8*, i64 }
+  %slot_2520 = bitcast { i8*, i64 }* %slot_2519 to i8*
+  %slot_2523 = alloca %hkl_std.string.String
+  %slot_2524 = bitcast %hkl_std.string.String* %slot_2523 to i8*
+  %live_2526 = alloca i1
+  store i1 false, i1* %live_2526
+  %live_2527 = bitcast i1* %live_2526 to i8*
+  %slot_2532 = alloca %hkl_std.string.String
+  %slot_2533 = bitcast %hkl_std.string.String* %slot_2532 to i8*
+  %live_2535 = alloca i1
+  store i1 false, i1* %live_2535
+  %live_2536 = bitcast i1* %live_2535 to i8*
+  %slot_2539 = alloca i64
+  %slot_2540 = bitcast i64* %slot_2539 to i8*
+  %slot_2549 = alloca { i8*, i64 }
+  %slot_2550 = bitcast { i8*, i64 }* %slot_2549 to i8*
+  %slot_2555 = alloca %hkl_hklc.ast.Diag
+  %slot_2556 = bitcast %hkl_hklc.ast.Diag* %slot_2555 to i8*
+  %live_2558 = alloca i1
+  store i1 false, i1* %live_2558
+  %live_2559 = bitcast i1* %live_2558 to i8*
+  %slot_2574 = alloca { i8*, i64 }
+  %slot_2575 = bitcast { i8*, i64 }* %slot_2574 to i8*
+  %slot_2578 = alloca %hkl_std.string.String
+  %slot_2579 = bitcast %hkl_std.string.String* %slot_2578 to i8*
+  %live_2581 = alloca i1
+  store i1 false, i1* %live_2581
+  %live_2582 = bitcast i1* %live_2581 to i8*
+  %slot_2587 = alloca %hkl_std.string.String
+  %slot_2588 = bitcast %hkl_std.string.String* %slot_2587 to i8*
+  %live_2590 = alloca i1
+  store i1 false, i1* %live_2590
+  %live_2591 = bitcast i1* %live_2590 to i8*
+  %slot_2599 = alloca i1
+  %slot_2600 = bitcast i1* %slot_2599 to i8*
+  %slot_2604 = alloca { i8*, i64 }
+  %slot_2605 = bitcast { i8*, i64 }* %slot_2604 to i8*
+  %slot_2608 = alloca i1
+  %slot_2609 = bitcast i1* %slot_2608 to i8*
+  %slot_2617 = alloca i1
+  %slot_2618 = bitcast i1* %slot_2617 to i8*
+  %slot_2622 = alloca { i8*, i64 }
+  %slot_2623 = bitcast { i8*, i64 }* %slot_2622 to i8*
+  %slot_2626 = alloca i1
+  %slot_2627 = bitcast i1* %slot_2626 to i8*
+  %slot_2643 = alloca { i8*, i64 }
+  %slot_2644 = bitcast { i8*, i64 }* %slot_2643 to i8*
+  %slot_2646 = alloca { i8*, i64 }
+  %slot_2647 = bitcast { i8*, i64 }* %slot_2646 to i8*
+  %slot_2650 = alloca %hkl_std.string.String
+  %slot_2651 = bitcast %hkl_std.string.String* %slot_2650 to i8*
+  %live_2653 = alloca i1
+  store i1 false, i1* %live_2653
+  %live_2654 = bitcast i1* %live_2653 to i8*
+  %slot_2659 = alloca %hkl_std.string.String
+  %slot_2660 = bitcast %hkl_std.string.String* %slot_2659 to i8*
+  %live_2662 = alloca i1
+  store i1 false, i1* %live_2662
+  %live_2663 = bitcast i1* %live_2662 to i8*
+  %slot_2665 = alloca %hkl_std.string.String
+  %slot_2666 = bitcast %hkl_std.string.String* %slot_2665 to i8*
+  %slot_2667 = alloca { i8*, i64 }
+  %slot_2668 = bitcast { i8*, i64 }* %slot_2667 to i8*
+  %slot_2671 = alloca %hkl_std.string.String
+  %slot_2672 = bitcast %hkl_std.string.String* %slot_2671 to i8*
+  %live_2674 = alloca i1
+  store i1 false, i1* %live_2674
+  %live_2675 = bitcast i1* %live_2674 to i8*
+  %slot_2680 = alloca %hkl_std.string.String
+  %slot_2681 = bitcast %hkl_std.string.String* %slot_2680 to i8*
+  %live_2683 = alloca i1
+  store i1 false, i1* %live_2683
+  %live_2684 = bitcast i1* %live_2683 to i8*
+  %slot_2686 = alloca { i8*, i64 }
+  %slot_2687 = bitcast { i8*, i64 }* %slot_2686 to i8*
+  %slot_2689 = alloca { i8*, i64 }
+  %slot_2690 = bitcast { i8*, i64 }* %slot_2689 to i8*
+  %slot_2692 = alloca { i8*, i64 }
+  %slot_2693 = bitcast { i8*, i64 }* %slot_2692 to i8*
+  %live_2709 = alloca i1
+  store i1 false, i1* %live_2709
+  %live_2710 = bitcast i1* %live_2709 to i8*
+  %slot_2713 = alloca { i8*, i64 }
+  %slot_2714 = bitcast { i8*, i64 }* %slot_2713 to i8*
+  %slot_2719 = alloca %hkl_hklc.ast.Diag
+  %slot_2720 = bitcast %hkl_hklc.ast.Diag* %slot_2719 to i8*
+  %live_2722 = alloca i1
+  store i1 false, i1* %live_2722
+  %live_2723 = bitcast i1* %live_2722 to i8*
+  %slot_2749 = alloca i64
+  %slot_2750 = bitcast i64* %slot_2749 to i8*
+  %slot_2762 = alloca %hkl_std.list.List__hklc.ast.Item
+  %slot_2763 = bitcast %hkl_std.list.List__hklc.ast.Item* %slot_2762 to i8*
+  %live_2765 = alloca i1
+  store i1 false, i1* %live_2765
+  %live_2766 = bitcast i1* %live_2765 to i8*
+  %slot_2772 = alloca %hkl_hklc.ast.Module
+  %slot_2773 = bitcast %hkl_hklc.ast.Module* %slot_2772 to i8*
+  %live_2775 = alloca i1
+  store i1 false, i1* %live_2775
+  %live_2776 = bitcast i1* %live_2775 to i8*
+  %slot_2784 = alloca %hkl_hklc.load.Link
+  %slot_2785 = bitcast %hkl_hklc.load.Link* %slot_2784 to i8*
+  %live_2787 = alloca i1
+  store i1 false, i1* %live_2787
+  %live_2788 = bitcast i1* %live_2787 to i8*
+  %slot_2792 = alloca { i8*, i64 }
+  %slot_2793 = bitcast { i8*, i64 }* %slot_2792 to i8*
+  %slot_2796 = alloca %hkl_std.string.String
+  %slot_2797 = bitcast %hkl_std.string.String* %slot_2796 to i8*
+  %live_2799 = alloca i1
+  store i1 false, i1* %live_2799
+  %live_2800 = bitcast i1* %live_2799 to i8*
+  %slot_2805 = alloca %hkl_hklc.ast.CodeUnits
+  %slot_2806 = bitcast %hkl_hklc.ast.CodeUnits* %slot_2805 to i8*
+  %live_2808 = alloca i1
+  store i1 false, i1* %live_2808
+  %live_2809 = bitcast i1* %live_2808 to i8*
+  %slot_2813 = alloca { i8*, i64 }
+  %slot_2814 = bitcast { i8*, i64 }* %slot_2813 to i8*
+  %slot_2817 = alloca %hkl_std.string.String
+  %slot_2818 = bitcast %hkl_std.string.String* %slot_2817 to i8*
+  %live_2820 = alloca i1
+  store i1 false, i1* %live_2820
+  %live_2821 = bitcast i1* %live_2820 to i8*
+  %slot_2825 = alloca { i8*, i64 }
+  %slot_2826 = bitcast { i8*, i64 }* %slot_2825 to i8*
+  %slot_2829 = alloca %hkl_std.string.String
+  %slot_2830 = bitcast %hkl_std.string.String* %slot_2829 to i8*
+  %live_2832 = alloca i1
+  store i1 false, i1* %live_2832
+  %live_2833 = bitcast i1* %live_2832 to i8*
+  %slot_2838 = alloca %hkl_std.list.List__std.string.String
+  %slot_2839 = bitcast %hkl_std.list.List__std.string.String* %slot_2838 to i8*
+  %live_2841 = alloca i1
+  store i1 false, i1* %live_2841
+  %live_2842 = bitcast i1* %live_2841 to i8*
+  %slot_3129 = alloca %hkl_hklc.load.Link
+  %slot_3130 = bitcast %hkl_hklc.load.Link* %slot_3129 to i8*
+  %live_3132 = alloca i1
+  store i1 false, i1* %live_3132
+  %live_3133 = bitcast i1* %live_3132 to i8*
+  %slot_3138 = alloca %hkl_hklc.load.Link
+  %slot_3139 = bitcast %hkl_hklc.load.Link* %slot_3138 to i8*
+  %live_3141 = alloca i1
+  store i1 false, i1* %live_3141
+  %live_3142 = bitcast i1* %live_3141 to i8*
+  %slot_3145 = alloca i64
+  %slot_3146 = bitcast i64* %slot_3145 to i8*
+  %slot_3150 = alloca i64
+  %slot_3151 = bitcast i64* %slot_3150 to i8*
+  %slot_3166 = alloca i8*
+  %slot_3167 = bitcast i8** %slot_3166 to i8*
+  %slot_3175 = alloca i64
+  %slot_3176 = bitcast i64* %slot_3175 to i8*
+  %slot_3180 = alloca i64
+  %slot_3181 = bitcast i64* %slot_3180 to i8*
+  %slot_3202 = alloca i1
+  %slot_3203 = bitcast i1* %slot_3202 to i8*
+  %slot_3223 = alloca { i8*, i64 }
+  %slot_3224 = bitcast { i8*, i64 }* %slot_3223 to i8*
+  %slot_3227 = alloca %hkl_std.string.String
+  %slot_3228 = bitcast %hkl_std.string.String* %slot_3227 to i8*
+  %live_3230 = alloca i1
+  store i1 false, i1* %live_3230
+  %live_3231 = bitcast i1* %live_3230 to i8*
+  %slot_3251 = alloca i64
+  %slot_3252 = bitcast i64* %slot_3251 to i8*
+  %slot_3256 = alloca i64
+  %slot_3257 = bitcast i64* %slot_3256 to i8*
+  %slot_3278 = alloca { i8*, i64 }
+  %slot_3279 = bitcast { i8*, i64 }* %slot_3278 to i8*
+  %slot_3282 = alloca %hkl_std.string.String
+  %slot_3283 = bitcast %hkl_std.string.String* %slot_3282 to i8*
+  %live_3285 = alloca i1
+  store i1 false, i1* %live_3285
+  %live_3286 = bitcast i1* %live_3285 to i8*
+  %slot_3306 = alloca i64
+  %slot_3307 = bitcast i64* %slot_3306 to i8*
+  %slot_3311 = alloca i64
+  %slot_3312 = bitcast i64* %slot_3311 to i8*
+  %slot_3333 = alloca { i8*, i64 }
+  %slot_3334 = bitcast { i8*, i64 }* %slot_3333 to i8*
+  %slot_3337 = alloca %hkl_std.string.String
+  %slot_3338 = bitcast %hkl_std.string.String* %slot_3337 to i8*
+  %live_3340 = alloca i1
+  store i1 false, i1* %live_3340
+  %live_3341 = bitcast i1* %live_3340 to i8*
+  %slot_3361 = alloca i64
+  %slot_3362 = bitcast i64* %slot_3361 to i8*
+  %slot_3366 = alloca i64
+  %slot_3367 = bitcast i64* %slot_3366 to i8*
+  %slot_3388 = alloca { i8*, i64 }
+  %slot_3389 = bitcast { i8*, i64 }* %slot_3388 to i8*
+  %slot_3392 = alloca %hkl_std.string.String
+  %slot_3393 = bitcast %hkl_std.string.String* %slot_3392 to i8*
+  %live_3395 = alloca i1
+  store i1 false, i1* %live_3395
+  %live_3396 = bitcast i1* %live_3395 to i8*
+  %slot_3415 = alloca i64
+  %slot_3416 = bitcast i64* %slot_3415 to i8*
+  %slot_3418 = alloca { i8*, i64 }
+  %slot_3419 = bitcast { i8*, i64 }* %slot_3418 to i8*
+  %slot_3422 = alloca %hkl_std.string.String
+  %slot_3423 = bitcast %hkl_std.string.String* %slot_3422 to i8*
+  %live_3425 = alloca i1
+  store i1 false, i1* %live_3425
+  %live_3426 = bitcast i1* %live_3425 to i8*
+  %slot_3431 = alloca %hkl_std.string.String
+  %slot_3432 = bitcast %hkl_std.string.String* %slot_3431 to i8*
+  %live_3434 = alloca i1
+  store i1 false, i1* %live_3434
+  %live_3435 = bitcast i1* %live_3434 to i8*
+  %slot_3438 = alloca i1
+  %slot_3439 = bitcast i1* %slot_3438 to i8*
+  %slot_3447 = alloca i8*
+  %slot_3448 = bitcast i8** %slot_3447 to i8*
+  %slot_3456 = alloca %hkl_std.list.List__std.string.String
+  %slot_3457 = bitcast %hkl_std.list.List__std.string.String* %slot_3456 to i8*
+  %live_3459 = alloca i1
+  store i1 false, i1* %live_3459
+  %live_3460 = bitcast i1* %live_3459 to i8*
+  %slot_3465 = alloca %hkl_std.list.List__std.string.String
+  %slot_3466 = bitcast %hkl_std.list.List__std.string.String* %slot_3465 to i8*
+  %live_3468 = alloca i1
+  store i1 false, i1* %live_3468
+  %live_3469 = bitcast i1* %live_3468 to i8*
+  %slot_3472 = alloca %hkl_std.list.List__std.string.String
+  %slot_3473 = bitcast %hkl_std.list.List__std.string.String* %slot_3472 to i8*
+  %live_3475 = alloca i1
+  store i1 false, i1* %live_3475
+  %live_3476 = bitcast i1* %live_3475 to i8*
+  %slot_3481 = alloca %hkl_std.list.List__std.string.String
+  %slot_3482 = bitcast %hkl_std.list.List__std.string.String* %slot_3481 to i8*
+  %live_3484 = alloca i1
+  store i1 false, i1* %live_3484
+  %live_3485 = bitcast i1* %live_3484 to i8*
+  %slot_3488 = alloca %hkl_std.list.List__hklc.token.Span
+  %slot_3489 = bitcast %hkl_std.list.List__hklc.token.Span* %slot_3488 to i8*
+  %live_3491 = alloca i1
+  store i1 false, i1* %live_3491
+  %live_3492 = bitcast i1* %live_3491 to i8*
+  %slot_3497 = alloca %hkl_std.list.List__hklc.token.Span
+  %slot_3498 = bitcast %hkl_std.list.List__hklc.token.Span* %slot_3497 to i8*
+  %live_3500 = alloca i1
+  store i1 false, i1* %live_3500
+  %live_3501 = bitcast i1* %live_3500 to i8*
+  %slot_3504 = alloca i64
+  %slot_3505 = bitcast i64* %slot_3504 to i8*
+  %slot_3509 = alloca i64
+  %slot_3510 = bitcast i64* %slot_3509 to i8*
+  %slot_3522 = alloca i8*
+  %slot_3523 = bitcast i8** %slot_3522 to i8*
+  %slot_3531 = alloca { i8*, i64 }
+  %slot_3532 = bitcast { i8*, i64 }* %slot_3531 to i8*
+  %slot_3540 = alloca { i8*, i64 }
+  %slot_3541 = bitcast { i8*, i64 }* %slot_3540 to i8*
+  %slot_3551 = alloca %hkl_std.string.String
+  %slot_3552 = bitcast %hkl_std.string.String* %slot_3551 to i8*
+  %live_3554 = alloca i1
+  store i1 false, i1* %live_3554
+  %live_3555 = bitcast i1* %live_3554 to i8*
+  %slot_3573 = alloca i64
+  %slot_3574 = bitcast i64* %slot_3573 to i8*
+  %slot_3587 = alloca i64
+  %slot_3588 = bitcast i64* %slot_3587 to i8*
+  %slot_3603 = alloca %hkl_hklc.ast.CodeUnits
+  %slot_3604 = bitcast %hkl_hklc.ast.CodeUnits* %slot_3603 to i8*
+  %live_3606 = alloca i1
+  store i1 false, i1* %live_3606
+  %live_3607 = bitcast i1* %live_3606 to i8*
+  %slot_3612 = alloca %hkl_hklc.ast.CodeUnits
+  %slot_3613 = bitcast %hkl_hklc.ast.CodeUnits* %slot_3612 to i8*
+  %live_3615 = alloca i1
+  store i1 false, i1* %live_3615
+  %live_3616 = bitcast i1* %live_3615 to i8*
+  %slot_3619 = alloca i64
+  %slot_3620 = bitcast i64* %slot_3619 to i8*
+  %slot_3632 = alloca %hkl_std.list.List__hklc.ast.Item
+  %slot_3633 = bitcast %hkl_std.list.List__hklc.ast.Item* %slot_3632 to i8*
+  %live_3635 = alloca i1
+  store i1 false, i1* %live_3635
+  %live_3636 = bitcast i1* %live_3635 to i8*
+  %slot_3642 = alloca %hkl_hklc.ast.Module
+  %slot_3643 = bitcast %hkl_hklc.ast.Module* %slot_3642 to i8*
+  %live_3645 = alloca i1
+  store i1 false, i1* %live_3645
+  %live_3646 = bitcast i1* %live_3645 to i8*
+  %slot_3660 = alloca %hkl_hklc.ast.CodeUnits
+  %slot_3661 = bitcast %hkl_hklc.ast.CodeUnits* %slot_3660 to i8*
+  %live_3663 = alloca i1
+  store i1 false, i1* %live_3663
+  %live_3664 = bitcast i1* %live_3663 to i8*
+  %slot_3668 = alloca { i8*, i64 }
+  %slot_3669 = bitcast { i8*, i64 }* %slot_3668 to i8*
+  %slot_3672 = alloca %hkl_std.string.String
+  %slot_3673 = bitcast %hkl_std.string.String* %slot_3672 to i8*
+  %live_3675 = alloca i1
+  store i1 false, i1* %live_3675
+  %live_3676 = bitcast i1* %live_3675 to i8*
+  %slot_3680 = alloca { i8*, i64 }
+  %slot_3681 = bitcast { i8*, i64 }* %slot_3680 to i8*
+  %slot_3684 = alloca %hkl_std.string.String
+  %slot_3685 = bitcast %hkl_std.string.String* %slot_3684 to i8*
+  %live_3687 = alloca i1
+  store i1 false, i1* %live_3687
+  %live_3688 = bitcast i1* %live_3687 to i8*
+  %slot_3693 = alloca %hkl_std.list.List__std.string.String
+  %slot_3694 = bitcast %hkl_std.list.List__std.string.String* %slot_3693 to i8*
+  %live_3696 = alloca i1
+  store i1 false, i1* %live_3696
+  %live_3697 = bitcast i1* %live_3696 to i8*
+  %slot_4022 = alloca %hkl_std.list.List__hklc.ast.Item
+  %slot_4023 = bitcast %hkl_std.list.List__hklc.ast.Item* %slot_4022 to i8*
+  %live_4025 = alloca i1
+  store i1 false, i1* %live_4025
+  %live_4026 = bitcast i1* %live_4025 to i8*
+  %slot_4031 = alloca %hkl_std.list.List__hklc.ast.Item
+  %slot_4032 = bitcast %hkl_std.list.List__hklc.ast.Item* %slot_4031 to i8*
+  %live_4034 = alloca i1
+  store i1 false, i1* %live_4034
+  %live_4035 = bitcast i1* %live_4034 to i8*
+  %slot_4038 = alloca %hkl_std.list.List__int64
+  %slot_4039 = bitcast %hkl_std.list.List__int64* %slot_4038 to i8*
+  %live_4041 = alloca i1
+  store i1 false, i1* %live_4041
+  %live_4042 = bitcast i1* %live_4041 to i8*
+  %slot_4047 = alloca %hkl_std.list.List__int64
+  %slot_4048 = bitcast %hkl_std.list.List__int64* %slot_4047 to i8*
+  %live_4050 = alloca i1
+  store i1 false, i1* %live_4050
+  %live_4051 = bitcast i1* %live_4050 to i8*
+  %slot_4054 = alloca %hkl_std.list.List__std.list.List__hklc.ast.FileImport
+  %slot_4055 = bitcast %hkl_std.list.List__std.list.List__hklc.ast.FileImport* %slot_4054 to i8*
+  %live_4057 = alloca i1
+  store i1 false, i1* %live_4057
+  %live_4058 = bitcast i1* %live_4057 to i8*
+  %slot_4063 = alloca %hkl_std.list.List__std.list.List__hklc.ast.FileImport
+  %slot_4064 = bitcast %hkl_std.list.List__std.list.List__hklc.ast.FileImport* %slot_4063 to i8*
+  %live_4066 = alloca i1
+  store i1 false, i1* %live_4066
+  %live_4067 = bitcast i1* %live_4066 to i8*
+  %slot_4070 = alloca %hkl_std.list.List__int64
+  %slot_4071 = bitcast %hkl_std.list.List__int64* %slot_4070 to i8*
+  %live_4073 = alloca i1
+  store i1 false, i1* %live_4073
+  %live_4074 = bitcast i1* %live_4073 to i8*
+  %slot_4079 = alloca %hkl_std.list.List__int64
+  %slot_4080 = bitcast %hkl_std.list.List__int64* %slot_4079 to i8*
+  %live_4082 = alloca i1
+  store i1 false, i1* %live_4082
+  %live_4083 = bitcast i1* %live_4082 to i8*
+  %slot_4086 = alloca i64
+  %slot_4087 = bitcast i64* %slot_4086 to i8*
+  %slot_4091 = alloca i64
+  %slot_4092 = bitcast i64* %slot_4091 to i8*
+  %slot_4118 = alloca %hkl_std.list.List__hklc.ast.FileImport
+  %slot_4119 = bitcast %hkl_std.list.List__hklc.ast.FileImport* %slot_4118 to i8*
+  %live_4121 = alloca i1
+  store i1 false, i1* %live_4121
+  %live_4122 = bitcast i1* %live_4121 to i8*
+  %slot_4127 = alloca %hkl_std.list.List__hklc.ast.FileImport
+  %slot_4128 = bitcast %hkl_std.list.List__hklc.ast.FileImport* %slot_4127 to i8*
+  %live_4130 = alloca i1
+  store i1 false, i1* %live_4130
+  %live_4131 = bitcast i1* %live_4130 to i8*
+  %slot_4140 = alloca i64
+  %slot_4141 = bitcast i64* %slot_4140 to i8*
+  %slot_4145 = alloca i64
+  %slot_4146 = bitcast i64* %slot_4145 to i8*
+  %slot_4182 = alloca { i1, %hkl_std.list.List__std.string.String }
+  %slot_4183 = bitcast { i1, %hkl_std.list.List__std.string.String }* %slot_4182 to i8*
+  %live_4185 = alloca i1
+  store i1 false, i1* %live_4185
+  %live_4186 = bitcast i1* %live_4185 to i8*
+  %slot_4226 = alloca %hkl_std.list.List__std.list.List__std.string.String
+  %slot_4227 = bitcast %hkl_std.list.List__std.list.List__std.string.String* %slot_4226 to i8*
+  %live_4229 = alloca i1
+  store i1 false, i1* %live_4229
+  %live_4230 = bitcast i1* %live_4229 to i8*
+  %slot_4235 = alloca %hkl_std.list.List__std.list.List__std.string.String
+  %slot_4236 = bitcast %hkl_std.list.List__std.list.List__std.string.String* %slot_4235 to i8*
+  %live_4238 = alloca i1
+  store i1 false, i1* %live_4238
+  %live_4239 = bitcast i1* %live_4238 to i8*
+  %slot_4242 = alloca i64
+  %slot_4243 = bitcast i64* %slot_4242 to i8*
+  %slot_4247 = alloca i64
+  %slot_4248 = bitcast i64* %slot_4247 to i8*
+  %slot_4261 = alloca %hkl_std.list.List__std.string.String
+  %slot_4262 = bitcast %hkl_std.list.List__std.string.String* %slot_4261 to i8*
+  %live_4264 = alloca i1
+  store i1 false, i1* %live_4264
+  %live_4265 = bitcast i1* %live_4264 to i8*
+  %slot_4297 = alloca %hkl_std.list.List__hklc.ast.Written
+  %slot_4298 = bitcast %hkl_std.list.List__hklc.ast.Written* %slot_4297 to i8*
+  %live_4300 = alloca i1
+  store i1 false, i1* %live_4300
+  %live_4301 = bitcast i1* %live_4300 to i8*
+  %slot_4317 = alloca %hkl_hklc.ast.Module
+  %slot_4318 = bitcast %hkl_hklc.ast.Module* %slot_4317 to i8*
+  %live_4320 = alloca i1
+  store i1 false, i1* %live_4320
+  %live_4321 = bitcast i1* %live_4320 to i8*
+  %slot_4325 = alloca { i8*, i64 }
+  %slot_4326 = bitcast { i8*, i64 }* %slot_4325 to i8*
+  %slot_4329 = alloca %hkl_std.string.String
+  %slot_4330 = bitcast %hkl_std.string.String* %slot_4329 to i8*
+  %live_4332 = alloca i1
+  store i1 false, i1* %live_4332
+  %live_4333 = bitcast i1* %live_4332 to i8*
+  %slot_4338 = alloca %hkl_std.string.String
+  %slot_4339 = bitcast %hkl_std.string.String* %slot_4338 to i8*
+  %live_4341 = alloca i1
+  store i1 false, i1* %live_4341
+  %live_4342 = bitcast i1* %live_4341 to i8*
+  %slot_4345 = alloca %hkl_std.list.List__std.string.String
+  %slot_4346 = bitcast %hkl_std.list.List__std.string.String* %slot_4345 to i8*
+  %live_4348 = alloca i1
+  store i1 false, i1* %live_4348
+  %live_4349 = bitcast i1* %live_4348 to i8*
+  %slot_4354 = alloca %hkl_std.list.List__std.string.String
+  %slot_4355 = bitcast %hkl_std.list.List__std.string.String* %slot_4354 to i8*
+  %live_4357 = alloca i1
+  store i1 false, i1* %live_4357
+  %live_4358 = bitcast i1* %live_4357 to i8*
+  %slot_4364 = alloca i64
+  %slot_4365 = bitcast i64* %slot_4364 to i8*
+  %slot_4369 = alloca i64
+  %slot_4370 = bitcast i64* %slot_4369 to i8*
+  %slot_4386 = alloca { i8*, i64 }
+  %slot_4387 = bitcast { i8*, i64 }* %slot_4386 to i8*
+  %slot_4390 = alloca %hkl_std.string.String
+  %slot_4391 = bitcast %hkl_std.string.String* %slot_4390 to i8*
+  %live_4393 = alloca i1
+  store i1 false, i1* %live_4393
+  %live_4394 = bitcast i1* %live_4393 to i8*
   %t_4 = bitcast i8* %slot_3 to i8**
   store i8* %arg_1, i8** %t_4
   %t_8 = bitcast i8* %slot_7 to i8**
@@ -719179,10 +719643,10 @@ then_448:
 end_449:
   br label %end_411
 end_411:
-  %t_451 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_375)
+  %t_451 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_22)
   %t_454 = bitcast i8* %slot_453 to { i8*, i64 }*
   store { i8*, i64 } %t_451, { i8*, i64 }* %t_454
-  %t_455 = call %hkl_std.string.String @hkl_f_hklc.load.package_root(i8* %slot_453)
+  %t_455 = call %hkl_std.string.String @hkl_f_hklc.load.std_dir_of(i8* %slot_453)
   %t_458 = bitcast i8* %slot_457 to %hkl_std.string.String*
   store %hkl_std.string.String %t_455, %hkl_std.string.String* %t_458
   %t_461 = bitcast i8* %live_460 to i1*
@@ -719195,5616 +719659,5943 @@ end_411:
   store %hkl_std.string.String %t_464, %hkl_std.string.String* %t_467
   %t_470 = bitcast i8* %live_469 to i1*
   store i1 true, i1* %t_470
-  %t_471 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_466)
-  %t_474 = bitcast i8* %slot_473 to { i8*, i64 }*
-  store { i8*, i64 } %t_471, { i8*, i64 }* %t_474
-  %t_475 = insertvalue %hkl_hklc.packages.Fetching zeroinitializer, i32 1, 0
-  %t_476 = call %hkl_std.list.List__std.string.String @hkl_m_std.list.List__std.string.String_new()
-  %t_479 = bitcast i8* %slot_478 to %hkl_std.list.List__std.string.String*
-  store %hkl_std.list.List__std.string.String %t_476, %hkl_std.list.List__std.string.String* %t_479
-  %t_482 = bitcast i8* %live_481 to i1*
-  store i1 true, i1* %t_482
-  %t_483 = call %hkl_hklc.packages.PackageGraph @hkl_f_hklc.packages.package_graph(i8* %slot_473, %hkl_hklc.packages.Fetching %t_475, i8* %slot_478)
-  %t_486 = bitcast i8* %slot_485 to %hkl_hklc.packages.PackageGraph*
-  store %hkl_hklc.packages.PackageGraph %t_483, %hkl_hklc.packages.PackageGraph* %t_486
-  %t_489 = bitcast i8* %live_488 to i1*
-  store i1 true, i1* %t_489
-  %t_490 = bitcast i8* %live_488 to i1*
-  store i1 false, i1* %t_490
-  %t_491 = bitcast i8* %slot_485 to %hkl_hklc.packages.PackageGraph*
-  %t_492 = load %hkl_hklc.packages.PackageGraph, %hkl_hklc.packages.PackageGraph* %t_491
-  %t_495 = bitcast i8* %slot_494 to %hkl_hklc.packages.PackageGraph*
-  store %hkl_hklc.packages.PackageGraph %t_492, %hkl_hklc.packages.PackageGraph* %t_495
-  %t_498 = bitcast i8* %live_497 to i1*
-  store i1 true, i1* %t_498
-  %t_499 = bitcast i8* %slot_494 to %hkl_hklc.packages.PackageGraph*
-  %t_500 = getelementptr %hkl_hklc.packages.PackageGraph, %hkl_hklc.packages.PackageGraph* %t_499, i32 0, i32 1
-  %t_501 = bitcast %hkl_std.list.List__std.string.String* %t_500 to i8*
-  %t_502 = call i64 @hkl_m_std.list.List__std.string.String_len(i8* %t_501)
-  %t_505 = bitcast i8* %slot_504 to i64*
-  store i64 %t_502, i64* %t_505
-  %t_506 = bitcast i8* %slot_504 to i64*
-  %t_507 = load i64, i64* %t_506
-  %t_508 = icmp sgt i64 %t_507, 0
-  br i1 %t_508, label %then_509, label %end_511
-then_509:
-  %t_512 = call %hkl_std.list.List__hklc.ast.Diag @hkl_m_std.list.List__hklc.ast.Diag_new()
-  %t_515 = bitcast i8* %slot_514 to %hkl_std.list.List__hklc.ast.Diag*
-  store %hkl_std.list.List__hklc.ast.Diag %t_512, %hkl_std.list.List__hklc.ast.Diag* %t_515
-  %t_518 = bitcast i8* %live_517 to i1*
-  store i1 true, i1* %t_518
-  %t_519 = bitcast i8* %live_517 to i1*
-  store i1 false, i1* %t_519
-  %t_520 = bitcast i8* %slot_514 to %hkl_std.list.List__hklc.ast.Diag*
-  %t_521 = load %hkl_std.list.List__hklc.ast.Diag, %hkl_std.list.List__hklc.ast.Diag* %t_520
-  %t_524 = bitcast i8* %slot_523 to %hkl_std.list.List__hklc.ast.Diag*
-  store %hkl_std.list.List__hklc.ast.Diag %t_521, %hkl_std.list.List__hklc.ast.Diag* %t_524
-  %t_527 = bitcast i8* %live_526 to i1*
-  store i1 true, i1* %t_527
-  %t_528 = bitcast i8* %slot_494 to %hkl_hklc.packages.PackageGraph*
-  %t_529 = getelementptr %hkl_hklc.packages.PackageGraph, %hkl_hklc.packages.PackageGraph* %t_528, i32 0, i32 1
-  %t_530 = bitcast %hkl_std.list.List__std.string.String* %t_529 to i8*
-  %t_531 = call i64 @hkl_m_std.list.List__std.string.String_len(i8* %t_530)
-  %t_534 = bitcast i8* %slot_533 to i64*
-  store i64 %t_531, i64* %t_534
-  %t_535 = bitcast i8* %slot_533 to i64*
-  %t_536 = load i64, i64* %t_535
-  %t_539 = bitcast i8* %slot_538 to i64*
-  store i64 0, i64* %t_539
-  br label %for_540
-for_540:
-  %t_544 = bitcast i8* %slot_538 to i64*
-  %t_545 = load i64, i64* %t_544
-  %t_546 = icmp slt i64 %t_545, %t_536
-  br i1 %t_546, label %body_541, label %end_543
-body_541:
-  %t_547 = bitcast i8* %slot_494 to %hkl_hklc.packages.PackageGraph*
-  %t_548 = getelementptr %hkl_hklc.packages.PackageGraph, %hkl_hklc.packages.PackageGraph* %t_547, i32 0, i32 1
-  %t_549 = bitcast %hkl_std.list.List__std.string.String* %t_548 to i8*
-  %t_550 = bitcast i8* %slot_538 to i64*
-  %t_551 = load i64, i64* %t_550
-  %t_552 = call i8* @hkl_m_std.list.List__std.string.String_at(i8* %t_549, i64 %t_551)
-  %t_553 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_552)
-  %t_556 = bitcast i8* %slot_555 to { i8*, i64 }*
-  store { i8*, i64 } %t_553, { i8*, i64 }* %t_556
-  %t_557 = insertvalue %hkl_hklc.token.Span zeroinitializer, i64 0, 0
-  %t_558 = insertvalue %hkl_hklc.token.Span %t_557, i64 0, 1
-  %t_559 = call %hkl_hklc.ast.Diag @hkl_f_hklc.ast.problem(i8* %slot_555, %hkl_hklc.token.Span %t_558)
-  %t_562 = bitcast i8* %slot_561 to %hkl_hklc.ast.Diag*
-  store %hkl_hklc.ast.Diag %t_559, %hkl_hklc.ast.Diag* %t_562
-  %t_565 = bitcast i8* %live_564 to i1*
-  store i1 true, i1* %t_565
-  %t_566 = bitcast i8* %slot_561 to %hkl_hklc.ast.Diag*
-  %t_567 = load %hkl_hklc.ast.Diag, %hkl_hklc.ast.Diag* %t_566
-  %t_568 = bitcast i8* %live_564 to i1*
-  store i1 false, i1* %t_568
-  call void @hkl_m_std.list.List__hklc.ast.Diag_push(i8* %slot_523, %hkl_hklc.ast.Diag %t_567)
-  %t_569 = bitcast i8* %live_564 to i1*
-  %t_570 = load i1, i1* %t_569
-  br i1 %t_570, label %then_571, label %end_572
-then_571:
-  call void @hkl_drop_hklc.ast.Diag(i8* %slot_561)
-  %t_573 = bitcast i8* %live_564 to i1*
-  store i1 false, i1* %t_573
-  br label %end_572
-end_572:
-  br label %step_542
-step_542:
-  %t_574 = bitcast i8* %slot_538 to i64*
-  %t_575 = load i64, i64* %t_574
-  %t_576 = add i64 %t_575, 1
-  %t_577 = bitcast i8* %slot_538 to i64*
-  store i64 %t_576, i64* %t_577
-  br label %for_540
-end_543:
-  %t_578 = call %hkl_std.list.List__hklc.load.SourceFile @hkl_m_std.list.List__hklc.load.SourceFile_new()
-  %t_581 = bitcast i8* %slot_580 to %hkl_std.list.List__hklc.load.SourceFile*
-  store %hkl_std.list.List__hklc.load.SourceFile %t_578, %hkl_std.list.List__hklc.load.SourceFile* %t_581
-  %t_584 = bitcast i8* %live_583 to i1*
-  store i1 true, i1* %t_584
-  %t_585 = bitcast i8* %slot_580 to %hkl_std.list.List__hklc.load.SourceFile*
-  %t_586 = load %hkl_std.list.List__hklc.load.SourceFile, %hkl_std.list.List__hklc.load.SourceFile* %t_585
-  %t_587 = call %hkl_std.list.List__hklc.ast.Item @hkl_m_std.list.List__hklc.ast.Item_new()
-  %t_590 = bitcast i8* %slot_589 to %hkl_std.list.List__hklc.ast.Item*
-  store %hkl_std.list.List__hklc.ast.Item %t_587, %hkl_std.list.List__hklc.ast.Item* %t_590
+  %t_471 = call i64 @hkl_m_std.string.String_len(i8* %slot_466)
+  %t_474 = bitcast i8* %slot_473 to i64*
+  store i64 %t_471, i64* %t_474
+  %t_475 = bitcast i8* %slot_473 to i64*
+  %t_476 = load i64, i64* %t_475
+  %t_477 = icmp sgt i64 %t_476, 0
+  %t_480 = bitcast i8* %slot_479 to i1*
+  store i1 %t_477, i1* %t_480
+  %t_481 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_466)
+  %t_484 = bitcast i8* %slot_483 to { i8*, i64 }*
+  store { i8*, i64 } %t_481, { i8*, i64 }* %t_484
+  %t_485 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_483)
+  %t_488 = bitcast i8* %slot_487 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_485, %hkl_std.string.String* %t_488
+  %t_491 = bitcast i8* %live_490 to i1*
+  store i1 true, i1* %t_491
+  %t_492 = bitcast i8* %live_490 to i1*
+  store i1 false, i1* %t_492
+  %t_493 = bitcast i8* %slot_487 to %hkl_std.string.String*
+  %t_494 = load %hkl_std.string.String, %hkl_std.string.String* %t_493
+  %t_497 = bitcast i8* %slot_496 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_494, %hkl_std.string.String* %t_497
+  %t_500 = bitcast i8* %live_499 to i1*
+  store i1 true, i1* %t_500
+  %t_501 = bitcast i8* %slot_479 to i1*
+  %t_502 = load i1, i1* %t_501
+  %t_503 = xor i1 %t_502, true
+  br i1 %t_503, label %then_504, label %end_506
+then_504:
+  %t_507 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_375)
+  %t_510 = bitcast i8* %slot_509 to { i8*, i64 }*
+  store { i8*, i64 } %t_507, { i8*, i64 }* %t_510
+  %t_511 = call %hkl_std.string.String @hkl_f_hklc.load.package_root(i8* %slot_509)
+  %t_514 = bitcast i8* %slot_513 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_511, %hkl_std.string.String* %t_514
+  %t_517 = bitcast i8* %live_516 to i1*
+  store i1 true, i1* %t_517
+  %t_518 = bitcast i8* %live_516 to i1*
+  store i1 false, i1* %t_518
+  %t_519 = bitcast i8* %slot_513 to %hkl_std.string.String*
+  %t_520 = load %hkl_std.string.String, %hkl_std.string.String* %t_519
+  %t_523 = bitcast i8* %slot_522 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_520, %hkl_std.string.String* %t_523
+  %t_526 = bitcast i8* %live_525 to i1*
+  store i1 true, i1* %t_526
+  %t_527 = bitcast i8* %slot_522 to %hkl_std.string.String*
+  %t_528 = load %hkl_std.string.String, %hkl_std.string.String* %t_527
+  %t_529 = bitcast i8* %live_525 to i1*
+  store i1 false, i1* %t_529
+  %t_530 = bitcast i8* %live_499 to i1*
+  %t_531 = load i1, i1* %t_530
+  br i1 %t_531, label %then_532, label %end_533
+then_532:
+  call void @hkl_drop_std.string.String(i8* %slot_496)
+  br label %end_533
+end_533:
+  %t_534 = bitcast i8* %slot_496 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_528, %hkl_std.string.String* %t_534
+  %t_535 = bitcast i8* %live_499 to i1*
+  store i1 true, i1* %t_535
+  %t_536 = bitcast i8* %live_525 to i1*
+  %t_537 = load i1, i1* %t_536
+  br i1 %t_537, label %then_538, label %end_539
+then_538:
+  call void @hkl_drop_std.string.String(i8* %slot_522)
+  %t_540 = bitcast i8* %live_525 to i1*
+  store i1 false, i1* %t_540
+  br label %end_539
+end_539:
+  %t_541 = bitcast i8* %live_516 to i1*
+  %t_542 = load i1, i1* %t_541
+  br i1 %t_542, label %then_543, label %end_544
+then_543:
+  call void @hkl_drop_std.string.String(i8* %slot_513)
+  %t_545 = bitcast i8* %live_516 to i1*
+  store i1 false, i1* %t_545
+  br label %end_544
+end_544:
+  br label %end_506
+end_506:
+  %t_546 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_496)
+  %t_549 = bitcast i8* %slot_548 to { i8*, i64 }*
+  store { i8*, i64 } %t_546, { i8*, i64 }* %t_549
+  %t_550 = insertvalue %hkl_hklc.packages.Fetching zeroinitializer, i32 1, 0
+  %t_551 = call %hkl_std.list.List__std.string.String @hkl_m_std.list.List__std.string.String_new()
+  %t_554 = bitcast i8* %slot_553 to %hkl_std.list.List__std.string.String*
+  store %hkl_std.list.List__std.string.String %t_551, %hkl_std.list.List__std.string.String* %t_554
+  %t_557 = bitcast i8* %live_556 to i1*
+  store i1 true, i1* %t_557
+  %t_558 = call %hkl_hklc.packages.PackageGraph @hkl_f_hklc.packages.package_graph(i8* %slot_548, %hkl_hklc.packages.Fetching %t_550, i8* %slot_553)
+  %t_561 = bitcast i8* %slot_560 to %hkl_hklc.packages.PackageGraph*
+  store %hkl_hklc.packages.PackageGraph %t_558, %hkl_hklc.packages.PackageGraph* %t_561
+  %t_564 = bitcast i8* %live_563 to i1*
+  store i1 true, i1* %t_564
+  %t_565 = bitcast i8* %live_563 to i1*
+  store i1 false, i1* %t_565
+  %t_566 = bitcast i8* %slot_560 to %hkl_hklc.packages.PackageGraph*
+  %t_567 = load %hkl_hklc.packages.PackageGraph, %hkl_hklc.packages.PackageGraph* %t_566
+  %t_570 = bitcast i8* %slot_569 to %hkl_hklc.packages.PackageGraph*
+  store %hkl_hklc.packages.PackageGraph %t_567, %hkl_hklc.packages.PackageGraph* %t_570
+  %t_573 = bitcast i8* %live_572 to i1*
+  store i1 true, i1* %t_573
+  %t_574 = bitcast i8* %slot_569 to %hkl_hklc.packages.PackageGraph*
+  %t_575 = getelementptr %hkl_hklc.packages.PackageGraph, %hkl_hklc.packages.PackageGraph* %t_574, i32 0, i32 1
+  %t_576 = bitcast %hkl_std.list.List__std.string.String* %t_575 to i8*
+  %t_577 = call i64 @hkl_m_std.list.List__std.string.String_len(i8* %t_576)
+  %t_580 = bitcast i8* %slot_579 to i64*
+  store i64 %t_577, i64* %t_580
+  %t_581 = bitcast i8* %slot_579 to i64*
+  %t_582 = load i64, i64* %t_581
+  %t_583 = icmp sgt i64 %t_582, 0
+  br i1 %t_583, label %then_584, label %end_586
+then_584:
+  %t_587 = call %hkl_std.list.List__hklc.ast.Diag @hkl_m_std.list.List__hklc.ast.Diag_new()
+  %t_590 = bitcast i8* %slot_589 to %hkl_std.list.List__hklc.ast.Diag*
+  store %hkl_std.list.List__hklc.ast.Diag %t_587, %hkl_std.list.List__hklc.ast.Diag* %t_590
   %t_593 = bitcast i8* %live_592 to i1*
   store i1 true, i1* %t_593
-  %t_594 = bitcast i8* %slot_589 to %hkl_std.list.List__hklc.ast.Item*
-  %t_595 = load %hkl_std.list.List__hklc.ast.Item, %hkl_std.list.List__hklc.ast.Item* %t_594
-  %t_596 = bitcast i8* %live_592 to i1*
-  store i1 false, i1* %t_596
-  %t_597 = call %hkl_hklc.ast.Module @hkl_f_hklc.ast.module_of(%hkl_std.list.List__hklc.ast.Item %t_595)
-  %t_600 = bitcast i8* %slot_599 to %hkl_hklc.ast.Module*
-  store %hkl_hklc.ast.Module %t_597, %hkl_hklc.ast.Module* %t_600
-  %t_603 = bitcast i8* %live_602 to i1*
-  store i1 true, i1* %t_603
-  %t_604 = bitcast i8* %slot_599 to %hkl_hklc.ast.Module*
-  %t_605 = load %hkl_hklc.ast.Module, %hkl_hklc.ast.Module* %t_604
-  %t_606 = bitcast i8* %live_526 to i1*
-  store i1 false, i1* %t_606
-  %t_607 = bitcast i8* %slot_523 to %hkl_std.list.List__hklc.ast.Diag*
-  %t_608 = load %hkl_std.list.List__hklc.ast.Diag, %hkl_std.list.List__hklc.ast.Diag* %t_607
-  %t_609 = call %hkl_hklc.load.Link @hkl_f_hklc.load.no_link()
-  %t_612 = bitcast i8* %slot_611 to %hkl_hklc.load.Link*
-  store %hkl_hklc.load.Link %t_609, %hkl_hklc.load.Link* %t_612
-  %t_615 = bitcast i8* %live_614 to i1*
-  store i1 true, i1* %t_615
-  %t_616 = bitcast i8* %slot_611 to %hkl_hklc.load.Link*
-  %t_617 = load %hkl_hklc.load.Link, %hkl_hklc.load.Link* %t_616
-  %t_620 = bitcast i8* %slot_619 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_620
-  %t_621 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_619)
-  %t_624 = bitcast i8* %slot_623 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_621, %hkl_std.string.String* %t_624
-  %t_627 = bitcast i8* %live_626 to i1*
-  store i1 true, i1* %t_627
-  %t_628 = bitcast i8* %slot_623 to %hkl_std.string.String*
-  %t_629 = load %hkl_std.string.String, %hkl_std.string.String* %t_628
-  %t_630 = call %hkl_hklc.ast.CodeUnits @hkl_f_hklc.ast.no_units()
-  %t_633 = bitcast i8* %slot_632 to %hkl_hklc.ast.CodeUnits*
-  store %hkl_hklc.ast.CodeUnits %t_630, %hkl_hklc.ast.CodeUnits* %t_633
-  %t_636 = bitcast i8* %live_635 to i1*
-  store i1 true, i1* %t_636
-  %t_637 = bitcast i8* %slot_632 to %hkl_hklc.ast.CodeUnits*
-  %t_638 = load %hkl_hklc.ast.CodeUnits, %hkl_hklc.ast.CodeUnits* %t_637
-  %t_641 = bitcast i8* %slot_640 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_641
-  %t_642 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_640)
-  %t_645 = bitcast i8* %slot_644 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_642, %hkl_std.string.String* %t_645
-  %t_648 = bitcast i8* %live_647 to i1*
-  store i1 true, i1* %t_648
-  %t_649 = bitcast i8* %slot_644 to %hkl_std.string.String*
-  %t_650 = load %hkl_std.string.String, %hkl_std.string.String* %t_649
-  %t_653 = bitcast i8* %slot_652 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_653
-  %t_654 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_652)
-  %t_657 = bitcast i8* %slot_656 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_654, %hkl_std.string.String* %t_657
-  %t_660 = bitcast i8* %live_659 to i1*
-  store i1 true, i1* %t_660
-  %t_661 = bitcast i8* %slot_656 to %hkl_std.string.String*
-  %t_662 = load %hkl_std.string.String, %hkl_std.string.String* %t_661
-  %t_663 = call %hkl_std.list.List__std.string.String @hkl_m_std.list.List__std.string.String_new()
-  %t_666 = bitcast i8* %slot_665 to %hkl_std.list.List__std.string.String*
-  store %hkl_std.list.List__std.string.String %t_663, %hkl_std.list.List__std.string.String* %t_666
-  %t_669 = bitcast i8* %live_668 to i1*
-  store i1 true, i1* %t_669
-  %t_670 = bitcast i8* %slot_665 to %hkl_std.list.List__std.string.String*
-  %t_671 = load %hkl_std.list.List__std.string.String, %hkl_std.list.List__std.string.String* %t_670
-  %t_672 = bitcast i8* %live_583 to i1*
-  store i1 false, i1* %t_672
-  %t_673 = bitcast i8* %live_602 to i1*
-  store i1 false, i1* %t_673
-  %t_674 = bitcast i8* %live_614 to i1*
-  store i1 false, i1* %t_674
-  %t_675 = bitcast i8* %live_626 to i1*
-  store i1 false, i1* %t_675
-  %t_676 = bitcast i8* %live_635 to i1*
-  store i1 false, i1* %t_676
-  %t_677 = bitcast i8* %live_647 to i1*
-  store i1 false, i1* %t_677
-  %t_678 = bitcast i8* %live_659 to i1*
-  store i1 false, i1* %t_678
-  %t_679 = bitcast i8* %live_668 to i1*
-  store i1 false, i1* %t_679
-  %t_680 = insertvalue %hkl_hklc.load.Loaded zeroinitializer, %hkl_std.list.List__hklc.load.SourceFile %t_586, 0
-  %t_681 = insertvalue %hkl_hklc.load.Loaded %t_680, %hkl_hklc.ast.Module %t_605, 1
-  %t_682 = insertvalue %hkl_hklc.load.Loaded %t_681, %hkl_std.list.List__hklc.ast.Diag %t_608, 2
-  %t_683 = insertvalue %hkl_hklc.load.Loaded %t_682, %hkl_hklc.load.Link %t_617, 3
-  %t_684 = insertvalue %hkl_hklc.load.Loaded %t_683, %hkl_std.string.String %t_629, 4
-  %t_685 = insertvalue %hkl_hklc.load.Loaded %t_684, %hkl_hklc.ast.CodeUnits %t_638, 5
-  %t_686 = insertvalue %hkl_hklc.load.Loaded %t_685, %hkl_std.string.String %t_650, 6
-  %t_687 = insertvalue %hkl_hklc.load.Loaded %t_686, %hkl_std.string.String %t_662, 7
-  %t_688 = insertvalue %hkl_hklc.load.Loaded %t_687, %hkl_std.list.List__std.string.String %t_671, 8
-  %t_689 = bitcast i8* %live_668 to i1*
-  %t_690 = load i1, i1* %t_689
-  br i1 %t_690, label %then_691, label %end_692
-then_691:
-  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_665)
-  %t_693 = bitcast i8* %live_668 to i1*
-  store i1 false, i1* %t_693
-  br label %end_692
-end_692:
-  %t_694 = bitcast i8* %live_659 to i1*
-  %t_695 = load i1, i1* %t_694
-  br i1 %t_695, label %then_696, label %end_697
-then_696:
-  call void @hkl_drop_std.string.String(i8* %slot_656)
-  %t_698 = bitcast i8* %live_659 to i1*
-  store i1 false, i1* %t_698
-  br label %end_697
-end_697:
-  %t_699 = bitcast i8* %live_647 to i1*
-  %t_700 = load i1, i1* %t_699
-  br i1 %t_700, label %then_701, label %end_702
-then_701:
-  call void @hkl_drop_std.string.String(i8* %slot_644)
-  %t_703 = bitcast i8* %live_647 to i1*
-  store i1 false, i1* %t_703
-  br label %end_702
-end_702:
-  %t_704 = bitcast i8* %live_635 to i1*
-  %t_705 = load i1, i1* %t_704
-  br i1 %t_705, label %then_706, label %end_707
-then_706:
-  call void @hkl_drop_hklc.ast.CodeUnits(i8* %slot_632)
-  %t_708 = bitcast i8* %live_635 to i1*
-  store i1 false, i1* %t_708
-  br label %end_707
-end_707:
-  %t_709 = bitcast i8* %live_626 to i1*
-  %t_710 = load i1, i1* %t_709
-  br i1 %t_710, label %then_711, label %end_712
-then_711:
-  call void @hkl_drop_std.string.String(i8* %slot_623)
-  %t_713 = bitcast i8* %live_626 to i1*
-  store i1 false, i1* %t_713
-  br label %end_712
-end_712:
-  %t_714 = bitcast i8* %live_614 to i1*
-  %t_715 = load i1, i1* %t_714
-  br i1 %t_715, label %then_716, label %end_717
-then_716:
-  call void @hkl_drop_hklc.load.Link(i8* %slot_611)
-  %t_718 = bitcast i8* %live_614 to i1*
-  store i1 false, i1* %t_718
-  br label %end_717
-end_717:
-  %t_719 = bitcast i8* %live_602 to i1*
-  %t_720 = load i1, i1* %t_719
-  br i1 %t_720, label %then_721, label %end_722
-then_721:
-  call void @hkl_drop_hklc.ast.Module(i8* %slot_599)
-  %t_723 = bitcast i8* %live_602 to i1*
-  store i1 false, i1* %t_723
-  br label %end_722
-end_722:
-  %t_724 = bitcast i8* %live_592 to i1*
-  %t_725 = load i1, i1* %t_724
-  br i1 %t_725, label %then_726, label %end_727
-then_726:
-  call void @hkl_drop_std.list.List__hklc.ast.Item(i8* %slot_589)
-  %t_728 = bitcast i8* %live_592 to i1*
-  store i1 false, i1* %t_728
-  br label %end_727
-end_727:
-  %t_729 = bitcast i8* %live_583 to i1*
-  %t_730 = load i1, i1* %t_729
-  br i1 %t_730, label %then_731, label %end_732
-then_731:
-  call void @hkl_drop_std.list.List__hklc.load.SourceFile(i8* %slot_580)
-  %t_733 = bitcast i8* %live_583 to i1*
-  store i1 false, i1* %t_733
-  br label %end_732
-end_732:
-  %t_734 = bitcast i8* %live_526 to i1*
-  %t_735 = load i1, i1* %t_734
-  br i1 %t_735, label %then_736, label %end_737
-then_736:
-  call void @hkl_drop_std.list.List__hklc.ast.Diag(i8* %slot_523)
-  %t_738 = bitcast i8* %live_526 to i1*
-  store i1 false, i1* %t_738
-  br label %end_737
-end_737:
-  %t_739 = bitcast i8* %live_517 to i1*
-  %t_740 = load i1, i1* %t_739
-  br i1 %t_740, label %then_741, label %end_742
-then_741:
-  call void @hkl_drop_std.list.List__hklc.ast.Diag(i8* %slot_514)
-  %t_743 = bitcast i8* %live_517 to i1*
-  store i1 false, i1* %t_743
-  br label %end_742
-end_742:
-  %t_744 = bitcast i8* %live_497 to i1*
-  %t_745 = load i1, i1* %t_744
-  br i1 %t_745, label %then_746, label %end_747
-then_746:
-  call void @hkl_drop_hklc.packages.PackageGraph(i8* %slot_494)
-  %t_748 = bitcast i8* %live_497 to i1*
+  %t_594 = bitcast i8* %live_592 to i1*
+  store i1 false, i1* %t_594
+  %t_595 = bitcast i8* %slot_589 to %hkl_std.list.List__hklc.ast.Diag*
+  %t_596 = load %hkl_std.list.List__hklc.ast.Diag, %hkl_std.list.List__hklc.ast.Diag* %t_595
+  %t_599 = bitcast i8* %slot_598 to %hkl_std.list.List__hklc.ast.Diag*
+  store %hkl_std.list.List__hklc.ast.Diag %t_596, %hkl_std.list.List__hklc.ast.Diag* %t_599
+  %t_602 = bitcast i8* %live_601 to i1*
+  store i1 true, i1* %t_602
+  %t_603 = bitcast i8* %slot_569 to %hkl_hklc.packages.PackageGraph*
+  %t_604 = getelementptr %hkl_hklc.packages.PackageGraph, %hkl_hklc.packages.PackageGraph* %t_603, i32 0, i32 1
+  %t_605 = bitcast %hkl_std.list.List__std.string.String* %t_604 to i8*
+  %t_606 = call i64 @hkl_m_std.list.List__std.string.String_len(i8* %t_605)
+  %t_609 = bitcast i8* %slot_608 to i64*
+  store i64 %t_606, i64* %t_609
+  %t_610 = bitcast i8* %slot_608 to i64*
+  %t_611 = load i64, i64* %t_610
+  %t_614 = bitcast i8* %slot_613 to i64*
+  store i64 0, i64* %t_614
+  br label %for_615
+for_615:
+  %t_619 = bitcast i8* %slot_613 to i64*
+  %t_620 = load i64, i64* %t_619
+  %t_621 = icmp slt i64 %t_620, %t_611
+  br i1 %t_621, label %body_616, label %end_618
+body_616:
+  %t_622 = bitcast i8* %slot_569 to %hkl_hklc.packages.PackageGraph*
+  %t_623 = getelementptr %hkl_hklc.packages.PackageGraph, %hkl_hklc.packages.PackageGraph* %t_622, i32 0, i32 1
+  %t_624 = bitcast %hkl_std.list.List__std.string.String* %t_623 to i8*
+  %t_625 = bitcast i8* %slot_613 to i64*
+  %t_626 = load i64, i64* %t_625
+  %t_627 = call i8* @hkl_m_std.list.List__std.string.String_at(i8* %t_624, i64 %t_626)
+  %t_628 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_627)
+  %t_631 = bitcast i8* %slot_630 to { i8*, i64 }*
+  store { i8*, i64 } %t_628, { i8*, i64 }* %t_631
+  %t_632 = insertvalue %hkl_hklc.token.Span zeroinitializer, i64 0, 0
+  %t_633 = insertvalue %hkl_hklc.token.Span %t_632, i64 0, 1
+  %t_634 = call %hkl_hklc.ast.Diag @hkl_f_hklc.ast.problem(i8* %slot_630, %hkl_hklc.token.Span %t_633)
+  %t_637 = bitcast i8* %slot_636 to %hkl_hklc.ast.Diag*
+  store %hkl_hklc.ast.Diag %t_634, %hkl_hklc.ast.Diag* %t_637
+  %t_640 = bitcast i8* %live_639 to i1*
+  store i1 true, i1* %t_640
+  %t_641 = bitcast i8* %slot_636 to %hkl_hklc.ast.Diag*
+  %t_642 = load %hkl_hklc.ast.Diag, %hkl_hklc.ast.Diag* %t_641
+  %t_643 = bitcast i8* %live_639 to i1*
+  store i1 false, i1* %t_643
+  call void @hkl_m_std.list.List__hklc.ast.Diag_push(i8* %slot_598, %hkl_hklc.ast.Diag %t_642)
+  %t_644 = bitcast i8* %live_639 to i1*
+  %t_645 = load i1, i1* %t_644
+  br i1 %t_645, label %then_646, label %end_647
+then_646:
+  call void @hkl_drop_hklc.ast.Diag(i8* %slot_636)
+  %t_648 = bitcast i8* %live_639 to i1*
+  store i1 false, i1* %t_648
+  br label %end_647
+end_647:
+  br label %step_617
+step_617:
+  %t_649 = bitcast i8* %slot_613 to i64*
+  %t_650 = load i64, i64* %t_649
+  %t_651 = add i64 %t_650, 1
+  %t_652 = bitcast i8* %slot_613 to i64*
+  store i64 %t_651, i64* %t_652
+  br label %for_615
+end_618:
+  %t_653 = call %hkl_std.list.List__hklc.load.SourceFile @hkl_m_std.list.List__hklc.load.SourceFile_new()
+  %t_656 = bitcast i8* %slot_655 to %hkl_std.list.List__hklc.load.SourceFile*
+  store %hkl_std.list.List__hklc.load.SourceFile %t_653, %hkl_std.list.List__hklc.load.SourceFile* %t_656
+  %t_659 = bitcast i8* %live_658 to i1*
+  store i1 true, i1* %t_659
+  %t_660 = bitcast i8* %slot_655 to %hkl_std.list.List__hklc.load.SourceFile*
+  %t_661 = load %hkl_std.list.List__hklc.load.SourceFile, %hkl_std.list.List__hklc.load.SourceFile* %t_660
+  %t_662 = call %hkl_std.list.List__hklc.ast.Item @hkl_m_std.list.List__hklc.ast.Item_new()
+  %t_665 = bitcast i8* %slot_664 to %hkl_std.list.List__hklc.ast.Item*
+  store %hkl_std.list.List__hklc.ast.Item %t_662, %hkl_std.list.List__hklc.ast.Item* %t_665
+  %t_668 = bitcast i8* %live_667 to i1*
+  store i1 true, i1* %t_668
+  %t_669 = bitcast i8* %slot_664 to %hkl_std.list.List__hklc.ast.Item*
+  %t_670 = load %hkl_std.list.List__hklc.ast.Item, %hkl_std.list.List__hklc.ast.Item* %t_669
+  %t_671 = bitcast i8* %live_667 to i1*
+  store i1 false, i1* %t_671
+  %t_672 = call %hkl_hklc.ast.Module @hkl_f_hklc.ast.module_of(%hkl_std.list.List__hklc.ast.Item %t_670)
+  %t_675 = bitcast i8* %slot_674 to %hkl_hklc.ast.Module*
+  store %hkl_hklc.ast.Module %t_672, %hkl_hklc.ast.Module* %t_675
+  %t_678 = bitcast i8* %live_677 to i1*
+  store i1 true, i1* %t_678
+  %t_679 = bitcast i8* %slot_674 to %hkl_hklc.ast.Module*
+  %t_680 = load %hkl_hklc.ast.Module, %hkl_hklc.ast.Module* %t_679
+  %t_681 = bitcast i8* %live_601 to i1*
+  store i1 false, i1* %t_681
+  %t_682 = bitcast i8* %slot_598 to %hkl_std.list.List__hklc.ast.Diag*
+  %t_683 = load %hkl_std.list.List__hklc.ast.Diag, %hkl_std.list.List__hklc.ast.Diag* %t_682
+  %t_684 = call %hkl_hklc.load.Link @hkl_f_hklc.load.no_link()
+  %t_687 = bitcast i8* %slot_686 to %hkl_hklc.load.Link*
+  store %hkl_hklc.load.Link %t_684, %hkl_hklc.load.Link* %t_687
+  %t_690 = bitcast i8* %live_689 to i1*
+  store i1 true, i1* %t_690
+  %t_691 = bitcast i8* %slot_686 to %hkl_hklc.load.Link*
+  %t_692 = load %hkl_hklc.load.Link, %hkl_hklc.load.Link* %t_691
+  %t_695 = bitcast i8* %slot_694 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_695
+  %t_696 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_694)
+  %t_699 = bitcast i8* %slot_698 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_696, %hkl_std.string.String* %t_699
+  %t_702 = bitcast i8* %live_701 to i1*
+  store i1 true, i1* %t_702
+  %t_703 = bitcast i8* %slot_698 to %hkl_std.string.String*
+  %t_704 = load %hkl_std.string.String, %hkl_std.string.String* %t_703
+  %t_705 = call %hkl_hklc.ast.CodeUnits @hkl_f_hklc.ast.no_units()
+  %t_708 = bitcast i8* %slot_707 to %hkl_hklc.ast.CodeUnits*
+  store %hkl_hklc.ast.CodeUnits %t_705, %hkl_hklc.ast.CodeUnits* %t_708
+  %t_711 = bitcast i8* %live_710 to i1*
+  store i1 true, i1* %t_711
+  %t_712 = bitcast i8* %slot_707 to %hkl_hklc.ast.CodeUnits*
+  %t_713 = load %hkl_hklc.ast.CodeUnits, %hkl_hklc.ast.CodeUnits* %t_712
+  %t_716 = bitcast i8* %slot_715 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_716
+  %t_717 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_715)
+  %t_720 = bitcast i8* %slot_719 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_717, %hkl_std.string.String* %t_720
+  %t_723 = bitcast i8* %live_722 to i1*
+  store i1 true, i1* %t_723
+  %t_724 = bitcast i8* %slot_719 to %hkl_std.string.String*
+  %t_725 = load %hkl_std.string.String, %hkl_std.string.String* %t_724
+  %t_728 = bitcast i8* %slot_727 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_728
+  %t_729 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_727)
+  %t_732 = bitcast i8* %slot_731 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_729, %hkl_std.string.String* %t_732
+  %t_735 = bitcast i8* %live_734 to i1*
+  store i1 true, i1* %t_735
+  %t_736 = bitcast i8* %slot_731 to %hkl_std.string.String*
+  %t_737 = load %hkl_std.string.String, %hkl_std.string.String* %t_736
+  %t_738 = call %hkl_std.list.List__std.string.String @hkl_m_std.list.List__std.string.String_new()
+  %t_741 = bitcast i8* %slot_740 to %hkl_std.list.List__std.string.String*
+  store %hkl_std.list.List__std.string.String %t_738, %hkl_std.list.List__std.string.String* %t_741
+  %t_744 = bitcast i8* %live_743 to i1*
+  store i1 true, i1* %t_744
+  %t_745 = bitcast i8* %slot_740 to %hkl_std.list.List__std.string.String*
+  %t_746 = load %hkl_std.list.List__std.string.String, %hkl_std.list.List__std.string.String* %t_745
+  %t_747 = bitcast i8* %live_658 to i1*
+  store i1 false, i1* %t_747
+  %t_748 = bitcast i8* %live_677 to i1*
   store i1 false, i1* %t_748
-  br label %end_747
-end_747:
-  %t_749 = bitcast i8* %live_488 to i1*
-  %t_750 = load i1, i1* %t_749
-  br i1 %t_750, label %then_751, label %end_752
-then_751:
-  call void @hkl_drop_hklc.packages.PackageGraph(i8* %slot_485)
-  %t_753 = bitcast i8* %live_488 to i1*
+  %t_749 = bitcast i8* %live_689 to i1*
+  store i1 false, i1* %t_749
+  %t_750 = bitcast i8* %live_701 to i1*
+  store i1 false, i1* %t_750
+  %t_751 = bitcast i8* %live_710 to i1*
+  store i1 false, i1* %t_751
+  %t_752 = bitcast i8* %live_722 to i1*
+  store i1 false, i1* %t_752
+  %t_753 = bitcast i8* %live_734 to i1*
   store i1 false, i1* %t_753
-  br label %end_752
-end_752:
-  %t_754 = bitcast i8* %live_481 to i1*
-  %t_755 = load i1, i1* %t_754
-  br i1 %t_755, label %then_756, label %end_757
-then_756:
-  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_478)
-  %t_758 = bitcast i8* %live_481 to i1*
-  store i1 false, i1* %t_758
-  br label %end_757
-end_757:
-  %t_759 = bitcast i8* %live_469 to i1*
-  %t_760 = load i1, i1* %t_759
-  br i1 %t_760, label %then_761, label %end_762
-then_761:
-  call void @hkl_drop_std.string.String(i8* %slot_466)
-  %t_763 = bitcast i8* %live_469 to i1*
-  store i1 false, i1* %t_763
-  br label %end_762
-end_762:
-  %t_764 = bitcast i8* %live_460 to i1*
+  %t_754 = bitcast i8* %live_743 to i1*
+  store i1 false, i1* %t_754
+  %t_755 = insertvalue %hkl_hklc.load.Loaded zeroinitializer, %hkl_std.list.List__hklc.load.SourceFile %t_661, 0
+  %t_756 = insertvalue %hkl_hklc.load.Loaded %t_755, %hkl_hklc.ast.Module %t_680, 1
+  %t_757 = insertvalue %hkl_hklc.load.Loaded %t_756, %hkl_std.list.List__hklc.ast.Diag %t_683, 2
+  %t_758 = insertvalue %hkl_hklc.load.Loaded %t_757, %hkl_hklc.load.Link %t_692, 3
+  %t_759 = insertvalue %hkl_hklc.load.Loaded %t_758, %hkl_std.string.String %t_704, 4
+  %t_760 = insertvalue %hkl_hklc.load.Loaded %t_759, %hkl_hklc.ast.CodeUnits %t_713, 5
+  %t_761 = insertvalue %hkl_hklc.load.Loaded %t_760, %hkl_std.string.String %t_725, 6
+  %t_762 = insertvalue %hkl_hklc.load.Loaded %t_761, %hkl_std.string.String %t_737, 7
+  %t_763 = insertvalue %hkl_hklc.load.Loaded %t_762, %hkl_std.list.List__std.string.String %t_746, 8
+  %t_764 = bitcast i8* %live_743 to i1*
   %t_765 = load i1, i1* %t_764
   br i1 %t_765, label %then_766, label %end_767
 then_766:
-  call void @hkl_drop_std.string.String(i8* %slot_457)
-  %t_768 = bitcast i8* %live_460 to i1*
+  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_740)
+  %t_768 = bitcast i8* %live_743 to i1*
   store i1 false, i1* %t_768
   br label %end_767
 end_767:
-  %t_769 = bitcast i8* %live_378 to i1*
+  %t_769 = bitcast i8* %live_734 to i1*
   %t_770 = load i1, i1* %t_769
   br i1 %t_770, label %then_771, label %end_772
 then_771:
-  call void @hkl_drop_std.string.String(i8* %slot_375)
-  %t_773 = bitcast i8* %live_378 to i1*
+  call void @hkl_drop_std.string.String(i8* %slot_731)
+  %t_773 = bitcast i8* %live_734 to i1*
   store i1 false, i1* %t_773
   br label %end_772
 end_772:
-  %t_774 = bitcast i8* %live_369 to i1*
+  %t_774 = bitcast i8* %live_722 to i1*
   %t_775 = load i1, i1* %t_774
   br i1 %t_775, label %then_776, label %end_777
 then_776:
-  call void @hkl_drop_std.string.String(i8* %slot_366)
-  %t_778 = bitcast i8* %live_369 to i1*
+  call void @hkl_drop_std.string.String(i8* %slot_719)
+  %t_778 = bitcast i8* %live_722 to i1*
   store i1 false, i1* %t_778
   br label %end_777
 end_777:
-  %t_779 = bitcast i8* %live_25 to i1*
+  %t_779 = bitcast i8* %live_710 to i1*
   %t_780 = load i1, i1* %t_779
   br i1 %t_780, label %then_781, label %end_782
 then_781:
-  call void @hkl_drop_std.string.String(i8* %slot_22)
-  %t_783 = bitcast i8* %live_25 to i1*
+  call void @hkl_drop_hklc.ast.CodeUnits(i8* %slot_707)
+  %t_783 = bitcast i8* %live_710 to i1*
   store i1 false, i1* %t_783
   br label %end_782
 end_782:
-  %t_784 = bitcast i8* %live_16 to i1*
+  %t_784 = bitcast i8* %live_701 to i1*
   %t_785 = load i1, i1* %t_784
   br i1 %t_785, label %then_786, label %end_787
 then_786:
-  call void @hkl_drop_std.string.String(i8* %slot_13)
-  %t_788 = bitcast i8* %live_16 to i1*
+  call void @hkl_drop_std.string.String(i8* %slot_698)
+  %t_788 = bitcast i8* %live_701 to i1*
   store i1 false, i1* %t_788
   br label %end_787
 end_787:
-  ret %hkl_hklc.load.Loaded %t_688
-dead_790:
-  %t_789 = bitcast i8* %live_668 to i1*
-  %t_791 = load i1, i1* %t_789
-  br i1 %t_791, label %then_792, label %end_793
-then_792:
-  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_665)
-  %t_794 = bitcast i8* %live_668 to i1*
-  store i1 false, i1* %t_794
-  br label %end_793
-end_793:
-  %t_795 = bitcast i8* %live_659 to i1*
-  %t_796 = load i1, i1* %t_795
-  br i1 %t_796, label %then_797, label %end_798
-then_797:
-  call void @hkl_drop_std.string.String(i8* %slot_656)
-  %t_799 = bitcast i8* %live_659 to i1*
-  store i1 false, i1* %t_799
-  br label %end_798
-end_798:
-  %t_800 = bitcast i8* %live_647 to i1*
-  %t_801 = load i1, i1* %t_800
-  br i1 %t_801, label %then_802, label %end_803
-then_802:
-  call void @hkl_drop_std.string.String(i8* %slot_644)
-  %t_804 = bitcast i8* %live_647 to i1*
-  store i1 false, i1* %t_804
-  br label %end_803
-end_803:
-  %t_805 = bitcast i8* %live_635 to i1*
-  %t_806 = load i1, i1* %t_805
-  br i1 %t_806, label %then_807, label %end_808
-then_807:
-  call void @hkl_drop_hklc.ast.CodeUnits(i8* %slot_632)
-  %t_809 = bitcast i8* %live_635 to i1*
-  store i1 false, i1* %t_809
-  br label %end_808
-end_808:
-  %t_810 = bitcast i8* %live_626 to i1*
-  %t_811 = load i1, i1* %t_810
-  br i1 %t_811, label %then_812, label %end_813
-then_812:
-  call void @hkl_drop_std.string.String(i8* %slot_623)
-  %t_814 = bitcast i8* %live_626 to i1*
-  store i1 false, i1* %t_814
-  br label %end_813
-end_813:
-  %t_815 = bitcast i8* %live_614 to i1*
-  %t_816 = load i1, i1* %t_815
-  br i1 %t_816, label %then_817, label %end_818
-then_817:
-  call void @hkl_drop_hklc.load.Link(i8* %slot_611)
-  %t_819 = bitcast i8* %live_614 to i1*
-  store i1 false, i1* %t_819
-  br label %end_818
-end_818:
-  %t_820 = bitcast i8* %live_602 to i1*
-  %t_821 = load i1, i1* %t_820
-  br i1 %t_821, label %then_822, label %end_823
-then_822:
-  call void @hkl_drop_hklc.ast.Module(i8* %slot_599)
-  %t_824 = bitcast i8* %live_602 to i1*
-  store i1 false, i1* %t_824
-  br label %end_823
-end_823:
-  %t_825 = bitcast i8* %live_592 to i1*
-  %t_826 = load i1, i1* %t_825
-  br i1 %t_826, label %then_827, label %end_828
-then_827:
-  call void @hkl_drop_std.list.List__hklc.ast.Item(i8* %slot_589)
-  %t_829 = bitcast i8* %live_592 to i1*
-  store i1 false, i1* %t_829
-  br label %end_828
-end_828:
-  %t_830 = bitcast i8* %live_583 to i1*
-  %t_831 = load i1, i1* %t_830
-  br i1 %t_831, label %then_832, label %end_833
-then_832:
-  call void @hkl_drop_std.list.List__hklc.load.SourceFile(i8* %slot_580)
-  %t_834 = bitcast i8* %live_583 to i1*
-  store i1 false, i1* %t_834
-  br label %end_833
-end_833:
-  %t_835 = bitcast i8* %live_526 to i1*
-  %t_836 = load i1, i1* %t_835
-  br i1 %t_836, label %then_837, label %end_838
-then_837:
-  call void @hkl_drop_std.list.List__hklc.ast.Diag(i8* %slot_523)
-  %t_839 = bitcast i8* %live_526 to i1*
-  store i1 false, i1* %t_839
-  br label %end_838
-end_838:
-  %t_840 = bitcast i8* %live_517 to i1*
-  %t_841 = load i1, i1* %t_840
-  br i1 %t_841, label %then_842, label %end_843
-then_842:
-  call void @hkl_drop_std.list.List__hklc.ast.Diag(i8* %slot_514)
-  %t_844 = bitcast i8* %live_517 to i1*
-  store i1 false, i1* %t_844
-  br label %end_843
-end_843:
-  br label %end_511
-end_511:
-  %t_845 = call %hkl_std.list.List__hklc.load.SourceFile @hkl_m_std.list.List__hklc.load.SourceFile_new()
-  %t_848 = bitcast i8* %slot_847 to %hkl_std.list.List__hklc.load.SourceFile*
-  store %hkl_std.list.List__hklc.load.SourceFile %t_845, %hkl_std.list.List__hklc.load.SourceFile* %t_848
-  %t_851 = bitcast i8* %live_850 to i1*
-  store i1 true, i1* %t_851
-  %t_852 = bitcast i8* %live_850 to i1*
-  store i1 false, i1* %t_852
-  %t_853 = bitcast i8* %slot_847 to %hkl_std.list.List__hklc.load.SourceFile*
-  %t_854 = load %hkl_std.list.List__hklc.load.SourceFile, %hkl_std.list.List__hklc.load.SourceFile* %t_853
-  %t_857 = bitcast i8* %slot_856 to %hkl_std.list.List__hklc.load.SourceFile*
-  store %hkl_std.list.List__hklc.load.SourceFile %t_854, %hkl_std.list.List__hklc.load.SourceFile* %t_857
-  %t_860 = bitcast i8* %live_859 to i1*
-  store i1 true, i1* %t_860
-  %t_861 = call %hkl_std.list.List__hklc.ast.Diag @hkl_m_std.list.List__hklc.ast.Diag_new()
-  %t_864 = bitcast i8* %slot_863 to %hkl_std.list.List__hklc.ast.Diag*
-  store %hkl_std.list.List__hklc.ast.Diag %t_861, %hkl_std.list.List__hklc.ast.Diag* %t_864
-  %t_867 = bitcast i8* %live_866 to i1*
-  store i1 true, i1* %t_867
-  %t_868 = bitcast i8* %live_866 to i1*
+  %t_789 = bitcast i8* %live_689 to i1*
+  %t_790 = load i1, i1* %t_789
+  br i1 %t_790, label %then_791, label %end_792
+then_791:
+  call void @hkl_drop_hklc.load.Link(i8* %slot_686)
+  %t_793 = bitcast i8* %live_689 to i1*
+  store i1 false, i1* %t_793
+  br label %end_792
+end_792:
+  %t_794 = bitcast i8* %live_677 to i1*
+  %t_795 = load i1, i1* %t_794
+  br i1 %t_795, label %then_796, label %end_797
+then_796:
+  call void @hkl_drop_hklc.ast.Module(i8* %slot_674)
+  %t_798 = bitcast i8* %live_677 to i1*
+  store i1 false, i1* %t_798
+  br label %end_797
+end_797:
+  %t_799 = bitcast i8* %live_667 to i1*
+  %t_800 = load i1, i1* %t_799
+  br i1 %t_800, label %then_801, label %end_802
+then_801:
+  call void @hkl_drop_std.list.List__hklc.ast.Item(i8* %slot_664)
+  %t_803 = bitcast i8* %live_667 to i1*
+  store i1 false, i1* %t_803
+  br label %end_802
+end_802:
+  %t_804 = bitcast i8* %live_658 to i1*
+  %t_805 = load i1, i1* %t_804
+  br i1 %t_805, label %then_806, label %end_807
+then_806:
+  call void @hkl_drop_std.list.List__hklc.load.SourceFile(i8* %slot_655)
+  %t_808 = bitcast i8* %live_658 to i1*
+  store i1 false, i1* %t_808
+  br label %end_807
+end_807:
+  %t_809 = bitcast i8* %live_601 to i1*
+  %t_810 = load i1, i1* %t_809
+  br i1 %t_810, label %then_811, label %end_812
+then_811:
+  call void @hkl_drop_std.list.List__hklc.ast.Diag(i8* %slot_598)
+  %t_813 = bitcast i8* %live_601 to i1*
+  store i1 false, i1* %t_813
+  br label %end_812
+end_812:
+  %t_814 = bitcast i8* %live_592 to i1*
+  %t_815 = load i1, i1* %t_814
+  br i1 %t_815, label %then_816, label %end_817
+then_816:
+  call void @hkl_drop_std.list.List__hklc.ast.Diag(i8* %slot_589)
+  %t_818 = bitcast i8* %live_592 to i1*
+  store i1 false, i1* %t_818
+  br label %end_817
+end_817:
+  %t_819 = bitcast i8* %live_572 to i1*
+  %t_820 = load i1, i1* %t_819
+  br i1 %t_820, label %then_821, label %end_822
+then_821:
+  call void @hkl_drop_hklc.packages.PackageGraph(i8* %slot_569)
+  %t_823 = bitcast i8* %live_572 to i1*
+  store i1 false, i1* %t_823
+  br label %end_822
+end_822:
+  %t_824 = bitcast i8* %live_563 to i1*
+  %t_825 = load i1, i1* %t_824
+  br i1 %t_825, label %then_826, label %end_827
+then_826:
+  call void @hkl_drop_hklc.packages.PackageGraph(i8* %slot_560)
+  %t_828 = bitcast i8* %live_563 to i1*
+  store i1 false, i1* %t_828
+  br label %end_827
+end_827:
+  %t_829 = bitcast i8* %live_556 to i1*
+  %t_830 = load i1, i1* %t_829
+  br i1 %t_830, label %then_831, label %end_832
+then_831:
+  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_553)
+  %t_833 = bitcast i8* %live_556 to i1*
+  store i1 false, i1* %t_833
+  br label %end_832
+end_832:
+  %t_834 = bitcast i8* %live_499 to i1*
+  %t_835 = load i1, i1* %t_834
+  br i1 %t_835, label %then_836, label %end_837
+then_836:
+  call void @hkl_drop_std.string.String(i8* %slot_496)
+  %t_838 = bitcast i8* %live_499 to i1*
+  store i1 false, i1* %t_838
+  br label %end_837
+end_837:
+  %t_839 = bitcast i8* %live_490 to i1*
+  %t_840 = load i1, i1* %t_839
+  br i1 %t_840, label %then_841, label %end_842
+then_841:
+  call void @hkl_drop_std.string.String(i8* %slot_487)
+  %t_843 = bitcast i8* %live_490 to i1*
+  store i1 false, i1* %t_843
+  br label %end_842
+end_842:
+  %t_844 = bitcast i8* %live_469 to i1*
+  %t_845 = load i1, i1* %t_844
+  br i1 %t_845, label %then_846, label %end_847
+then_846:
+  call void @hkl_drop_std.string.String(i8* %slot_466)
+  %t_848 = bitcast i8* %live_469 to i1*
+  store i1 false, i1* %t_848
+  br label %end_847
+end_847:
+  %t_849 = bitcast i8* %live_460 to i1*
+  %t_850 = load i1, i1* %t_849
+  br i1 %t_850, label %then_851, label %end_852
+then_851:
+  call void @hkl_drop_std.string.String(i8* %slot_457)
+  %t_853 = bitcast i8* %live_460 to i1*
+  store i1 false, i1* %t_853
+  br label %end_852
+end_852:
+  %t_854 = bitcast i8* %live_378 to i1*
+  %t_855 = load i1, i1* %t_854
+  br i1 %t_855, label %then_856, label %end_857
+then_856:
+  call void @hkl_drop_std.string.String(i8* %slot_375)
+  %t_858 = bitcast i8* %live_378 to i1*
+  store i1 false, i1* %t_858
+  br label %end_857
+end_857:
+  %t_859 = bitcast i8* %live_369 to i1*
+  %t_860 = load i1, i1* %t_859
+  br i1 %t_860, label %then_861, label %end_862
+then_861:
+  call void @hkl_drop_std.string.String(i8* %slot_366)
+  %t_863 = bitcast i8* %live_369 to i1*
+  store i1 false, i1* %t_863
+  br label %end_862
+end_862:
+  %t_864 = bitcast i8* %live_25 to i1*
+  %t_865 = load i1, i1* %t_864
+  br i1 %t_865, label %then_866, label %end_867
+then_866:
+  call void @hkl_drop_std.string.String(i8* %slot_22)
+  %t_868 = bitcast i8* %live_25 to i1*
   store i1 false, i1* %t_868
-  %t_869 = bitcast i8* %slot_863 to %hkl_std.list.List__hklc.ast.Diag*
-  %t_870 = load %hkl_std.list.List__hklc.ast.Diag, %hkl_std.list.List__hklc.ast.Diag* %t_869
-  %t_873 = bitcast i8* %slot_872 to %hkl_std.list.List__hklc.ast.Diag*
-  store %hkl_std.list.List__hklc.ast.Diag %t_870, %hkl_std.list.List__hklc.ast.Diag* %t_873
-  %t_876 = bitcast i8* %live_875 to i1*
-  store i1 true, i1* %t_876
-  %t_877 = call %hkl_std.list.List__hklc.load.Package @hkl_m_std.list.List__hklc.load.Package_new()
-  %t_880 = bitcast i8* %slot_879 to %hkl_std.list.List__hklc.load.Package*
-  store %hkl_std.list.List__hklc.load.Package %t_877, %hkl_std.list.List__hklc.load.Package* %t_880
-  %t_883 = bitcast i8* %live_882 to i1*
-  store i1 true, i1* %t_883
-  %t_884 = bitcast i8* %live_882 to i1*
+  br label %end_867
+end_867:
+  %t_869 = bitcast i8* %live_16 to i1*
+  %t_870 = load i1, i1* %t_869
+  br i1 %t_870, label %then_871, label %end_872
+then_871:
+  call void @hkl_drop_std.string.String(i8* %slot_13)
+  %t_873 = bitcast i8* %live_16 to i1*
+  store i1 false, i1* %t_873
+  br label %end_872
+end_872:
+  ret %hkl_hklc.load.Loaded %t_763
+dead_875:
+  %t_874 = bitcast i8* %live_743 to i1*
+  %t_876 = load i1, i1* %t_874
+  br i1 %t_876, label %then_877, label %end_878
+then_877:
+  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_740)
+  %t_879 = bitcast i8* %live_743 to i1*
+  store i1 false, i1* %t_879
+  br label %end_878
+end_878:
+  %t_880 = bitcast i8* %live_734 to i1*
+  %t_881 = load i1, i1* %t_880
+  br i1 %t_881, label %then_882, label %end_883
+then_882:
+  call void @hkl_drop_std.string.String(i8* %slot_731)
+  %t_884 = bitcast i8* %live_734 to i1*
   store i1 false, i1* %t_884
-  %t_885 = bitcast i8* %slot_879 to %hkl_std.list.List__hklc.load.Package*
-  %t_886 = load %hkl_std.list.List__hklc.load.Package, %hkl_std.list.List__hklc.load.Package* %t_885
-  %t_889 = bitcast i8* %slot_888 to %hkl_std.list.List__hklc.load.Package*
-  store %hkl_std.list.List__hklc.load.Package %t_886, %hkl_std.list.List__hklc.load.Package* %t_889
-  %t_892 = bitcast i8* %live_891 to i1*
-  store i1 true, i1* %t_892
-  %t_893 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_466)
-  %t_896 = bitcast i8* %slot_895 to { i8*, i64 }*
-  store { i8*, i64 } %t_893, { i8*, i64 }* %t_896
-  %t_897 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_895)
-  %t_900 = bitcast i8* %slot_899 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_897, %hkl_std.string.String* %t_900
-  %t_903 = bitcast i8* %live_902 to i1*
-  store i1 true, i1* %t_903
-  %t_904 = bitcast i8* %slot_899 to %hkl_std.string.String*
-  %t_905 = load %hkl_std.string.String, %hkl_std.string.String* %t_904
-  %t_906 = bitcast i8* %live_902 to i1*
-  store i1 false, i1* %t_906
-  %t_907 = call %hkl_hklc.load.Package @hkl_f_hklc.load.open_package(%hkl_std.string.String %t_905, i8* %slot_494)
-  %t_910 = bitcast i8* %slot_909 to %hkl_hklc.load.Package*
-  store %hkl_hklc.load.Package %t_907, %hkl_hklc.load.Package* %t_910
-  %t_913 = bitcast i8* %live_912 to i1*
-  store i1 true, i1* %t_913
-  %t_914 = bitcast i8* %slot_909 to %hkl_hklc.load.Package*
-  %t_915 = load %hkl_hklc.load.Package, %hkl_hklc.load.Package* %t_914
-  %t_916 = bitcast i8* %live_912 to i1*
-  store i1 false, i1* %t_916
-  call void @hkl_m_std.list.List__hklc.load.Package_push(i8* %slot_888, %hkl_hklc.load.Package %t_915)
-  %t_917 = bitcast i8* %live_912 to i1*
-  %t_918 = load i1, i1* %t_917
-  br i1 %t_918, label %then_919, label %end_920
-then_919:
-  call void @hkl_drop_hklc.load.Package(i8* %slot_909)
-  %t_921 = bitcast i8* %live_912 to i1*
-  store i1 false, i1* %t_921
-  br label %end_920
-end_920:
-  %t_922 = bitcast i8* %live_902 to i1*
-  %t_923 = load i1, i1* %t_922
-  br i1 %t_923, label %then_924, label %end_925
-then_924:
-  call void @hkl_drop_std.string.String(i8* %slot_899)
-  %t_926 = bitcast i8* %live_902 to i1*
-  store i1 false, i1* %t_926
-  br label %end_925
-end_925:
-  %t_927 = call %hkl_std.map.Map__std.string.String__int64 @hkl_m_std.map.Map__std.string.String__int64_new()
-  %t_930 = bitcast i8* %slot_929 to %hkl_std.map.Map__std.string.String__int64*
-  store %hkl_std.map.Map__std.string.String__int64 %t_927, %hkl_std.map.Map__std.string.String__int64* %t_930
-  %t_933 = bitcast i8* %live_932 to i1*
-  store i1 true, i1* %t_933
-  %t_934 = bitcast i8* %live_932 to i1*
-  store i1 false, i1* %t_934
-  %t_935 = bitcast i8* %slot_929 to %hkl_std.map.Map__std.string.String__int64*
-  %t_936 = load %hkl_std.map.Map__std.string.String__int64, %hkl_std.map.Map__std.string.String__int64* %t_935
-  %t_939 = bitcast i8* %slot_938 to %hkl_std.map.Map__std.string.String__int64*
-  store %hkl_std.map.Map__std.string.String__int64 %t_936, %hkl_std.map.Map__std.string.String__int64* %t_939
-  %t_942 = bitcast i8* %live_941 to i1*
-  store i1 true, i1* %t_942
-  %t_943 = call %hkl_std.list.List__hklc.link.LinkFile @hkl_m_std.list.List__hklc.link.LinkFile_new()
-  %t_946 = bitcast i8* %slot_945 to %hkl_std.list.List__hklc.link.LinkFile*
-  store %hkl_std.list.List__hklc.link.LinkFile %t_943, %hkl_std.list.List__hklc.link.LinkFile* %t_946
-  %t_949 = bitcast i8* %live_948 to i1*
-  store i1 true, i1* %t_949
-  %t_950 = bitcast i8* %live_948 to i1*
-  store i1 false, i1* %t_950
-  %t_951 = bitcast i8* %slot_945 to %hkl_std.list.List__hklc.link.LinkFile*
-  %t_952 = load %hkl_std.list.List__hklc.link.LinkFile, %hkl_std.list.List__hklc.link.LinkFile* %t_951
-  %t_955 = bitcast i8* %slot_954 to %hkl_std.list.List__hklc.link.LinkFile*
-  store %hkl_std.list.List__hklc.link.LinkFile %t_952, %hkl_std.list.List__hklc.link.LinkFile* %t_955
-  %t_958 = bitcast i8* %live_957 to i1*
-  store i1 true, i1* %t_958
-  %t_959 = call %hkl_std.list.List__std.string.String @hkl_m_std.list.List__std.string.String_new()
-  %t_962 = bitcast i8* %slot_961 to %hkl_std.list.List__std.string.String*
-  store %hkl_std.list.List__std.string.String %t_959, %hkl_std.list.List__std.string.String* %t_962
-  %t_965 = bitcast i8* %live_964 to i1*
-  store i1 true, i1* %t_965
-  %t_966 = bitcast i8* %live_964 to i1*
-  store i1 false, i1* %t_966
-  %t_967 = bitcast i8* %slot_961 to %hkl_std.list.List__std.string.String*
-  %t_968 = load %hkl_std.list.List__std.string.String, %hkl_std.list.List__std.string.String* %t_967
-  %t_971 = bitcast i8* %slot_970 to %hkl_std.list.List__std.string.String*
-  store %hkl_std.list.List__std.string.String %t_968, %hkl_std.list.List__std.string.String* %t_971
-  %t_974 = bitcast i8* %live_973 to i1*
-  store i1 true, i1* %t_974
-  %t_975 = call %hkl_std.list.List__std.list.List__hklc.load.Wanted @hkl_m_std.list.List__std.list.List__hklc.load.Wanted_new()
-  %t_978 = bitcast i8* %slot_977 to %hkl_std.list.List__std.list.List__hklc.load.Wanted*
-  store %hkl_std.list.List__std.list.List__hklc.load.Wanted %t_975, %hkl_std.list.List__std.list.List__hklc.load.Wanted* %t_978
-  %t_981 = bitcast i8* %live_980 to i1*
-  store i1 true, i1* %t_981
-  %t_982 = bitcast i8* %live_980 to i1*
-  store i1 false, i1* %t_982
-  %t_983 = bitcast i8* %slot_977 to %hkl_std.list.List__std.list.List__hklc.load.Wanted*
-  %t_984 = load %hkl_std.list.List__std.list.List__hklc.load.Wanted, %hkl_std.list.List__std.list.List__hklc.load.Wanted* %t_983
-  %t_987 = bitcast i8* %slot_986 to %hkl_std.list.List__std.list.List__hklc.load.Wanted*
-  store %hkl_std.list.List__std.list.List__hklc.load.Wanted %t_984, %hkl_std.list.List__std.list.List__hklc.load.Wanted* %t_987
-  %t_990 = bitcast i8* %live_989 to i1*
-  store i1 true, i1* %t_990
-  %t_991 = call %hkl_std.list.List__hklc.load.Pending @hkl_m_std.list.List__hklc.load.Pending_new()
-  %t_994 = bitcast i8* %slot_993 to %hkl_std.list.List__hklc.load.Pending*
-  store %hkl_std.list.List__hklc.load.Pending %t_991, %hkl_std.list.List__hklc.load.Pending* %t_994
-  %t_997 = bitcast i8* %live_996 to i1*
-  store i1 true, i1* %t_997
-  %t_998 = bitcast i8* %live_996 to i1*
-  store i1 false, i1* %t_998
-  %t_999 = bitcast i8* %slot_993 to %hkl_std.list.List__hklc.load.Pending*
-  %t_1000 = load %hkl_std.list.List__hklc.load.Pending, %hkl_std.list.List__hklc.load.Pending* %t_999
-  %t_1003 = bitcast i8* %slot_1002 to %hkl_std.list.List__hklc.load.Pending*
-  store %hkl_std.list.List__hklc.load.Pending %t_1000, %hkl_std.list.List__hklc.load.Pending* %t_1003
-  %t_1006 = bitcast i8* %live_1005 to i1*
-  store i1 true, i1* %t_1006
-  %t_1009 = bitcast i8* %slot_1008 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([5 x i8]* @.str.77a6bfbafea4aa05 to i8*), i64 4 }, { i8*, i64 }* %t_1009
-  %t_1010 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_1008)
-  %t_1013 = bitcast i8* %slot_1012 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_1010, %hkl_std.string.String* %t_1013
-  %t_1016 = bitcast i8* %live_1015 to i1*
-  store i1 true, i1* %t_1016
-  %t_1017 = bitcast i8* %slot_1012 to %hkl_std.string.String*
-  %t_1018 = load %hkl_std.string.String, %hkl_std.string.String* %t_1017
-  %t_1019 = bitcast i8* %slot_3 to i8**
-  %t_1020 = load i8*, i8** %t_1019
-  %t_1021 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %t_1020)
-  %t_1024 = bitcast i8* %slot_1023 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_1021, %hkl_std.string.String* %t_1024
+  br label %end_883
+end_883:
+  %t_885 = bitcast i8* %live_722 to i1*
+  %t_886 = load i1, i1* %t_885
+  br i1 %t_886, label %then_887, label %end_888
+then_887:
+  call void @hkl_drop_std.string.String(i8* %slot_719)
+  %t_889 = bitcast i8* %live_722 to i1*
+  store i1 false, i1* %t_889
+  br label %end_888
+end_888:
+  %t_890 = bitcast i8* %live_710 to i1*
+  %t_891 = load i1, i1* %t_890
+  br i1 %t_891, label %then_892, label %end_893
+then_892:
+  call void @hkl_drop_hklc.ast.CodeUnits(i8* %slot_707)
+  %t_894 = bitcast i8* %live_710 to i1*
+  store i1 false, i1* %t_894
+  br label %end_893
+end_893:
+  %t_895 = bitcast i8* %live_701 to i1*
+  %t_896 = load i1, i1* %t_895
+  br i1 %t_896, label %then_897, label %end_898
+then_897:
+  call void @hkl_drop_std.string.String(i8* %slot_698)
+  %t_899 = bitcast i8* %live_701 to i1*
+  store i1 false, i1* %t_899
+  br label %end_898
+end_898:
+  %t_900 = bitcast i8* %live_689 to i1*
+  %t_901 = load i1, i1* %t_900
+  br i1 %t_901, label %then_902, label %end_903
+then_902:
+  call void @hkl_drop_hklc.load.Link(i8* %slot_686)
+  %t_904 = bitcast i8* %live_689 to i1*
+  store i1 false, i1* %t_904
+  br label %end_903
+end_903:
+  %t_905 = bitcast i8* %live_677 to i1*
+  %t_906 = load i1, i1* %t_905
+  br i1 %t_906, label %then_907, label %end_908
+then_907:
+  call void @hkl_drop_hklc.ast.Module(i8* %slot_674)
+  %t_909 = bitcast i8* %live_677 to i1*
+  store i1 false, i1* %t_909
+  br label %end_908
+end_908:
+  %t_910 = bitcast i8* %live_667 to i1*
+  %t_911 = load i1, i1* %t_910
+  br i1 %t_911, label %then_912, label %end_913
+then_912:
+  call void @hkl_drop_std.list.List__hklc.ast.Item(i8* %slot_664)
+  %t_914 = bitcast i8* %live_667 to i1*
+  store i1 false, i1* %t_914
+  br label %end_913
+end_913:
+  %t_915 = bitcast i8* %live_658 to i1*
+  %t_916 = load i1, i1* %t_915
+  br i1 %t_916, label %then_917, label %end_918
+then_917:
+  call void @hkl_drop_std.list.List__hklc.load.SourceFile(i8* %slot_655)
+  %t_919 = bitcast i8* %live_658 to i1*
+  store i1 false, i1* %t_919
+  br label %end_918
+end_918:
+  %t_920 = bitcast i8* %live_601 to i1*
+  %t_921 = load i1, i1* %t_920
+  br i1 %t_921, label %then_922, label %end_923
+then_922:
+  call void @hkl_drop_std.list.List__hklc.ast.Diag(i8* %slot_598)
+  %t_924 = bitcast i8* %live_601 to i1*
+  store i1 false, i1* %t_924
+  br label %end_923
+end_923:
+  %t_925 = bitcast i8* %live_592 to i1*
+  %t_926 = load i1, i1* %t_925
+  br i1 %t_926, label %then_927, label %end_928
+then_927:
+  call void @hkl_drop_std.list.List__hklc.ast.Diag(i8* %slot_589)
+  %t_929 = bitcast i8* %live_592 to i1*
+  store i1 false, i1* %t_929
+  br label %end_928
+end_928:
+  br label %end_586
+end_586:
+  %t_930 = call %hkl_std.list.List__hklc.load.SourceFile @hkl_m_std.list.List__hklc.load.SourceFile_new()
+  %t_933 = bitcast i8* %slot_932 to %hkl_std.list.List__hklc.load.SourceFile*
+  store %hkl_std.list.List__hklc.load.SourceFile %t_930, %hkl_std.list.List__hklc.load.SourceFile* %t_933
+  %t_936 = bitcast i8* %live_935 to i1*
+  store i1 true, i1* %t_936
+  %t_937 = bitcast i8* %live_935 to i1*
+  store i1 false, i1* %t_937
+  %t_938 = bitcast i8* %slot_932 to %hkl_std.list.List__hklc.load.SourceFile*
+  %t_939 = load %hkl_std.list.List__hklc.load.SourceFile, %hkl_std.list.List__hklc.load.SourceFile* %t_938
+  %t_942 = bitcast i8* %slot_941 to %hkl_std.list.List__hklc.load.SourceFile*
+  store %hkl_std.list.List__hklc.load.SourceFile %t_939, %hkl_std.list.List__hklc.load.SourceFile* %t_942
+  %t_945 = bitcast i8* %live_944 to i1*
+  store i1 true, i1* %t_945
+  %t_946 = call %hkl_std.list.List__hklc.ast.Diag @hkl_m_std.list.List__hklc.ast.Diag_new()
+  %t_949 = bitcast i8* %slot_948 to %hkl_std.list.List__hklc.ast.Diag*
+  store %hkl_std.list.List__hklc.ast.Diag %t_946, %hkl_std.list.List__hklc.ast.Diag* %t_949
+  %t_952 = bitcast i8* %live_951 to i1*
+  store i1 true, i1* %t_952
+  %t_953 = bitcast i8* %live_951 to i1*
+  store i1 false, i1* %t_953
+  %t_954 = bitcast i8* %slot_948 to %hkl_std.list.List__hklc.ast.Diag*
+  %t_955 = load %hkl_std.list.List__hklc.ast.Diag, %hkl_std.list.List__hklc.ast.Diag* %t_954
+  %t_958 = bitcast i8* %slot_957 to %hkl_std.list.List__hklc.ast.Diag*
+  store %hkl_std.list.List__hklc.ast.Diag %t_955, %hkl_std.list.List__hklc.ast.Diag* %t_958
+  %t_961 = bitcast i8* %live_960 to i1*
+  store i1 true, i1* %t_961
+  %t_962 = call %hkl_std.list.List__hklc.load.Package @hkl_m_std.list.List__hklc.load.Package_new()
+  %t_965 = bitcast i8* %slot_964 to %hkl_std.list.List__hklc.load.Package*
+  store %hkl_std.list.List__hklc.load.Package %t_962, %hkl_std.list.List__hklc.load.Package* %t_965
+  %t_968 = bitcast i8* %live_967 to i1*
+  store i1 true, i1* %t_968
+  %t_969 = bitcast i8* %live_967 to i1*
+  store i1 false, i1* %t_969
+  %t_970 = bitcast i8* %slot_964 to %hkl_std.list.List__hklc.load.Package*
+  %t_971 = load %hkl_std.list.List__hklc.load.Package, %hkl_std.list.List__hklc.load.Package* %t_970
+  %t_974 = bitcast i8* %slot_973 to %hkl_std.list.List__hklc.load.Package*
+  store %hkl_std.list.List__hklc.load.Package %t_971, %hkl_std.list.List__hklc.load.Package* %t_974
+  %t_977 = bitcast i8* %live_976 to i1*
+  store i1 true, i1* %t_977
+  %t_978 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_496)
+  %t_981 = bitcast i8* %slot_980 to { i8*, i64 }*
+  store { i8*, i64 } %t_978, { i8*, i64 }* %t_981
+  %t_982 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_980)
+  %t_985 = bitcast i8* %slot_984 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_982, %hkl_std.string.String* %t_985
+  %t_988 = bitcast i8* %live_987 to i1*
+  store i1 true, i1* %t_988
+  %t_989 = bitcast i8* %slot_984 to %hkl_std.string.String*
+  %t_990 = load %hkl_std.string.String, %hkl_std.string.String* %t_989
+  %t_991 = bitcast i8* %live_987 to i1*
+  store i1 false, i1* %t_991
+  %t_992 = call %hkl_hklc.load.Package @hkl_f_hklc.load.open_package(%hkl_std.string.String %t_990, i8* %slot_569)
+  %t_995 = bitcast i8* %slot_994 to %hkl_hklc.load.Package*
+  store %hkl_hklc.load.Package %t_992, %hkl_hklc.load.Package* %t_995
+  %t_998 = bitcast i8* %live_997 to i1*
+  store i1 true, i1* %t_998
+  %t_999 = bitcast i8* %slot_994 to %hkl_hklc.load.Package*
+  %t_1000 = load %hkl_hklc.load.Package, %hkl_hklc.load.Package* %t_999
+  %t_1001 = bitcast i8* %live_997 to i1*
+  store i1 false, i1* %t_1001
+  call void @hkl_m_std.list.List__hklc.load.Package_push(i8* %slot_973, %hkl_hklc.load.Package %t_1000)
+  %t_1002 = bitcast i8* %live_997 to i1*
+  %t_1003 = load i1, i1* %t_1002
+  br i1 %t_1003, label %then_1004, label %end_1005
+then_1004:
+  call void @hkl_drop_hklc.load.Package(i8* %slot_994)
+  %t_1006 = bitcast i8* %live_997 to i1*
+  store i1 false, i1* %t_1006
+  br label %end_1005
+end_1005:
+  %t_1007 = bitcast i8* %live_987 to i1*
+  %t_1008 = load i1, i1* %t_1007
+  br i1 %t_1008, label %then_1009, label %end_1010
+then_1009:
+  call void @hkl_drop_std.string.String(i8* %slot_984)
+  %t_1011 = bitcast i8* %live_987 to i1*
+  store i1 false, i1* %t_1011
+  br label %end_1010
+end_1010:
+  %t_1012 = call %hkl_std.map.Map__std.string.String__int64 @hkl_m_std.map.Map__std.string.String__int64_new()
+  %t_1015 = bitcast i8* %slot_1014 to %hkl_std.map.Map__std.string.String__int64*
+  store %hkl_std.map.Map__std.string.String__int64 %t_1012, %hkl_std.map.Map__std.string.String__int64* %t_1015
+  %t_1018 = bitcast i8* %live_1017 to i1*
+  store i1 true, i1* %t_1018
+  %t_1019 = bitcast i8* %live_1017 to i1*
+  store i1 false, i1* %t_1019
+  %t_1020 = bitcast i8* %slot_1014 to %hkl_std.map.Map__std.string.String__int64*
+  %t_1021 = load %hkl_std.map.Map__std.string.String__int64, %hkl_std.map.Map__std.string.String__int64* %t_1020
+  %t_1024 = bitcast i8* %slot_1023 to %hkl_std.map.Map__std.string.String__int64*
+  store %hkl_std.map.Map__std.string.String__int64 %t_1021, %hkl_std.map.Map__std.string.String__int64* %t_1024
   %t_1027 = bitcast i8* %live_1026 to i1*
   store i1 true, i1* %t_1027
-  %t_1028 = bitcast i8* %slot_1023 to %hkl_std.string.String*
-  %t_1029 = load %hkl_std.string.String, %hkl_std.string.String* %t_1028
-  %t_1030 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_22)
-  %t_1033 = bitcast i8* %slot_1032 to { i8*, i64 }*
-  store { i8*, i64 } %t_1030, { i8*, i64 }* %t_1033
-  %t_1034 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_1032)
-  %t_1037 = bitcast i8* %slot_1036 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_1034, %hkl_std.string.String* %t_1037
-  %t_1040 = bitcast i8* %live_1039 to i1*
-  store i1 true, i1* %t_1040
-  %t_1041 = bitcast i8* %slot_1036 to %hkl_std.string.String*
-  %t_1042 = load %hkl_std.string.String, %hkl_std.string.String* %t_1041
-  %t_1043 = bitcast i8* %live_1015 to i1*
-  store i1 false, i1* %t_1043
-  %t_1044 = bitcast i8* %live_1026 to i1*
-  store i1 false, i1* %t_1044
-  %t_1045 = bitcast i8* %live_1039 to i1*
-  store i1 false, i1* %t_1045
-  %t_1046 = insertvalue %hkl_hklc.load.Pending zeroinitializer, %hkl_std.string.String %t_1018, 0
-  %t_1047 = insertvalue %hkl_hklc.load.Pending %t_1046, %hkl_std.string.String %t_1029, 1
-  %t_1048 = insertvalue %hkl_hklc.load.Pending %t_1047, %hkl_std.string.String %t_1042, 2
-  %t_1049 = insertvalue %hkl_hklc.load.Pending %t_1048, i1 false, 3
-  %t_1050 = insertvalue %hkl_hklc.load.Pending %t_1049, i64 0, 4
-  call void @hkl_m_std.list.List__hklc.load.Pending_push(i8* %slot_1002, %hkl_hklc.load.Pending %t_1050)
-  %t_1051 = bitcast i8* %live_1039 to i1*
-  %t_1052 = load i1, i1* %t_1051
-  br i1 %t_1052, label %then_1053, label %end_1054
-then_1053:
-  call void @hkl_drop_std.string.String(i8* %slot_1036)
-  %t_1055 = bitcast i8* %live_1039 to i1*
-  store i1 false, i1* %t_1055
-  br label %end_1054
-end_1054:
-  %t_1056 = bitcast i8* %live_1026 to i1*
-  %t_1057 = load i1, i1* %t_1056
-  br i1 %t_1057, label %then_1058, label %end_1059
-then_1058:
-  call void @hkl_drop_std.string.String(i8* %slot_1023)
-  %t_1060 = bitcast i8* %live_1026 to i1*
-  store i1 false, i1* %t_1060
-  br label %end_1059
-end_1059:
-  %t_1061 = bitcast i8* %live_1015 to i1*
-  %t_1062 = load i1, i1* %t_1061
-  br i1 %t_1062, label %then_1063, label %end_1064
-then_1063:
-  call void @hkl_drop_std.string.String(i8* %slot_1012)
-  %t_1065 = bitcast i8* %live_1015 to i1*
-  store i1 false, i1* %t_1065
-  br label %end_1064
-end_1064:
-  %t_1068 = bitcast i8* %slot_1067 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([8 x i8]* @.str.9b7a09e55861c007 to i8*), i64 7 }, { i8*, i64 }* %t_1068
-  %t_1071 = bitcast i8* %slot_1070 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([8 x i8]* @.str.9b7a09e55861c007 to i8*), i64 7 }, { i8*, i64 }* %t_1071
-  %t_1072 = call %hkl_hklc.load.Pending @hkl_f_hklc.load.std_pending(i8* %slot_1067, i8* %slot_1070)
-  %t_1075 = bitcast i8* %slot_1074 to %hkl_hklc.load.Pending*
-  store %hkl_hklc.load.Pending %t_1072, %hkl_hklc.load.Pending* %t_1075
-  %t_1078 = bitcast i8* %live_1077 to i1*
-  store i1 true, i1* %t_1078
-  %t_1079 = bitcast i8* %slot_1074 to %hkl_hklc.load.Pending*
-  %t_1080 = load %hkl_hklc.load.Pending, %hkl_hklc.load.Pending* %t_1079
-  %t_1081 = bitcast i8* %live_1077 to i1*
-  store i1 false, i1* %t_1081
-  call void @hkl_m_std.list.List__hklc.load.Pending_push(i8* %slot_1002, %hkl_hklc.load.Pending %t_1080)
-  %t_1082 = bitcast i8* %live_1077 to i1*
-  %t_1083 = load i1, i1* %t_1082
-  br i1 %t_1083, label %then_1084, label %end_1085
-then_1084:
-  call void @hkl_drop_hklc.load.Pending(i8* %slot_1074)
-  %t_1086 = bitcast i8* %live_1077 to i1*
-  store i1 false, i1* %t_1086
-  br label %end_1085
-end_1085:
-  %t_1089 = bitcast i8* %slot_1088 to i64*
-  store i64 0, i64* %t_1089
-  %t_1090 = call %hkl_std.list.List__hklc.load.Pending @hkl_m_std.list.List__hklc.load.Pending_new()
-  %t_1093 = bitcast i8* %slot_1092 to %hkl_std.list.List__hklc.load.Pending*
-  store %hkl_std.list.List__hklc.load.Pending %t_1090, %hkl_std.list.List__hklc.load.Pending* %t_1093
-  %t_1096 = bitcast i8* %live_1095 to i1*
-  store i1 true, i1* %t_1096
-  %t_1097 = bitcast i8* %live_1095 to i1*
-  store i1 false, i1* %t_1097
-  %t_1098 = bitcast i8* %slot_1092 to %hkl_std.list.List__hklc.load.Pending*
-  %t_1099 = load %hkl_std.list.List__hklc.load.Pending, %hkl_std.list.List__hklc.load.Pending* %t_1098
-  %t_1102 = bitcast i8* %slot_1101 to %hkl_std.list.List__hklc.load.Pending*
-  store %hkl_std.list.List__hklc.load.Pending %t_1099, %hkl_std.list.List__hklc.load.Pending* %t_1102
-  %t_1105 = bitcast i8* %live_1104 to i1*
-  store i1 true, i1* %t_1105
-  br label %while_1106
-while_1106:
-  %t_1110 = call i64 @hkl_m_std.list.List__hklc.load.Pending_len(i8* %slot_1002)
+  %t_1028 = call %hkl_std.list.List__hklc.link.LinkFile @hkl_m_std.list.List__hklc.link.LinkFile_new()
+  %t_1031 = bitcast i8* %slot_1030 to %hkl_std.list.List__hklc.link.LinkFile*
+  store %hkl_std.list.List__hklc.link.LinkFile %t_1028, %hkl_std.list.List__hklc.link.LinkFile* %t_1031
+  %t_1034 = bitcast i8* %live_1033 to i1*
+  store i1 true, i1* %t_1034
+  %t_1035 = bitcast i8* %live_1033 to i1*
+  store i1 false, i1* %t_1035
+  %t_1036 = bitcast i8* %slot_1030 to %hkl_std.list.List__hklc.link.LinkFile*
+  %t_1037 = load %hkl_std.list.List__hklc.link.LinkFile, %hkl_std.list.List__hklc.link.LinkFile* %t_1036
+  %t_1040 = bitcast i8* %slot_1039 to %hkl_std.list.List__hklc.link.LinkFile*
+  store %hkl_std.list.List__hklc.link.LinkFile %t_1037, %hkl_std.list.List__hklc.link.LinkFile* %t_1040
+  %t_1043 = bitcast i8* %live_1042 to i1*
+  store i1 true, i1* %t_1043
+  %t_1044 = call %hkl_std.list.List__std.string.String @hkl_m_std.list.List__std.string.String_new()
+  %t_1047 = bitcast i8* %slot_1046 to %hkl_std.list.List__std.string.String*
+  store %hkl_std.list.List__std.string.String %t_1044, %hkl_std.list.List__std.string.String* %t_1047
+  %t_1050 = bitcast i8* %live_1049 to i1*
+  store i1 true, i1* %t_1050
+  %t_1051 = bitcast i8* %live_1049 to i1*
+  store i1 false, i1* %t_1051
+  %t_1052 = bitcast i8* %slot_1046 to %hkl_std.list.List__std.string.String*
+  %t_1053 = load %hkl_std.list.List__std.string.String, %hkl_std.list.List__std.string.String* %t_1052
+  %t_1056 = bitcast i8* %slot_1055 to %hkl_std.list.List__std.string.String*
+  store %hkl_std.list.List__std.string.String %t_1053, %hkl_std.list.List__std.string.String* %t_1056
+  %t_1059 = bitcast i8* %live_1058 to i1*
+  store i1 true, i1* %t_1059
+  %t_1060 = call %hkl_std.list.List__std.list.List__hklc.load.Wanted @hkl_m_std.list.List__std.list.List__hklc.load.Wanted_new()
+  %t_1063 = bitcast i8* %slot_1062 to %hkl_std.list.List__std.list.List__hklc.load.Wanted*
+  store %hkl_std.list.List__std.list.List__hklc.load.Wanted %t_1060, %hkl_std.list.List__std.list.List__hklc.load.Wanted* %t_1063
+  %t_1066 = bitcast i8* %live_1065 to i1*
+  store i1 true, i1* %t_1066
+  %t_1067 = bitcast i8* %live_1065 to i1*
+  store i1 false, i1* %t_1067
+  %t_1068 = bitcast i8* %slot_1062 to %hkl_std.list.List__std.list.List__hklc.load.Wanted*
+  %t_1069 = load %hkl_std.list.List__std.list.List__hklc.load.Wanted, %hkl_std.list.List__std.list.List__hklc.load.Wanted* %t_1068
+  %t_1072 = bitcast i8* %slot_1071 to %hkl_std.list.List__std.list.List__hklc.load.Wanted*
+  store %hkl_std.list.List__std.list.List__hklc.load.Wanted %t_1069, %hkl_std.list.List__std.list.List__hklc.load.Wanted* %t_1072
+  %t_1075 = bitcast i8* %live_1074 to i1*
+  store i1 true, i1* %t_1075
+  %t_1076 = call %hkl_std.list.List__hklc.load.Pending @hkl_m_std.list.List__hklc.load.Pending_new()
+  %t_1079 = bitcast i8* %slot_1078 to %hkl_std.list.List__hklc.load.Pending*
+  store %hkl_std.list.List__hklc.load.Pending %t_1076, %hkl_std.list.List__hklc.load.Pending* %t_1079
+  %t_1082 = bitcast i8* %live_1081 to i1*
+  store i1 true, i1* %t_1082
+  %t_1083 = bitcast i8* %live_1081 to i1*
+  store i1 false, i1* %t_1083
+  %t_1084 = bitcast i8* %slot_1078 to %hkl_std.list.List__hklc.load.Pending*
+  %t_1085 = load %hkl_std.list.List__hklc.load.Pending, %hkl_std.list.List__hklc.load.Pending* %t_1084
+  %t_1088 = bitcast i8* %slot_1087 to %hkl_std.list.List__hklc.load.Pending*
+  store %hkl_std.list.List__hklc.load.Pending %t_1085, %hkl_std.list.List__hklc.load.Pending* %t_1088
+  %t_1091 = bitcast i8* %live_1090 to i1*
+  store i1 true, i1* %t_1091
+  %t_1094 = bitcast i8* %slot_1093 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([5 x i8]* @.str.77a6bfbafea4aa05 to i8*), i64 4 }, { i8*, i64 }* %t_1094
+  %t_1095 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_1093)
+  %t_1098 = bitcast i8* %slot_1097 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_1095, %hkl_std.string.String* %t_1098
+  %t_1101 = bitcast i8* %live_1100 to i1*
+  store i1 true, i1* %t_1101
+  %t_1102 = bitcast i8* %live_1100 to i1*
+  store i1 false, i1* %t_1102
+  %t_1103 = bitcast i8* %slot_1097 to %hkl_std.string.String*
+  %t_1104 = load %hkl_std.string.String, %hkl_std.string.String* %t_1103
+  %t_1107 = bitcast i8* %slot_1106 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_1104, %hkl_std.string.String* %t_1107
+  %t_1110 = bitcast i8* %live_1109 to i1*
+  store i1 true, i1* %t_1110
   %t_1113 = bitcast i8* %slot_1112 to i64*
-  store i64 %t_1110, i64* %t_1113
-  %t_1114 = bitcast i8* %slot_1112 to i64*
-  %t_1115 = load i64, i64* %t_1114
-  %t_1116 = icmp sgt i64 %t_1115, 0
-  br i1 %t_1116, label %body_1107, label %leave_1108
-leave_1108:
-  br label %end_1109
-body_1107:
-  %t_1117 = call %hkl_hklc.load.Pending @hkl_m_std.list.List__hklc.load.Pending_remove(i8* %slot_1002, i64 0)
-  %t_1120 = bitcast i8* %slot_1119 to %hkl_hklc.load.Pending*
-  store %hkl_hklc.load.Pending %t_1117, %hkl_hklc.load.Pending* %t_1120
-  %t_1123 = bitcast i8* %live_1122 to i1*
-  store i1 true, i1* %t_1123
-  %t_1124 = bitcast i8* %live_1122 to i1*
-  store i1 false, i1* %t_1124
-  %t_1125 = bitcast i8* %slot_1119 to %hkl_hklc.load.Pending*
-  %t_1126 = load %hkl_hklc.load.Pending, %hkl_hklc.load.Pending* %t_1125
-  %t_1129 = bitcast i8* %slot_1128 to %hkl_hklc.load.Pending*
-  store %hkl_hklc.load.Pending %t_1126, %hkl_hklc.load.Pending* %t_1129
-  %t_1132 = bitcast i8* %live_1131 to i1*
-  store i1 true, i1* %t_1132
-  %t_1133 = bitcast i8* %slot_1128 to %hkl_hklc.load.Pending*
-  %t_1134 = getelementptr %hkl_hklc.load.Pending, %hkl_hklc.load.Pending* %t_1133, i32 0, i32 0
-  %t_1135 = bitcast %hkl_std.string.String* %t_1134 to i8*
-  %t_1136 = call i1 @hkl_m_std.map.Map__std.string.String__int64_contains(i8* %slot_938, i8* %t_1135)
-  %t_1139 = bitcast i8* %slot_1138 to i1*
-  store i1 %t_1136, i1* %t_1139
-  %t_1140 = bitcast i8* %slot_1138 to i1*
-  %t_1141 = load i1, i1* %t_1140
-  br i1 %t_1141, label %then_1142, label %end_1144
-then_1142:
-  %t_1145 = bitcast i8* %live_1131 to i1*
-  %t_1146 = load i1, i1* %t_1145
-  br i1 %t_1146, label %then_1147, label %end_1148
-then_1147:
-  call void @hkl_drop_hklc.load.Pending(i8* %slot_1128)
-  %t_1149 = bitcast i8* %live_1131 to i1*
-  store i1 false, i1* %t_1149
-  br label %end_1148
-end_1148:
-  %t_1150 = bitcast i8* %live_1122 to i1*
-  %t_1151 = load i1, i1* %t_1150
-  br i1 %t_1151, label %then_1152, label %end_1153
-then_1152:
-  call void @hkl_drop_hklc.load.Pending(i8* %slot_1119)
-  %t_1154 = bitcast i8* %live_1122 to i1*
-  store i1 false, i1* %t_1154
-  br label %end_1153
-end_1153:
-  br label %while_1106
-end_1144:
-  %t_1157 = bitcast i8* %slot_1156 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_1157
-  %t_1158 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_1156)
-  %t_1161 = bitcast i8* %slot_1160 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_1158, %hkl_std.string.String* %t_1161
-  %t_1164 = bitcast i8* %live_1163 to i1*
-  store i1 true, i1* %t_1164
-  %t_1165 = bitcast i8* %live_1163 to i1*
-  store i1 false, i1* %t_1165
-  %t_1166 = bitcast i8* %slot_1160 to %hkl_std.string.String*
-  %t_1167 = load %hkl_std.string.String, %hkl_std.string.String* %t_1166
-  %t_1170 = bitcast i8* %slot_1169 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_1167, %hkl_std.string.String* %t_1170
-  %t_1173 = bitcast i8* %live_1172 to i1*
-  store i1 true, i1* %t_1173
-  %t_1174 = bitcast i8* %slot_1128 to %hkl_hklc.load.Pending*
-  %t_1175 = getelementptr %hkl_hklc.load.Pending, %hkl_hklc.load.Pending* %t_1174, i32 0, i32 3
-  %t_1176 = bitcast i1* %t_1175 to i8*
-  %t_1177 = bitcast i8* %t_1176 to i1*
-  %t_1178 = load i1, i1* %t_1177
-  br i1 %t_1178, label %then_1179, label %else_1180
-then_1179:
-  %t_1182 = bitcast i8* %slot_1128 to %hkl_hklc.load.Pending*
-  %t_1183 = getelementptr %hkl_hklc.load.Pending, %hkl_hklc.load.Pending* %t_1182, i32 0, i32 2
-  %t_1184 = bitcast %hkl_std.string.String* %t_1183 to i8*
-  %t_1185 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_1184)
-  %t_1188 = bitcast i8* %slot_1187 to { i8*, i64 }*
-  store { i8*, i64 } %t_1185, { i8*, i64 }* %t_1188
-  %t_1189 = call { i8*, i64 } @hkl_f_hklc.stdlib.std_text(i8* %slot_1187)
-  %t_1192 = bitcast i8* %slot_1191 to { i8*, i64 }*
-  store { i8*, i64 } %t_1189, { i8*, i64 }* %t_1192
-  call void @hkl_m_std.string.String_push_str(i8* %slot_1169, i8* %slot_1191)
-  br label %end_1181
-else_1180:
-  %t_1193 = bitcast i8* %slot_1128 to %hkl_hklc.load.Pending*
-  %t_1194 = getelementptr %hkl_hklc.load.Pending, %hkl_hklc.load.Pending* %t_1193, i32 0, i32 2
-  %t_1195 = bitcast %hkl_std.string.String* %t_1194 to i8*
-  %t_1196 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_1195)
-  %t_1199 = bitcast i8* %slot_1198 to { i8*, i64 }*
-  store { i8*, i64 } %t_1196, { i8*, i64 }* %t_1199
-  %t_1200 = call i1 @hkl_f_hklc.load.read_into(i8* %slot_1198, i8* %slot_1169)
-  %t_1203 = bitcast i8* %slot_1202 to i1*
-  store i1 %t_1200, i1* %t_1203
-  %t_1204 = bitcast i8* %slot_1202 to i1*
-  %t_1205 = load i1, i1* %t_1204
-  %t_1206 = xor i1 %t_1205, true
-  br i1 %t_1206, label %then_1207, label %end_1209
-then_1207:
-  %t_1210 = bitcast i8* %slot_1128 to %hkl_hklc.load.Pending*
-  %t_1211 = getelementptr %hkl_hklc.load.Pending, %hkl_hklc.load.Pending* %t_1210, i32 0, i32 2
-  %t_1212 = bitcast %hkl_std.string.String* %t_1211 to i8*
-  %t_1213 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_1212)
-  %t_1216 = bitcast i8* %slot_1215 to { i8*, i64 }*
-  store { i8*, i64 } %t_1213, { i8*, i64 }* %t_1216
-  %t_1217 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_1215)
-  %t_1220 = bitcast i8* %slot_1219 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_1217, %hkl_std.string.String* %t_1220
-  %t_1223 = bitcast i8* %live_1222 to i1*
-  store i1 true, i1* %t_1223
-  %t_1224 = bitcast i8* %live_1222 to i1*
-  store i1 false, i1* %t_1224
-  %t_1225 = bitcast i8* %slot_1219 to %hkl_std.string.String*
-  %t_1226 = load %hkl_std.string.String, %hkl_std.string.String* %t_1225
-  %t_1229 = bitcast i8* %slot_1228 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_1226, %hkl_std.string.String* %t_1229
-  %t_1232 = bitcast i8* %live_1231 to i1*
-  store i1 true, i1* %t_1232
-  %t_1237 = bitcast i8* %slot_1236 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_1237
-  %t_1238 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_1236)
-  %t_1241 = bitcast i8* %slot_1240 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_1238, %hkl_std.string.String* %t_1241
-  %t_1244 = bitcast i8* %live_1243 to i1*
-  store i1 true, i1* %t_1244
-  %t_1245 = bitcast i8* %live_1243 to i1*
-  store i1 false, i1* %t_1245
-  %t_1246 = bitcast i8* %slot_1240 to %hkl_std.string.String*
-  %t_1247 = load %hkl_std.string.String, %hkl_std.string.String* %t_1246
-  %t_1250 = bitcast i8* %slot_1249 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_1247, %hkl_std.string.String* %t_1250
-  %t_1253 = bitcast i8* %live_1252 to i1*
-  store i1 true, i1* %t_1253
-  %t_1256 = bitcast i8* %slot_1255 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([14 x i8]* @.str.90502cd7612bea07 to i8*), i64 13 }, { i8*, i64 }* %t_1256
-  call void @hkl_m_std.string.String_push_str(i8* %slot_1249, i8* %slot_1255)
-  call void @hkl_m_std.string.String_show(i8* %slot_1228, i8* %slot_1249)
-  %t_1259 = bitcast i8* %slot_1258 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([2 x i8]* @.str.2224a83b9e008033 to i8*), i64 1 }, { i8*, i64 }* %t_1259
-  call void @hkl_m_std.string.String_push_str(i8* %slot_1249, i8* %slot_1258)
-  %t_1260 = bitcast i8* %slot_1249 to %hkl_std.string.String*
-  %t_1261 = load %hkl_std.string.String, %hkl_std.string.String* %t_1260
-  %t_1262 = bitcast i8* %slot_1234 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_1261, %hkl_std.string.String* %t_1262
-  %t_1263 = bitcast i8* %live_1252 to i1*
-  store i1 false, i1* %t_1263
-  %t_1264 = bitcast i8* %live_1252 to i1*
-  %t_1265 = load i1, i1* %t_1264
-  br i1 %t_1265, label %then_1266, label %end_1267
-then_1266:
-  call void @hkl_drop_std.string.String(i8* %slot_1249)
-  %t_1268 = bitcast i8* %live_1252 to i1*
-  store i1 false, i1* %t_1268
-  br label %end_1267
-end_1267:
-  %t_1269 = bitcast i8* %live_1243 to i1*
-  %t_1270 = load i1, i1* %t_1269
-  br i1 %t_1270, label %then_1271, label %end_1272
-then_1271:
-  call void @hkl_drop_std.string.String(i8* %slot_1240)
-  %t_1273 = bitcast i8* %live_1243 to i1*
-  store i1 false, i1* %t_1273
-  br label %end_1272
-end_1272:
-  %t_1276 = bitcast i8* %live_1275 to i1*
-  store i1 true, i1* %t_1276
-  %t_1277 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_1234)
-  %t_1280 = bitcast i8* %slot_1279 to { i8*, i64 }*
-  store { i8*, i64 } %t_1277, { i8*, i64 }* %t_1280
-  %t_1281 = insertvalue %hkl_hklc.token.Span zeroinitializer, i64 0, 0
-  %t_1282 = insertvalue %hkl_hklc.token.Span %t_1281, i64 0, 1
-  %t_1283 = call %hkl_hklc.ast.Diag @hkl_f_hklc.ast.problem(i8* %slot_1279, %hkl_hklc.token.Span %t_1282)
-  %t_1286 = bitcast i8* %slot_1285 to %hkl_hklc.ast.Diag*
-  store %hkl_hklc.ast.Diag %t_1283, %hkl_hklc.ast.Diag* %t_1286
-  %t_1289 = bitcast i8* %live_1288 to i1*
-  store i1 true, i1* %t_1289
-  %t_1290 = bitcast i8* %slot_1285 to %hkl_hklc.ast.Diag*
-  %t_1291 = load %hkl_hklc.ast.Diag, %hkl_hklc.ast.Diag* %t_1290
-  %t_1292 = bitcast i8* %live_1288 to i1*
-  store i1 false, i1* %t_1292
-  call void @hkl_m_std.list.List__hklc.ast.Diag_push(i8* %slot_872, %hkl_hklc.ast.Diag %t_1291)
-  %t_1293 = bitcast i8* %live_1288 to i1*
-  %t_1294 = load i1, i1* %t_1293
-  br i1 %t_1294, label %then_1295, label %end_1296
-then_1295:
-  call void @hkl_drop_hklc.ast.Diag(i8* %slot_1285)
-  %t_1297 = bitcast i8* %live_1288 to i1*
-  store i1 false, i1* %t_1297
-  br label %end_1296
-end_1296:
-  %t_1298 = bitcast i8* %live_1275 to i1*
-  %t_1299 = load i1, i1* %t_1298
-  br i1 %t_1299, label %then_1300, label %end_1301
-then_1300:
-  call void @hkl_drop_std.string.String(i8* %slot_1234)
-  %t_1302 = bitcast i8* %live_1275 to i1*
-  store i1 false, i1* %t_1302
-  br label %end_1301
-end_1301:
-  %t_1303 = bitcast i8* %live_1231 to i1*
-  %t_1304 = load i1, i1* %t_1303
-  br i1 %t_1304, label %then_1305, label %end_1306
-then_1305:
-  call void @hkl_drop_std.string.String(i8* %slot_1228)
-  %t_1307 = bitcast i8* %live_1231 to i1*
-  store i1 false, i1* %t_1307
-  br label %end_1306
-end_1306:
-  %t_1308 = bitcast i8* %live_1222 to i1*
-  %t_1309 = load i1, i1* %t_1308
-  br i1 %t_1309, label %then_1310, label %end_1311
-then_1310:
-  call void @hkl_drop_std.string.String(i8* %slot_1219)
-  %t_1312 = bitcast i8* %live_1222 to i1*
-  store i1 false, i1* %t_1312
-  br label %end_1311
-end_1311:
-  %t_1313 = bitcast i8* %live_1172 to i1*
-  %t_1314 = load i1, i1* %t_1313
-  br i1 %t_1314, label %then_1315, label %end_1316
-then_1315:
-  call void @hkl_drop_std.string.String(i8* %slot_1169)
-  %t_1317 = bitcast i8* %live_1172 to i1*
-  store i1 false, i1* %t_1317
-  br label %end_1316
-end_1316:
-  %t_1318 = bitcast i8* %live_1163 to i1*
-  %t_1319 = load i1, i1* %t_1318
-  br i1 %t_1319, label %then_1320, label %end_1321
-then_1320:
-  call void @hkl_drop_std.string.String(i8* %slot_1160)
-  %t_1322 = bitcast i8* %live_1163 to i1*
-  store i1 false, i1* %t_1322
-  br label %end_1321
-end_1321:
-  %t_1323 = bitcast i8* %live_1131 to i1*
-  %t_1324 = load i1, i1* %t_1323
-  br i1 %t_1324, label %then_1325, label %end_1326
-then_1325:
-  call void @hkl_drop_hklc.load.Pending(i8* %slot_1128)
-  %t_1327 = bitcast i8* %live_1131 to i1*
-  store i1 false, i1* %t_1327
-  br label %end_1326
-end_1326:
-  %t_1328 = bitcast i8* %live_1122 to i1*
-  %t_1329 = load i1, i1* %t_1328
-  br i1 %t_1329, label %then_1330, label %end_1331
-then_1330:
-  call void @hkl_drop_hklc.load.Pending(i8* %slot_1119)
-  %t_1332 = bitcast i8* %live_1122 to i1*
-  store i1 false, i1* %t_1332
-  br label %end_1331
-end_1331:
-  br label %while_1106
-dead_1334:
-  %t_1333 = bitcast i8* %live_1231 to i1*
-  %t_1335 = load i1, i1* %t_1333
-  br i1 %t_1335, label %then_1336, label %end_1337
-then_1336:
-  call void @hkl_drop_std.string.String(i8* %slot_1228)
-  %t_1338 = bitcast i8* %live_1231 to i1*
-  store i1 false, i1* %t_1338
-  br label %end_1337
-end_1337:
-  %t_1339 = bitcast i8* %live_1222 to i1*
-  %t_1340 = load i1, i1* %t_1339
-  br i1 %t_1340, label %then_1341, label %end_1342
-then_1341:
-  call void @hkl_drop_std.string.String(i8* %slot_1219)
-  %t_1343 = bitcast i8* %live_1222 to i1*
-  store i1 false, i1* %t_1343
-  br label %end_1342
-end_1342:
-  br label %end_1209
-end_1209:
-  br label %end_1181
-end_1181:
-  %t_1344 = bitcast i8* %slot_1128 to %hkl_hklc.load.Pending*
-  %t_1345 = getelementptr %hkl_hklc.load.Pending, %hkl_hklc.load.Pending* %t_1344, i32 0, i32 0
-  %t_1346 = bitcast %hkl_std.string.String* %t_1345 to i8*
-  %t_1349 = bitcast i8* %slot_1348 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([5 x i8]* @.str.77a6bfbafea4aa05 to i8*), i64 4 }, { i8*, i64 }* %t_1349
-  %t_1350 = call i1 @hkl_m_std.string.String_equals(i8* %t_1346, i8* %slot_1348)
-  %t_1353 = bitcast i8* %slot_1352 to i1*
-  store i1 %t_1350, i1* %t_1353
-  %t_1354 = bitcast i8* %slot_1352 to i1*
-  %t_1355 = load i1, i1* %t_1354
-  br i1 %t_1355, label %then_1356, label %end_1358
-then_1356:
-  %t_1359 = bitcast i8* %slot_7 to i8**
-  %t_1360 = load i8*, i8** %t_1359
-  call void @hkl_m_std.string.String_push_str(i8* %slot_1169, i8* %t_1360)
-  br label %end_1358
-end_1358:
-  %t_1361 = bitcast i8* %slot_1088 to i64*
-  %t_1362 = load i64, i64* %t_1361
-  %t_1365 = bitcast i8* %slot_1364 to i64*
-  store i64 %t_1362, i64* %t_1365
-  %t_1366 = bitcast i8* %slot_1364 to i64*
-  %t_1367 = load i64, i64* %t_1366
-  %t_1368 = call i64 @hkl_m_std.string.String_len(i8* %slot_1169)
-  %t_1371 = bitcast i8* %slot_1370 to i64*
-  store i64 %t_1368, i64* %t_1371
-  %t_1372 = bitcast i8* %slot_1370 to i64*
-  %t_1373 = load i64, i64* %t_1372
-  %t_1374 = call i64 @hkl_add_int64(i64 %t_1367, i64 %t_1373)
-  %t_1375 = call i64 @hkl_add_int64(i64 %t_1374, i64 1)
-  %t_1376 = bitcast i8* %slot_1088 to i64*
-  store i64 %t_1375, i64* %t_1376
-  %t_1377 = call %hkl_std.list.List__hklc.ast.Item @hkl_m_std.list.List__hklc.ast.Item_new()
-  %t_1380 = bitcast i8* %slot_1379 to %hkl_std.list.List__hklc.ast.Item*
-  store %hkl_std.list.List__hklc.ast.Item %t_1377, %hkl_std.list.List__hklc.ast.Item* %t_1380
+  store i64 0, i64* %t_1113
+  %t_1114 = bitcast i8* %slot_479 to i1*
+  %t_1115 = load i1, i1* %t_1114
+  br i1 %t_1115, label %then_1116, label %end_1118
+then_1116:
+  %t_1119 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_22)
+  %t_1122 = bitcast i8* %slot_1121 to { i8*, i64 }*
+  store { i8*, i64 } %t_1119, { i8*, i64 }* %t_1122
+  %t_1123 = call %hkl_std.string.String @hkl_f_hklc.load.std_key(i8* %slot_1121)
+  %t_1126 = bitcast i8* %slot_1125 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_1123, %hkl_std.string.String* %t_1126
+  %t_1129 = bitcast i8* %live_1128 to i1*
+  store i1 true, i1* %t_1129
+  %t_1130 = bitcast i8* %live_1128 to i1*
+  store i1 false, i1* %t_1130
+  %t_1131 = bitcast i8* %slot_1125 to %hkl_std.string.String*
+  %t_1132 = load %hkl_std.string.String, %hkl_std.string.String* %t_1131
+  %t_1135 = bitcast i8* %slot_1134 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_1132, %hkl_std.string.String* %t_1135
+  %t_1138 = bitcast i8* %live_1137 to i1*
+  store i1 true, i1* %t_1138
+  %t_1139 = bitcast i8* %slot_1134 to %hkl_std.string.String*
+  %t_1140 = load %hkl_std.string.String, %hkl_std.string.String* %t_1139
+  %t_1141 = bitcast i8* %live_1137 to i1*
+  store i1 false, i1* %t_1141
+  %t_1142 = bitcast i8* %live_1109 to i1*
+  %t_1143 = load i1, i1* %t_1142
+  br i1 %t_1143, label %then_1144, label %end_1145
+then_1144:
+  call void @hkl_drop_std.string.String(i8* %slot_1106)
+  br label %end_1145
+end_1145:
+  %t_1146 = bitcast i8* %slot_1106 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_1140, %hkl_std.string.String* %t_1146
+  %t_1147 = bitcast i8* %live_1109 to i1*
+  store i1 true, i1* %t_1147
+  %t_1148 = bitcast i8* %live_1137 to i1*
+  %t_1149 = load i1, i1* %t_1148
+  br i1 %t_1149, label %then_1150, label %end_1151
+then_1150:
+  call void @hkl_drop_std.string.String(i8* %slot_1134)
+  %t_1152 = bitcast i8* %live_1137 to i1*
+  store i1 false, i1* %t_1152
+  br label %end_1151
+end_1151:
+  %t_1153 = bitcast i8* %live_1128 to i1*
+  %t_1154 = load i1, i1* %t_1153
+  br i1 %t_1154, label %then_1155, label %end_1156
+then_1155:
+  call void @hkl_drop_std.string.String(i8* %slot_1125)
+  %t_1157 = bitcast i8* %live_1128 to i1*
+  store i1 false, i1* %t_1157
+  br label %end_1156
+end_1156:
+  %t_1158 = sub i64 0, 1
+  %t_1159 = bitcast i8* %slot_1112 to i64*
+  store i64 %t_1158, i64* %t_1159
+  br label %end_1118
+end_1118:
+  %t_1160 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_1106)
+  %t_1163 = bitcast i8* %slot_1162 to { i8*, i64 }*
+  store { i8*, i64 } %t_1160, { i8*, i64 }* %t_1163
+  %t_1164 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_1162)
+  %t_1167 = bitcast i8* %slot_1166 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_1164, %hkl_std.string.String* %t_1167
+  %t_1170 = bitcast i8* %live_1169 to i1*
+  store i1 true, i1* %t_1170
+  %t_1171 = bitcast i8* %slot_1166 to %hkl_std.string.String*
+  %t_1172 = load %hkl_std.string.String, %hkl_std.string.String* %t_1171
+  %t_1173 = bitcast i8* %slot_3 to i8**
+  %t_1174 = load i8*, i8** %t_1173
+  %t_1175 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %t_1174)
+  %t_1178 = bitcast i8* %slot_1177 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_1175, %hkl_std.string.String* %t_1178
+  %t_1181 = bitcast i8* %live_1180 to i1*
+  store i1 true, i1* %t_1181
+  %t_1182 = bitcast i8* %slot_1177 to %hkl_std.string.String*
+  %t_1183 = load %hkl_std.string.String, %hkl_std.string.String* %t_1182
+  %t_1184 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_22)
+  %t_1187 = bitcast i8* %slot_1186 to { i8*, i64 }*
+  store { i8*, i64 } %t_1184, { i8*, i64 }* %t_1187
+  %t_1188 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_1186)
+  %t_1191 = bitcast i8* %slot_1190 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_1188, %hkl_std.string.String* %t_1191
+  %t_1194 = bitcast i8* %live_1193 to i1*
+  store i1 true, i1* %t_1194
+  %t_1195 = bitcast i8* %slot_1190 to %hkl_std.string.String*
+  %t_1196 = load %hkl_std.string.String, %hkl_std.string.String* %t_1195
+  %t_1197 = bitcast i8* %slot_1112 to i64*
+  %t_1198 = load i64, i64* %t_1197
+  %t_1199 = bitcast i8* %live_1169 to i1*
+  store i1 false, i1* %t_1199
+  %t_1200 = bitcast i8* %live_1180 to i1*
+  store i1 false, i1* %t_1200
+  %t_1201 = bitcast i8* %live_1193 to i1*
+  store i1 false, i1* %t_1201
+  %t_1202 = insertvalue %hkl_hklc.load.Pending zeroinitializer, %hkl_std.string.String %t_1172, 0
+  %t_1203 = insertvalue %hkl_hklc.load.Pending %t_1202, %hkl_std.string.String %t_1183, 1
+  %t_1204 = insertvalue %hkl_hklc.load.Pending %t_1203, %hkl_std.string.String %t_1196, 2
+  %t_1205 = insertvalue %hkl_hklc.load.Pending %t_1204, i1 false, 3
+  %t_1206 = insertvalue %hkl_hklc.load.Pending %t_1205, i64 %t_1198, 4
+  call void @hkl_m_std.list.List__hklc.load.Pending_push(i8* %slot_1087, %hkl_hklc.load.Pending %t_1206)
+  %t_1207 = bitcast i8* %live_1193 to i1*
+  %t_1208 = load i1, i1* %t_1207
+  br i1 %t_1208, label %then_1209, label %end_1210
+then_1209:
+  call void @hkl_drop_std.string.String(i8* %slot_1190)
+  %t_1211 = bitcast i8* %live_1193 to i1*
+  store i1 false, i1* %t_1211
+  br label %end_1210
+end_1210:
+  %t_1212 = bitcast i8* %live_1180 to i1*
+  %t_1213 = load i1, i1* %t_1212
+  br i1 %t_1213, label %then_1214, label %end_1215
+then_1214:
+  call void @hkl_drop_std.string.String(i8* %slot_1177)
+  %t_1216 = bitcast i8* %live_1180 to i1*
+  store i1 false, i1* %t_1216
+  br label %end_1215
+end_1215:
+  %t_1217 = bitcast i8* %live_1169 to i1*
+  %t_1218 = load i1, i1* %t_1217
+  br i1 %t_1218, label %then_1219, label %end_1220
+then_1219:
+  call void @hkl_drop_std.string.String(i8* %slot_1166)
+  %t_1221 = bitcast i8* %live_1169 to i1*
+  store i1 false, i1* %t_1221
+  br label %end_1220
+end_1220:
+  %t_1224 = bitcast i8* %slot_1223 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([8 x i8]* @.str.9b7a09e55861c007 to i8*), i64 7 }, { i8*, i64 }* %t_1224
+  %t_1227 = bitcast i8* %slot_1226 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([8 x i8]* @.str.9b7a09e55861c007 to i8*), i64 7 }, { i8*, i64 }* %t_1227
+  %t_1228 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_466)
+  %t_1231 = bitcast i8* %slot_1230 to { i8*, i64 }*
+  store { i8*, i64 } %t_1228, { i8*, i64 }* %t_1231
+  %t_1232 = call %hkl_hklc.load.Pending @hkl_f_hklc.load.std_pending(i8* %slot_1223, i8* %slot_1226, i8* %slot_1230)
+  %t_1235 = bitcast i8* %slot_1234 to %hkl_hklc.load.Pending*
+  store %hkl_hklc.load.Pending %t_1232, %hkl_hklc.load.Pending* %t_1235
+  %t_1238 = bitcast i8* %live_1237 to i1*
+  store i1 true, i1* %t_1238
+  %t_1239 = bitcast i8* %slot_1234 to %hkl_hklc.load.Pending*
+  %t_1240 = load %hkl_hklc.load.Pending, %hkl_hklc.load.Pending* %t_1239
+  %t_1241 = bitcast i8* %live_1237 to i1*
+  store i1 false, i1* %t_1241
+  call void @hkl_m_std.list.List__hklc.load.Pending_push(i8* %slot_1087, %hkl_hklc.load.Pending %t_1240)
+  %t_1242 = bitcast i8* %live_1237 to i1*
+  %t_1243 = load i1, i1* %t_1242
+  br i1 %t_1243, label %then_1244, label %end_1245
+then_1244:
+  call void @hkl_drop_hklc.load.Pending(i8* %slot_1234)
+  %t_1246 = bitcast i8* %live_1237 to i1*
+  store i1 false, i1* %t_1246
+  br label %end_1245
+end_1245:
+  %t_1249 = bitcast i8* %slot_1248 to i64*
+  store i64 0, i64* %t_1249
+  %t_1250 = call %hkl_std.list.List__hklc.load.Pending @hkl_m_std.list.List__hklc.load.Pending_new()
+  %t_1253 = bitcast i8* %slot_1252 to %hkl_std.list.List__hklc.load.Pending*
+  store %hkl_std.list.List__hklc.load.Pending %t_1250, %hkl_std.list.List__hklc.load.Pending* %t_1253
+  %t_1256 = bitcast i8* %live_1255 to i1*
+  store i1 true, i1* %t_1256
+  %t_1257 = bitcast i8* %live_1255 to i1*
+  store i1 false, i1* %t_1257
+  %t_1258 = bitcast i8* %slot_1252 to %hkl_std.list.List__hklc.load.Pending*
+  %t_1259 = load %hkl_std.list.List__hklc.load.Pending, %hkl_std.list.List__hklc.load.Pending* %t_1258
+  %t_1262 = bitcast i8* %slot_1261 to %hkl_std.list.List__hklc.load.Pending*
+  store %hkl_std.list.List__hklc.load.Pending %t_1259, %hkl_std.list.List__hklc.load.Pending* %t_1262
+  %t_1265 = bitcast i8* %live_1264 to i1*
+  store i1 true, i1* %t_1265
+  br label %while_1266
+while_1266:
+  %t_1270 = call i64 @hkl_m_std.list.List__hklc.load.Pending_len(i8* %slot_1087)
+  %t_1273 = bitcast i8* %slot_1272 to i64*
+  store i64 %t_1270, i64* %t_1273
+  %t_1274 = bitcast i8* %slot_1272 to i64*
+  %t_1275 = load i64, i64* %t_1274
+  %t_1276 = icmp sgt i64 %t_1275, 0
+  br i1 %t_1276, label %body_1267, label %leave_1268
+leave_1268:
+  br label %end_1269
+body_1267:
+  %t_1277 = call %hkl_hklc.load.Pending @hkl_m_std.list.List__hklc.load.Pending_remove(i8* %slot_1087, i64 0)
+  %t_1280 = bitcast i8* %slot_1279 to %hkl_hklc.load.Pending*
+  store %hkl_hklc.load.Pending %t_1277, %hkl_hklc.load.Pending* %t_1280
+  %t_1283 = bitcast i8* %live_1282 to i1*
+  store i1 true, i1* %t_1283
+  %t_1284 = bitcast i8* %live_1282 to i1*
+  store i1 false, i1* %t_1284
+  %t_1285 = bitcast i8* %slot_1279 to %hkl_hklc.load.Pending*
+  %t_1286 = load %hkl_hklc.load.Pending, %hkl_hklc.load.Pending* %t_1285
+  %t_1289 = bitcast i8* %slot_1288 to %hkl_hklc.load.Pending*
+  store %hkl_hklc.load.Pending %t_1286, %hkl_hklc.load.Pending* %t_1289
+  %t_1292 = bitcast i8* %live_1291 to i1*
+  store i1 true, i1* %t_1292
+  %t_1293 = bitcast i8* %slot_1288 to %hkl_hklc.load.Pending*
+  %t_1294 = getelementptr %hkl_hklc.load.Pending, %hkl_hklc.load.Pending* %t_1293, i32 0, i32 0
+  %t_1295 = bitcast %hkl_std.string.String* %t_1294 to i8*
+  %t_1296 = call i1 @hkl_m_std.map.Map__std.string.String__int64_contains(i8* %slot_1023, i8* %t_1295)
+  %t_1299 = bitcast i8* %slot_1298 to i1*
+  store i1 %t_1296, i1* %t_1299
+  %t_1300 = bitcast i8* %slot_1298 to i1*
+  %t_1301 = load i1, i1* %t_1300
+  br i1 %t_1301, label %then_1302, label %end_1304
+then_1302:
+  %t_1305 = bitcast i8* %live_1291 to i1*
+  %t_1306 = load i1, i1* %t_1305
+  br i1 %t_1306, label %then_1307, label %end_1308
+then_1307:
+  call void @hkl_drop_hklc.load.Pending(i8* %slot_1288)
+  %t_1309 = bitcast i8* %live_1291 to i1*
+  store i1 false, i1* %t_1309
+  br label %end_1308
+end_1308:
+  %t_1310 = bitcast i8* %live_1282 to i1*
+  %t_1311 = load i1, i1* %t_1310
+  br i1 %t_1311, label %then_1312, label %end_1313
+then_1312:
+  call void @hkl_drop_hklc.load.Pending(i8* %slot_1279)
+  %t_1314 = bitcast i8* %live_1282 to i1*
+  store i1 false, i1* %t_1314
+  br label %end_1313
+end_1313:
+  br label %while_1266
+end_1304:
+  %t_1317 = bitcast i8* %slot_1316 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_1317
+  %t_1318 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_1316)
+  %t_1321 = bitcast i8* %slot_1320 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_1318, %hkl_std.string.String* %t_1321
+  %t_1324 = bitcast i8* %live_1323 to i1*
+  store i1 true, i1* %t_1324
+  %t_1325 = bitcast i8* %live_1323 to i1*
+  store i1 false, i1* %t_1325
+  %t_1326 = bitcast i8* %slot_1320 to %hkl_std.string.String*
+  %t_1327 = load %hkl_std.string.String, %hkl_std.string.String* %t_1326
+  %t_1330 = bitcast i8* %slot_1329 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_1327, %hkl_std.string.String* %t_1330
+  %t_1333 = bitcast i8* %live_1332 to i1*
+  store i1 true, i1* %t_1333
+  %t_1334 = bitcast i8* %slot_1288 to %hkl_hklc.load.Pending*
+  %t_1335 = getelementptr %hkl_hklc.load.Pending, %hkl_hklc.load.Pending* %t_1334, i32 0, i32 3
+  %t_1336 = bitcast i1* %t_1335 to i8*
+  %t_1337 = bitcast i8* %t_1336 to i1*
+  %t_1338 = load i1, i1* %t_1337
+  br i1 %t_1338, label %then_1339, label %else_1340
+then_1339:
+  %t_1342 = bitcast i8* %slot_1288 to %hkl_hklc.load.Pending*
+  %t_1343 = getelementptr %hkl_hklc.load.Pending, %hkl_hklc.load.Pending* %t_1342, i32 0, i32 2
+  %t_1344 = bitcast %hkl_std.string.String* %t_1343 to i8*
+  %t_1345 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_1344)
+  %t_1348 = bitcast i8* %slot_1347 to { i8*, i64 }*
+  store { i8*, i64 } %t_1345, { i8*, i64 }* %t_1348
+  %t_1349 = call { i8*, i64 } @hkl_f_hklc.stdlib.std_text(i8* %slot_1347)
+  %t_1352 = bitcast i8* %slot_1351 to { i8*, i64 }*
+  store { i8*, i64 } %t_1349, { i8*, i64 }* %t_1352
+  call void @hkl_m_std.string.String_push_str(i8* %slot_1329, i8* %slot_1351)
+  br label %end_1341
+else_1340:
+  %t_1353 = bitcast i8* %slot_1288 to %hkl_hklc.load.Pending*
+  %t_1354 = getelementptr %hkl_hklc.load.Pending, %hkl_hklc.load.Pending* %t_1353, i32 0, i32 2
+  %t_1355 = bitcast %hkl_std.string.String* %t_1354 to i8*
+  %t_1356 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_1355)
+  %t_1359 = bitcast i8* %slot_1358 to { i8*, i64 }*
+  store { i8*, i64 } %t_1356, { i8*, i64 }* %t_1359
+  %t_1360 = call i1 @hkl_f_hklc.load.read_into(i8* %slot_1358, i8* %slot_1329)
+  %t_1363 = bitcast i8* %slot_1362 to i1*
+  store i1 %t_1360, i1* %t_1363
+  %t_1364 = bitcast i8* %slot_1362 to i1*
+  %t_1365 = load i1, i1* %t_1364
+  %t_1366 = xor i1 %t_1365, true
+  br i1 %t_1366, label %then_1367, label %end_1369
+then_1367:
+  %t_1370 = bitcast i8* %slot_1288 to %hkl_hklc.load.Pending*
+  %t_1371 = getelementptr %hkl_hklc.load.Pending, %hkl_hklc.load.Pending* %t_1370, i32 0, i32 2
+  %t_1372 = bitcast %hkl_std.string.String* %t_1371 to i8*
+  %t_1373 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_1372)
+  %t_1376 = bitcast i8* %slot_1375 to { i8*, i64 }*
+  store { i8*, i64 } %t_1373, { i8*, i64 }* %t_1376
+  %t_1377 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_1375)
+  %t_1380 = bitcast i8* %slot_1379 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_1377, %hkl_std.string.String* %t_1380
   %t_1383 = bitcast i8* %live_1382 to i1*
   store i1 true, i1* %t_1383
   %t_1384 = bitcast i8* %live_1382 to i1*
   store i1 false, i1* %t_1384
-  %t_1385 = bitcast i8* %slot_1379 to %hkl_std.list.List__hklc.ast.Item*
-  %t_1386 = load %hkl_std.list.List__hklc.ast.Item, %hkl_std.list.List__hklc.ast.Item* %t_1385
-  %t_1389 = bitcast i8* %slot_1388 to %hkl_std.list.List__hklc.ast.Item*
-  store %hkl_std.list.List__hklc.ast.Item %t_1386, %hkl_std.list.List__hklc.ast.Item* %t_1389
+  %t_1385 = bitcast i8* %slot_1379 to %hkl_std.string.String*
+  %t_1386 = load %hkl_std.string.String, %hkl_std.string.String* %t_1385
+  %t_1389 = bitcast i8* %slot_1388 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_1386, %hkl_std.string.String* %t_1389
   %t_1392 = bitcast i8* %live_1391 to i1*
   store i1 true, i1* %t_1392
-  %t_1393 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_1169)
-  %t_1396 = bitcast i8* %slot_1395 to { i8*, i64 }*
-  store { i8*, i64 } %t_1393, { i8*, i64 }* %t_1396
-  %t_1397 = bitcast i8* %slot_1364 to i64*
-  %t_1398 = load i64, i64* %t_1397
-  %t_1399 = bitcast i8* %slot_1128 to %hkl_hklc.load.Pending*
-  %t_1400 = getelementptr %hkl_hklc.load.Pending, %hkl_hklc.load.Pending* %t_1399, i32 0, i32 2
-  %t_1401 = bitcast %hkl_std.string.String* %t_1400 to i8*
-  %t_1402 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_1401)
-  %t_1405 = bitcast i8* %slot_1404 to { i8*, i64 }*
-  store { i8*, i64 } %t_1402, { i8*, i64 }* %t_1405
-  %t_1406 = call %hkl_std.string.String @hkl_f_hklc.load.dir_of(i8* %slot_1404)
-  %t_1409 = bitcast i8* %slot_1408 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_1406, %hkl_std.string.String* %t_1409
-  %t_1412 = bitcast i8* %live_1411 to i1*
-  store i1 true, i1* %t_1412
-  %t_1413 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_1408)
+  %t_1397 = bitcast i8* %slot_1396 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_1397
+  %t_1398 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_1396)
+  %t_1401 = bitcast i8* %slot_1400 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_1398, %hkl_std.string.String* %t_1401
+  %t_1404 = bitcast i8* %live_1403 to i1*
+  store i1 true, i1* %t_1404
+  %t_1405 = bitcast i8* %live_1403 to i1*
+  store i1 false, i1* %t_1405
+  %t_1406 = bitcast i8* %slot_1400 to %hkl_std.string.String*
+  %t_1407 = load %hkl_std.string.String, %hkl_std.string.String* %t_1406
+  %t_1410 = bitcast i8* %slot_1409 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_1407, %hkl_std.string.String* %t_1410
+  %t_1413 = bitcast i8* %live_1412 to i1*
+  store i1 true, i1* %t_1413
   %t_1416 = bitcast i8* %slot_1415 to { i8*, i64 }*
-  store { i8*, i64 } %t_1413, { i8*, i64 }* %t_1416
-  %t_1417 = bitcast i8* %slot_1128 to %hkl_hklc.load.Pending*
-  %t_1418 = getelementptr %hkl_hklc.load.Pending, %hkl_hklc.load.Pending* %t_1417, i32 0, i32 4
-  %t_1419 = bitcast i64* %t_1418 to i8*
-  %t_1420 = bitcast i8* %t_1419 to i64*
-  %t_1421 = load i64, i64* %t_1420
-  %t_1422 = icmp sge i64 %t_1421, 0
-  call void @hkl_f_hklc.parser.parse_in(i8* %slot_1395, i64 %t_1398, i8* %slot_1415, i1 %t_1422, i8* %slot_1388, i8* %slot_872)
-  %t_1423 = bitcast i8* %live_1411 to i1*
-  %t_1424 = load i1, i1* %t_1423
-  br i1 %t_1424, label %then_1425, label %end_1426
-then_1425:
-  call void @hkl_drop_std.string.String(i8* %slot_1408)
-  %t_1427 = bitcast i8* %live_1411 to i1*
-  store i1 false, i1* %t_1427
-  br label %end_1426
-end_1426:
-  %t_1428 = bitcast i8* %slot_1128 to %hkl_hklc.load.Pending*
-  %t_1429 = getelementptr %hkl_hklc.load.Pending, %hkl_hklc.load.Pending* %t_1428, i32 0, i32 1
-  %t_1430 = bitcast %hkl_std.string.String* %t_1429 to i8*
-  %t_1431 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_1430)
-  %t_1434 = bitcast i8* %slot_1433 to { i8*, i64 }*
-  store { i8*, i64 } %t_1431, { i8*, i64 }* %t_1434
-  %t_1435 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_1433)
-  %t_1438 = bitcast i8* %slot_1437 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_1435, %hkl_std.string.String* %t_1438
-  %t_1441 = bitcast i8* %live_1440 to i1*
-  store i1 true, i1* %t_1441
-  %t_1442 = bitcast i8* %slot_1437 to %hkl_std.string.String*
-  %t_1443 = load %hkl_std.string.String, %hkl_std.string.String* %t_1442
-  %t_1444 = bitcast i8* %slot_1364 to i64*
-  %t_1445 = load i64, i64* %t_1444
-  %t_1446 = bitcast i8* %live_1172 to i1*
-  store i1 false, i1* %t_1446
-  %t_1447 = bitcast i8* %slot_1169 to %hkl_std.string.String*
-  %t_1448 = load %hkl_std.string.String, %hkl_std.string.String* %t_1447
-  %t_1449 = bitcast i8* %slot_1128 to %hkl_hklc.load.Pending*
-  %t_1450 = getelementptr %hkl_hklc.load.Pending, %hkl_hklc.load.Pending* %t_1449, i32 0, i32 2
-  %t_1451 = bitcast %hkl_std.string.String* %t_1450 to i8*
-  %t_1452 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_1451)
-  %t_1455 = bitcast i8* %slot_1454 to { i8*, i64 }*
-  store { i8*, i64 } %t_1452, { i8*, i64 }* %t_1455
-  %t_1456 = call %hkl_std.string.String @hkl_f_hklc.load.dir_of(i8* %slot_1454)
-  %t_1459 = bitcast i8* %slot_1458 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_1456, %hkl_std.string.String* %t_1459
-  %t_1462 = bitcast i8* %live_1461 to i1*
-  store i1 true, i1* %t_1462
-  %t_1463 = bitcast i8* %slot_1458 to %hkl_std.string.String*
-  %t_1464 = load %hkl_std.string.String, %hkl_std.string.String* %t_1463
-  %t_1465 = bitcast i8* %slot_1128 to %hkl_hklc.load.Pending*
-  %t_1466 = getelementptr %hkl_hklc.load.Pending, %hkl_hklc.load.Pending* %t_1465, i32 0, i32 4
-  %t_1467 = bitcast i64* %t_1466 to i8*
-  %t_1468 = bitcast i8* %t_1467 to i64*
-  %t_1469 = load i64, i64* %t_1468
-  %t_1470 = icmp sge i64 %t_1469, 0
-  %t_1471 = bitcast i8* %live_1440 to i1*
-  store i1 false, i1* %t_1471
-  %t_1472 = bitcast i8* %live_1461 to i1*
+  store { i8*, i64 } { i8* bitcast ([14 x i8]* @.str.90502cd7612bea07 to i8*), i64 13 }, { i8*, i64 }* %t_1416
+  call void @hkl_m_std.string.String_push_str(i8* %slot_1409, i8* %slot_1415)
+  call void @hkl_m_std.string.String_show(i8* %slot_1388, i8* %slot_1409)
+  %t_1419 = bitcast i8* %slot_1418 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([2 x i8]* @.str.2224a83b9e008033 to i8*), i64 1 }, { i8*, i64 }* %t_1419
+  call void @hkl_m_std.string.String_push_str(i8* %slot_1409, i8* %slot_1418)
+  %t_1420 = bitcast i8* %slot_1409 to %hkl_std.string.String*
+  %t_1421 = load %hkl_std.string.String, %hkl_std.string.String* %t_1420
+  %t_1422 = bitcast i8* %slot_1394 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_1421, %hkl_std.string.String* %t_1422
+  %t_1423 = bitcast i8* %live_1412 to i1*
+  store i1 false, i1* %t_1423
+  %t_1424 = bitcast i8* %live_1412 to i1*
+  %t_1425 = load i1, i1* %t_1424
+  br i1 %t_1425, label %then_1426, label %end_1427
+then_1426:
+  call void @hkl_drop_std.string.String(i8* %slot_1409)
+  %t_1428 = bitcast i8* %live_1412 to i1*
+  store i1 false, i1* %t_1428
+  br label %end_1427
+end_1427:
+  %t_1429 = bitcast i8* %live_1403 to i1*
+  %t_1430 = load i1, i1* %t_1429
+  br i1 %t_1430, label %then_1431, label %end_1432
+then_1431:
+  call void @hkl_drop_std.string.String(i8* %slot_1400)
+  %t_1433 = bitcast i8* %live_1403 to i1*
+  store i1 false, i1* %t_1433
+  br label %end_1432
+end_1432:
+  %t_1436 = bitcast i8* %live_1435 to i1*
+  store i1 true, i1* %t_1436
+  %t_1437 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_1394)
+  %t_1440 = bitcast i8* %slot_1439 to { i8*, i64 }*
+  store { i8*, i64 } %t_1437, { i8*, i64 }* %t_1440
+  %t_1441 = insertvalue %hkl_hklc.token.Span zeroinitializer, i64 0, 0
+  %t_1442 = insertvalue %hkl_hklc.token.Span %t_1441, i64 0, 1
+  %t_1443 = call %hkl_hklc.ast.Diag @hkl_f_hklc.ast.problem(i8* %slot_1439, %hkl_hklc.token.Span %t_1442)
+  %t_1446 = bitcast i8* %slot_1445 to %hkl_hklc.ast.Diag*
+  store %hkl_hklc.ast.Diag %t_1443, %hkl_hklc.ast.Diag* %t_1446
+  %t_1449 = bitcast i8* %live_1448 to i1*
+  store i1 true, i1* %t_1449
+  %t_1450 = bitcast i8* %slot_1445 to %hkl_hklc.ast.Diag*
+  %t_1451 = load %hkl_hklc.ast.Diag, %hkl_hklc.ast.Diag* %t_1450
+  %t_1452 = bitcast i8* %live_1448 to i1*
+  store i1 false, i1* %t_1452
+  call void @hkl_m_std.list.List__hklc.ast.Diag_push(i8* %slot_957, %hkl_hklc.ast.Diag %t_1451)
+  %t_1453 = bitcast i8* %live_1448 to i1*
+  %t_1454 = load i1, i1* %t_1453
+  br i1 %t_1454, label %then_1455, label %end_1456
+then_1455:
+  call void @hkl_drop_hklc.ast.Diag(i8* %slot_1445)
+  %t_1457 = bitcast i8* %live_1448 to i1*
+  store i1 false, i1* %t_1457
+  br label %end_1456
+end_1456:
+  %t_1458 = bitcast i8* %live_1435 to i1*
+  %t_1459 = load i1, i1* %t_1458
+  br i1 %t_1459, label %then_1460, label %end_1461
+then_1460:
+  call void @hkl_drop_std.string.String(i8* %slot_1394)
+  %t_1462 = bitcast i8* %live_1435 to i1*
+  store i1 false, i1* %t_1462
+  br label %end_1461
+end_1461:
+  %t_1463 = bitcast i8* %live_1391 to i1*
+  %t_1464 = load i1, i1* %t_1463
+  br i1 %t_1464, label %then_1465, label %end_1466
+then_1465:
+  call void @hkl_drop_std.string.String(i8* %slot_1388)
+  %t_1467 = bitcast i8* %live_1391 to i1*
+  store i1 false, i1* %t_1467
+  br label %end_1466
+end_1466:
+  %t_1468 = bitcast i8* %live_1382 to i1*
+  %t_1469 = load i1, i1* %t_1468
+  br i1 %t_1469, label %then_1470, label %end_1471
+then_1470:
+  call void @hkl_drop_std.string.String(i8* %slot_1379)
+  %t_1472 = bitcast i8* %live_1382 to i1*
   store i1 false, i1* %t_1472
-  %t_1473 = insertvalue %hkl_hklc.load.SourceFile zeroinitializer, %hkl_std.string.String %t_1443, 0
-  %t_1474 = insertvalue %hkl_hklc.load.SourceFile %t_1473, i64 %t_1445, 1
-  %t_1475 = insertvalue %hkl_hklc.load.SourceFile %t_1474, %hkl_std.string.String %t_1448, 2
-  %t_1476 = insertvalue %hkl_hklc.load.SourceFile %t_1475, %hkl_std.string.String %t_1464, 3
-  %t_1477 = insertvalue %hkl_hklc.load.SourceFile %t_1476, i1 %t_1470, 4
-  call void @hkl_m_std.list.List__hklc.load.SourceFile_push(i8* %slot_856, %hkl_hklc.load.SourceFile %t_1477)
-  %t_1478 = bitcast i8* %live_1461 to i1*
+  br label %end_1471
+end_1471:
+  %t_1473 = bitcast i8* %live_1332 to i1*
+  %t_1474 = load i1, i1* %t_1473
+  br i1 %t_1474, label %then_1475, label %end_1476
+then_1475:
+  call void @hkl_drop_std.string.String(i8* %slot_1329)
+  %t_1477 = bitcast i8* %live_1332 to i1*
+  store i1 false, i1* %t_1477
+  br label %end_1476
+end_1476:
+  %t_1478 = bitcast i8* %live_1323 to i1*
   %t_1479 = load i1, i1* %t_1478
   br i1 %t_1479, label %then_1480, label %end_1481
 then_1480:
-  call void @hkl_drop_std.string.String(i8* %slot_1458)
-  %t_1482 = bitcast i8* %live_1461 to i1*
+  call void @hkl_drop_std.string.String(i8* %slot_1320)
+  %t_1482 = bitcast i8* %live_1323 to i1*
   store i1 false, i1* %t_1482
   br label %end_1481
 end_1481:
-  %t_1483 = bitcast i8* %live_1440 to i1*
+  %t_1483 = bitcast i8* %live_1291 to i1*
   %t_1484 = load i1, i1* %t_1483
   br i1 %t_1484, label %then_1485, label %end_1486
 then_1485:
-  call void @hkl_drop_std.string.String(i8* %slot_1437)
-  %t_1487 = bitcast i8* %live_1440 to i1*
+  call void @hkl_drop_hklc.load.Pending(i8* %slot_1288)
+  %t_1487 = bitcast i8* %live_1291 to i1*
   store i1 false, i1* %t_1487
   br label %end_1486
 end_1486:
-  %t_1488 = bitcast i8* %slot_1128 to %hkl_hklc.load.Pending*
-  %t_1489 = getelementptr %hkl_hklc.load.Pending, %hkl_hklc.load.Pending* %t_1488, i32 0, i32 0
-  %t_1490 = bitcast %hkl_std.string.String* %t_1489 to i8*
-  %t_1491 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_1490)
-  %t_1494 = bitcast i8* %slot_1493 to { i8*, i64 }*
-  store { i8*, i64 } %t_1491, { i8*, i64 }* %t_1494
-  %t_1495 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_1493)
-  %t_1498 = bitcast i8* %slot_1497 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_1495, %hkl_std.string.String* %t_1498
-  %t_1501 = bitcast i8* %live_1500 to i1*
-  store i1 true, i1* %t_1501
-  %t_1502 = bitcast i8* %slot_1497 to %hkl_std.string.String*
-  %t_1503 = load %hkl_std.string.String, %hkl_std.string.String* %t_1502
-  %t_1504 = bitcast i8* %slot_1128 to %hkl_hklc.load.Pending*
-  %t_1505 = getelementptr %hkl_hklc.load.Pending, %hkl_hklc.load.Pending* %t_1504, i32 0, i32 1
+  %t_1488 = bitcast i8* %live_1282 to i1*
+  %t_1489 = load i1, i1* %t_1488
+  br i1 %t_1489, label %then_1490, label %end_1491
+then_1490:
+  call void @hkl_drop_hklc.load.Pending(i8* %slot_1279)
+  %t_1492 = bitcast i8* %live_1282 to i1*
+  store i1 false, i1* %t_1492
+  br label %end_1491
+end_1491:
+  br label %while_1266
+dead_1494:
+  %t_1493 = bitcast i8* %live_1391 to i1*
+  %t_1495 = load i1, i1* %t_1493
+  br i1 %t_1495, label %then_1496, label %end_1497
+then_1496:
+  call void @hkl_drop_std.string.String(i8* %slot_1388)
+  %t_1498 = bitcast i8* %live_1391 to i1*
+  store i1 false, i1* %t_1498
+  br label %end_1497
+end_1497:
+  %t_1499 = bitcast i8* %live_1382 to i1*
+  %t_1500 = load i1, i1* %t_1499
+  br i1 %t_1500, label %then_1501, label %end_1502
+then_1501:
+  call void @hkl_drop_std.string.String(i8* %slot_1379)
+  %t_1503 = bitcast i8* %live_1382 to i1*
+  store i1 false, i1* %t_1503
+  br label %end_1502
+end_1502:
+  br label %end_1369
+end_1369:
+  br label %end_1341
+end_1341:
+  %t_1504 = bitcast i8* %slot_1288 to %hkl_hklc.load.Pending*
+  %t_1505 = getelementptr %hkl_hklc.load.Pending, %hkl_hklc.load.Pending* %t_1504, i32 0, i32 0
   %t_1506 = bitcast %hkl_std.string.String* %t_1505 to i8*
-  %t_1507 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_1506)
+  %t_1507 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_1106)
   %t_1510 = bitcast i8* %slot_1509 to { i8*, i64 }*
   store { i8*, i64 } %t_1507, { i8*, i64 }* %t_1510
-  %t_1511 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_1509)
-  %t_1514 = bitcast i8* %slot_1513 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_1511, %hkl_std.string.String* %t_1514
-  %t_1517 = bitcast i8* %live_1516 to i1*
-  store i1 true, i1* %t_1517
-  %t_1518 = bitcast i8* %slot_1513 to %hkl_std.string.String*
-  %t_1519 = load %hkl_std.string.String, %hkl_std.string.String* %t_1518
-  %t_1520 = bitcast i8* %slot_1128 to %hkl_hklc.load.Pending*
-  %t_1521 = getelementptr %hkl_hklc.load.Pending, %hkl_hklc.load.Pending* %t_1520, i32 0, i32 2
-  %t_1522 = bitcast %hkl_std.string.String* %t_1521 to i8*
-  %t_1523 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_1522)
-  %t_1526 = bitcast i8* %slot_1525 to { i8*, i64 }*
-  store { i8*, i64 } %t_1523, { i8*, i64 }* %t_1526
-  %t_1527 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_1525)
-  %t_1530 = bitcast i8* %slot_1529 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_1527, %hkl_std.string.String* %t_1530
-  %t_1533 = bitcast i8* %live_1532 to i1*
-  store i1 true, i1* %t_1533
-  %t_1534 = bitcast i8* %slot_1529 to %hkl_std.string.String*
-  %t_1535 = load %hkl_std.string.String, %hkl_std.string.String* %t_1534
-  %t_1536 = bitcast i8* %slot_1128 to %hkl_hklc.load.Pending*
-  %t_1537 = getelementptr %hkl_hklc.load.Pending, %hkl_hklc.load.Pending* %t_1536, i32 0, i32 3
-  %t_1538 = bitcast i1* %t_1537 to i8*
-  %t_1539 = bitcast i8* %t_1538 to i1*
-  %t_1540 = load i1, i1* %t_1539
-  %t_1541 = bitcast i8* %slot_1128 to %hkl_hklc.load.Pending*
-  %t_1542 = getelementptr %hkl_hklc.load.Pending, %hkl_hklc.load.Pending* %t_1541, i32 0, i32 4
-  %t_1543 = bitcast i64* %t_1542 to i8*
-  %t_1544 = bitcast i8* %t_1543 to i64*
-  %t_1545 = load i64, i64* %t_1544
-  %t_1546 = bitcast i8* %live_1500 to i1*
-  store i1 false, i1* %t_1546
-  %t_1547 = bitcast i8* %live_1516 to i1*
-  store i1 false, i1* %t_1547
-  %t_1548 = bitcast i8* %live_1532 to i1*
-  store i1 false, i1* %t_1548
-  %t_1549 = insertvalue %hkl_hklc.load.Pending zeroinitializer, %hkl_std.string.String %t_1503, 0
-  %t_1550 = insertvalue %hkl_hklc.load.Pending %t_1549, %hkl_std.string.String %t_1519, 1
-  %t_1551 = insertvalue %hkl_hklc.load.Pending %t_1550, %hkl_std.string.String %t_1535, 2
-  %t_1552 = insertvalue %hkl_hklc.load.Pending %t_1551, i1 %t_1540, 3
-  %t_1553 = insertvalue %hkl_hklc.load.Pending %t_1552, i64 %t_1545, 4
-  call void @hkl_m_std.list.List__hklc.load.Pending_push(i8* %slot_1101, %hkl_hklc.load.Pending %t_1553)
-  %t_1554 = bitcast i8* %live_1532 to i1*
-  %t_1555 = load i1, i1* %t_1554
-  br i1 %t_1555, label %then_1556, label %end_1557
-then_1556:
-  call void @hkl_drop_std.string.String(i8* %slot_1529)
-  %t_1558 = bitcast i8* %live_1532 to i1*
-  store i1 false, i1* %t_1558
-  br label %end_1557
-end_1557:
-  %t_1559 = bitcast i8* %live_1516 to i1*
-  %t_1560 = load i1, i1* %t_1559
-  br i1 %t_1560, label %then_1561, label %end_1562
-then_1561:
-  call void @hkl_drop_std.string.String(i8* %slot_1513)
-  %t_1563 = bitcast i8* %live_1516 to i1*
-  store i1 false, i1* %t_1563
-  br label %end_1562
-end_1562:
-  %t_1564 = bitcast i8* %live_1500 to i1*
-  %t_1565 = load i1, i1* %t_1564
-  br i1 %t_1565, label %then_1566, label %end_1567
-then_1566:
-  call void @hkl_drop_std.string.String(i8* %slot_1497)
-  %t_1568 = bitcast i8* %live_1500 to i1*
-  store i1 false, i1* %t_1568
-  br label %end_1567
-end_1567:
-  %t_1569 = bitcast i8* %slot_1128 to %hkl_hklc.load.Pending*
-  %t_1570 = getelementptr %hkl_hklc.load.Pending, %hkl_hklc.load.Pending* %t_1569, i32 0, i32 0
-  %t_1571 = bitcast %hkl_std.string.String* %t_1570 to i8*
-  %t_1572 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_1571)
-  %t_1575 = bitcast i8* %slot_1574 to { i8*, i64 }*
-  store { i8*, i64 } %t_1572, { i8*, i64 }* %t_1575
-  %t_1576 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_1574)
-  %t_1579 = bitcast i8* %slot_1578 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_1576, %hkl_std.string.String* %t_1579
-  %t_1582 = bitcast i8* %live_1581 to i1*
-  store i1 true, i1* %t_1582
-  %t_1583 = bitcast i8* %slot_1578 to %hkl_std.string.String*
-  %t_1584 = load %hkl_std.string.String, %hkl_std.string.String* %t_1583
-  %t_1585 = call i64 @hkl_m_std.list.List__hklc.link.LinkFile_len(i8* %slot_954)
-  %t_1588 = bitcast i8* %slot_1587 to i64*
-  store i64 %t_1585, i64* %t_1588
-  %t_1589 = bitcast i8* %slot_1587 to i64*
-  %t_1590 = load i64, i64* %t_1589
-  %t_1591 = bitcast i8* %live_1581 to i1*
-  store i1 false, i1* %t_1591
-  call void @hkl_m_std.map.Map__std.string.String__int64_insert(i8* %slot_938, %hkl_std.string.String %t_1584, i64 %t_1590)
-  %t_1592 = bitcast i8* %live_1581 to i1*
-  %t_1593 = load i1, i1* %t_1592
-  br i1 %t_1593, label %then_1594, label %end_1595
-then_1594:
-  call void @hkl_drop_std.string.String(i8* %slot_1578)
-  %t_1596 = bitcast i8* %live_1581 to i1*
-  store i1 false, i1* %t_1596
-  br label %end_1595
-end_1595:
-  %t_1597 = bitcast i8* %slot_1128 to %hkl_hklc.load.Pending*
-  %t_1598 = getelementptr %hkl_hklc.load.Pending, %hkl_hklc.load.Pending* %t_1597, i32 0, i32 1
-  %t_1599 = bitcast %hkl_std.string.String* %t_1598 to i8*
-  %t_1600 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_1599)
-  %t_1603 = bitcast i8* %slot_1602 to { i8*, i64 }*
-  store { i8*, i64 } %t_1600, { i8*, i64 }* %t_1603
-  %t_1604 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_1602)
-  %t_1607 = bitcast i8* %slot_1606 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_1604, %hkl_std.string.String* %t_1607
-  %t_1610 = bitcast i8* %live_1609 to i1*
-  store i1 true, i1* %t_1610
-  %t_1611 = bitcast i8* %slot_1606 to %hkl_std.string.String*
-  %t_1612 = load %hkl_std.string.String, %hkl_std.string.String* %t_1611
-  %t_1613 = bitcast i8* %live_1609 to i1*
-  store i1 false, i1* %t_1613
-  call void @hkl_m_std.list.List__std.string.String_push(i8* %slot_970, %hkl_std.string.String %t_1612)
-  %t_1614 = bitcast i8* %live_1609 to i1*
-  %t_1615 = load i1, i1* %t_1614
-  br i1 %t_1615, label %then_1616, label %end_1617
-then_1616:
-  call void @hkl_drop_std.string.String(i8* %slot_1606)
-  %t_1618 = bitcast i8* %live_1609 to i1*
-  store i1 false, i1* %t_1618
-  br label %end_1617
-end_1617:
-  %t_1619 = call %hkl_std.list.List__hklc.ast.Item @hkl_m_std.list.List__hklc.ast.Item_new()
-  %t_1622 = bitcast i8* %slot_1621 to %hkl_std.list.List__hklc.ast.Item*
-  store %hkl_std.list.List__hklc.ast.Item %t_1619, %hkl_std.list.List__hklc.ast.Item* %t_1622
-  %t_1625 = bitcast i8* %live_1624 to i1*
-  store i1 true, i1* %t_1625
-  %t_1626 = bitcast i8* %slot_1621 to %hkl_std.list.List__hklc.ast.Item*
-  %t_1627 = load %hkl_std.list.List__hklc.ast.Item, %hkl_std.list.List__hklc.ast.Item* %t_1626
-  %t_1628 = call %hkl_std.list.List__hklc.link.LinkImport @hkl_m_std.list.List__hklc.link.LinkImport_new()
-  %t_1631 = bitcast i8* %slot_1630 to %hkl_std.list.List__hklc.link.LinkImport*
-  store %hkl_std.list.List__hklc.link.LinkImport %t_1628, %hkl_std.list.List__hklc.link.LinkImport* %t_1631
-  %t_1634 = bitcast i8* %live_1633 to i1*
-  store i1 true, i1* %t_1634
-  %t_1635 = bitcast i8* %slot_1630 to %hkl_std.list.List__hklc.link.LinkImport*
-  %t_1636 = load %hkl_std.list.List__hklc.link.LinkImport, %hkl_std.list.List__hklc.link.LinkImport* %t_1635
-  %t_1637 = bitcast i8* %slot_1128 to %hkl_hklc.load.Pending*
-  %t_1638 = getelementptr %hkl_hklc.load.Pending, %hkl_hklc.load.Pending* %t_1637, i32 0, i32 4
-  %t_1639 = bitcast i64* %t_1638 to i8*
-  %t_1640 = bitcast i8* %t_1639 to i64*
-  %t_1641 = load i64, i64* %t_1640
-  %t_1642 = bitcast i8* %live_1624 to i1*
-  store i1 false, i1* %t_1642
-  %t_1643 = bitcast i8* %live_1633 to i1*
+  %t_1511 = call i1 @hkl_m_std.string.String_equals(i8* %t_1506, i8* %slot_1509)
+  %t_1514 = bitcast i8* %slot_1513 to i1*
+  store i1 %t_1511, i1* %t_1514
+  %t_1515 = bitcast i8* %slot_1513 to i1*
+  %t_1516 = load i1, i1* %t_1515
+  br i1 %t_1516, label %then_1517, label %end_1519
+then_1517:
+  %t_1520 = bitcast i8* %slot_7 to i8**
+  %t_1521 = load i8*, i8** %t_1520
+  call void @hkl_m_std.string.String_push_str(i8* %slot_1329, i8* %t_1521)
+  br label %end_1519
+end_1519:
+  %t_1522 = bitcast i8* %slot_1248 to i64*
+  %t_1523 = load i64, i64* %t_1522
+  %t_1526 = bitcast i8* %slot_1525 to i64*
+  store i64 %t_1523, i64* %t_1526
+  %t_1527 = bitcast i8* %slot_1525 to i64*
+  %t_1528 = load i64, i64* %t_1527
+  %t_1529 = call i64 @hkl_m_std.string.String_len(i8* %slot_1329)
+  %t_1532 = bitcast i8* %slot_1531 to i64*
+  store i64 %t_1529, i64* %t_1532
+  %t_1533 = bitcast i8* %slot_1531 to i64*
+  %t_1534 = load i64, i64* %t_1533
+  %t_1535 = call i64 @hkl_add_int64(i64 %t_1528, i64 %t_1534)
+  %t_1536 = call i64 @hkl_add_int64(i64 %t_1535, i64 1)
+  %t_1537 = bitcast i8* %slot_1248 to i64*
+  store i64 %t_1536, i64* %t_1537
+  %t_1538 = call %hkl_std.list.List__hklc.ast.Item @hkl_m_std.list.List__hklc.ast.Item_new()
+  %t_1541 = bitcast i8* %slot_1540 to %hkl_std.list.List__hklc.ast.Item*
+  store %hkl_std.list.List__hklc.ast.Item %t_1538, %hkl_std.list.List__hklc.ast.Item* %t_1541
+  %t_1544 = bitcast i8* %live_1543 to i1*
+  store i1 true, i1* %t_1544
+  %t_1545 = bitcast i8* %live_1543 to i1*
+  store i1 false, i1* %t_1545
+  %t_1546 = bitcast i8* %slot_1540 to %hkl_std.list.List__hklc.ast.Item*
+  %t_1547 = load %hkl_std.list.List__hklc.ast.Item, %hkl_std.list.List__hklc.ast.Item* %t_1546
+  %t_1550 = bitcast i8* %slot_1549 to %hkl_std.list.List__hklc.ast.Item*
+  store %hkl_std.list.List__hklc.ast.Item %t_1547, %hkl_std.list.List__hklc.ast.Item* %t_1550
+  %t_1553 = bitcast i8* %live_1552 to i1*
+  store i1 true, i1* %t_1553
+  %t_1554 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_1329)
+  %t_1557 = bitcast i8* %slot_1556 to { i8*, i64 }*
+  store { i8*, i64 } %t_1554, { i8*, i64 }* %t_1557
+  %t_1558 = bitcast i8* %slot_1525 to i64*
+  %t_1559 = load i64, i64* %t_1558
+  %t_1560 = bitcast i8* %slot_1288 to %hkl_hklc.load.Pending*
+  %t_1561 = getelementptr %hkl_hklc.load.Pending, %hkl_hklc.load.Pending* %t_1560, i32 0, i32 2
+  %t_1562 = bitcast %hkl_std.string.String* %t_1561 to i8*
+  %t_1563 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_1562)
+  %t_1566 = bitcast i8* %slot_1565 to { i8*, i64 }*
+  store { i8*, i64 } %t_1563, { i8*, i64 }* %t_1566
+  %t_1567 = call %hkl_std.string.String @hkl_f_hklc.load.dir_of(i8* %slot_1565)
+  %t_1570 = bitcast i8* %slot_1569 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_1567, %hkl_std.string.String* %t_1570
+  %t_1573 = bitcast i8* %live_1572 to i1*
+  store i1 true, i1* %t_1573
+  %t_1574 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_1569)
+  %t_1577 = bitcast i8* %slot_1576 to { i8*, i64 }*
+  store { i8*, i64 } %t_1574, { i8*, i64 }* %t_1577
+  %t_1578 = bitcast i8* %slot_1288 to %hkl_hklc.load.Pending*
+  %t_1579 = getelementptr %hkl_hklc.load.Pending, %hkl_hklc.load.Pending* %t_1578, i32 0, i32 4
+  %t_1580 = bitcast i64* %t_1579 to i8*
+  %t_1581 = bitcast i8* %t_1580 to i64*
+  %t_1582 = load i64, i64* %t_1581
+  %t_1583 = icmp sge i64 %t_1582, 0
+  call void @hkl_f_hklc.parser.parse_in(i8* %slot_1556, i64 %t_1559, i8* %slot_1576, i1 %t_1583, i8* %slot_1549, i8* %slot_957)
+  %t_1584 = bitcast i8* %live_1572 to i1*
+  %t_1585 = load i1, i1* %t_1584
+  br i1 %t_1585, label %then_1586, label %end_1587
+then_1586:
+  call void @hkl_drop_std.string.String(i8* %slot_1569)
+  %t_1588 = bitcast i8* %live_1572 to i1*
+  store i1 false, i1* %t_1588
+  br label %end_1587
+end_1587:
+  %t_1589 = bitcast i8* %slot_1288 to %hkl_hklc.load.Pending*
+  %t_1590 = getelementptr %hkl_hklc.load.Pending, %hkl_hklc.load.Pending* %t_1589, i32 0, i32 1
+  %t_1591 = bitcast %hkl_std.string.String* %t_1590 to i8*
+  %t_1592 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_1591)
+  %t_1595 = bitcast i8* %slot_1594 to { i8*, i64 }*
+  store { i8*, i64 } %t_1592, { i8*, i64 }* %t_1595
+  %t_1596 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_1594)
+  %t_1599 = bitcast i8* %slot_1598 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_1596, %hkl_std.string.String* %t_1599
+  %t_1602 = bitcast i8* %live_1601 to i1*
+  store i1 true, i1* %t_1602
+  %t_1603 = bitcast i8* %slot_1598 to %hkl_std.string.String*
+  %t_1604 = load %hkl_std.string.String, %hkl_std.string.String* %t_1603
+  %t_1605 = bitcast i8* %slot_1525 to i64*
+  %t_1606 = load i64, i64* %t_1605
+  %t_1607 = bitcast i8* %live_1332 to i1*
+  store i1 false, i1* %t_1607
+  %t_1608 = bitcast i8* %slot_1329 to %hkl_std.string.String*
+  %t_1609 = load %hkl_std.string.String, %hkl_std.string.String* %t_1608
+  %t_1610 = bitcast i8* %slot_1288 to %hkl_hklc.load.Pending*
+  %t_1611 = getelementptr %hkl_hklc.load.Pending, %hkl_hklc.load.Pending* %t_1610, i32 0, i32 2
+  %t_1612 = bitcast %hkl_std.string.String* %t_1611 to i8*
+  %t_1613 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_1612)
+  %t_1616 = bitcast i8* %slot_1615 to { i8*, i64 }*
+  store { i8*, i64 } %t_1613, { i8*, i64 }* %t_1616
+  %t_1617 = call %hkl_std.string.String @hkl_f_hklc.load.dir_of(i8* %slot_1615)
+  %t_1620 = bitcast i8* %slot_1619 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_1617, %hkl_std.string.String* %t_1620
+  %t_1623 = bitcast i8* %live_1622 to i1*
+  store i1 true, i1* %t_1623
+  %t_1624 = bitcast i8* %slot_1619 to %hkl_std.string.String*
+  %t_1625 = load %hkl_std.string.String, %hkl_std.string.String* %t_1624
+  %t_1626 = bitcast i8* %slot_1288 to %hkl_hklc.load.Pending*
+  %t_1627 = getelementptr %hkl_hklc.load.Pending, %hkl_hklc.load.Pending* %t_1626, i32 0, i32 4
+  %t_1628 = bitcast i64* %t_1627 to i8*
+  %t_1629 = bitcast i8* %t_1628 to i64*
+  %t_1630 = load i64, i64* %t_1629
+  %t_1631 = icmp sge i64 %t_1630, 0
+  %t_1632 = bitcast i8* %live_1601 to i1*
+  store i1 false, i1* %t_1632
+  %t_1633 = bitcast i8* %live_1622 to i1*
+  store i1 false, i1* %t_1633
+  %t_1634 = insertvalue %hkl_hklc.load.SourceFile zeroinitializer, %hkl_std.string.String %t_1604, 0
+  %t_1635 = insertvalue %hkl_hklc.load.SourceFile %t_1634, i64 %t_1606, 1
+  %t_1636 = insertvalue %hkl_hklc.load.SourceFile %t_1635, %hkl_std.string.String %t_1609, 2
+  %t_1637 = insertvalue %hkl_hklc.load.SourceFile %t_1636, %hkl_std.string.String %t_1625, 3
+  %t_1638 = insertvalue %hkl_hklc.load.SourceFile %t_1637, i1 %t_1631, 4
+  call void @hkl_m_std.list.List__hklc.load.SourceFile_push(i8* %slot_941, %hkl_hklc.load.SourceFile %t_1638)
+  %t_1639 = bitcast i8* %live_1622 to i1*
+  %t_1640 = load i1, i1* %t_1639
+  br i1 %t_1640, label %then_1641, label %end_1642
+then_1641:
+  call void @hkl_drop_std.string.String(i8* %slot_1619)
+  %t_1643 = bitcast i8* %live_1622 to i1*
   store i1 false, i1* %t_1643
-  %t_1644 = insertvalue %hkl_hklc.link.LinkFile zeroinitializer, %hkl_std.list.List__hklc.ast.Item %t_1627, 0
-  %t_1645 = insertvalue %hkl_hklc.link.LinkFile %t_1644, %hkl_std.list.List__hklc.link.LinkImport %t_1636, 1
-  %t_1646 = insertvalue %hkl_hklc.link.LinkFile %t_1645, i64 %t_1641, 2
-  %t_1649 = bitcast i8* %slot_1648 to %hkl_hklc.link.LinkFile*
-  store %hkl_hklc.link.LinkFile %t_1646, %hkl_hklc.link.LinkFile* %t_1649
-  %t_1652 = bitcast i8* %live_1651 to i1*
-  store i1 true, i1* %t_1652
-  %t_1653 = call %hkl_std.list.List__hklc.load.Wanted @hkl_m_std.list.List__hklc.load.Wanted_new()
-  %t_1656 = bitcast i8* %slot_1655 to %hkl_std.list.List__hklc.load.Wanted*
-  store %hkl_std.list.List__hklc.load.Wanted %t_1653, %hkl_std.list.List__hklc.load.Wanted* %t_1656
-  %t_1659 = bitcast i8* %live_1658 to i1*
-  store i1 true, i1* %t_1659
-  %t_1660 = bitcast i8* %live_1658 to i1*
-  store i1 false, i1* %t_1660
-  %t_1661 = bitcast i8* %slot_1655 to %hkl_std.list.List__hklc.load.Wanted*
-  %t_1662 = load %hkl_std.list.List__hklc.load.Wanted, %hkl_std.list.List__hklc.load.Wanted* %t_1661
-  %t_1665 = bitcast i8* %slot_1664 to %hkl_std.list.List__hklc.load.Wanted*
-  store %hkl_std.list.List__hklc.load.Wanted %t_1662, %hkl_std.list.List__hklc.load.Wanted* %t_1665
-  %t_1668 = bitcast i8* %live_1667 to i1*
-  store i1 true, i1* %t_1668
-  call void @hkl_m_std.list.List__hklc.ast.Item_reverse(i8* %slot_1388)
-  br label %while_1669
-while_1669:
-  %t_1673 = call i64 @hkl_m_std.list.List__hklc.ast.Item_len(i8* %slot_1388)
-  %t_1676 = bitcast i8* %slot_1675 to i64*
-  store i64 %t_1673, i64* %t_1676
-  %t_1677 = bitcast i8* %slot_1675 to i64*
-  %t_1678 = load i64, i64* %t_1677
-  %t_1679 = icmp sgt i64 %t_1678, 0
-  br i1 %t_1679, label %body_1670, label %leave_1671
-leave_1671:
-  br label %end_1672
-body_1670:
-  %t_1680 = call i64 @hkl_m_std.list.List__hklc.ast.Item_len(i8* %slot_1388)
-  %t_1683 = bitcast i8* %slot_1682 to i64*
-  store i64 %t_1680, i64* %t_1683
-  %t_1684 = bitcast i8* %slot_1682 to i64*
-  %t_1685 = load i64, i64* %t_1684
-  %t_1686 = call i64 @hkl_sub_int64(i64 %t_1685, i64 1)
-  %t_1687 = call %hkl_hklc.ast.Item @hkl_m_std.list.List__hklc.ast.Item_remove(i8* %slot_1388, i64 %t_1686)
-  %t_1690 = bitcast i8* %slot_1689 to %hkl_hklc.ast.Item*
-  store %hkl_hklc.ast.Item %t_1687, %hkl_hklc.ast.Item* %t_1690
-  %t_1693 = bitcast i8* %live_1692 to i1*
-  store i1 true, i1* %t_1693
-  %t_1694 = bitcast i8* %live_1692 to i1*
-  store i1 false, i1* %t_1694
-  %t_1695 = bitcast i8* %slot_1689 to %hkl_hklc.ast.Item*
-  %t_1696 = load %hkl_hklc.ast.Item, %hkl_hklc.ast.Item* %t_1695
-  %t_1699 = bitcast i8* %slot_1698 to %hkl_hklc.ast.Item*
-  store %hkl_hklc.ast.Item %t_1696, %hkl_hklc.ast.Item* %t_1699
-  %t_1702 = bitcast i8* %live_1701 to i1*
-  store i1 true, i1* %t_1702
-  %t_1703 = bitcast i8* %slot_1698 to %hkl_hklc.ast.Item*
-  %t_1704 = getelementptr %hkl_hklc.ast.Item, %hkl_hklc.ast.Item* %t_1703, i32 0, i32 1
-  %t_1705 = bitcast %hkl_hklc.ast.ItemKind* %t_1704 to i8*
-  %t_1708 = bitcast i8* %t_1705 to %hkl_hklc.ast.ItemKind*
-  %t_1709 = getelementptr %hkl_hklc.ast.ItemKind, %hkl_hklc.ast.ItemKind* %t_1708, i32 0, i32 0
-  %t_1710 = bitcast i32* %t_1709 to i8*
-  %t_1711 = bitcast i8* %t_1710 to i32*
-  %t_1712 = load i32, i32* %t_1711
-  %t_1713 = icmp eq i32 %t_1712, 0
-  br i1 %t_1713, label %match_1714, label %arm_1707
-match_1714:
-  %t_1715 = bitcast i8* %t_1705 to %hkl_hklc.ast.ItemKind*
-  %t_1716 = getelementptr %hkl_hklc.ast.ItemKind, %hkl_hklc.ast.ItemKind* %t_1715, i32 0, i32 1
-  %t_1717 = bitcast [46 x i64]* %t_1716 to i8*
-  %t_1718 = bitcast i8* %t_1717 to { %hkl_hklc.ast.ImportDecl }*
-  %t_1719 = getelementptr { %hkl_hklc.ast.ImportDecl }, { %hkl_hklc.ast.ImportDecl }* %t_1718, i32 0, i32 0
-  %t_1720 = bitcast %hkl_hklc.ast.ImportDecl* %t_1719 to i8*
-  %t_1723 = bitcast i8* %slot_1722 to i8**
-  store i8* %t_1720, i8** %t_1723
-  %t_1726 = bitcast i8* %slot_1725 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_1726
-  %t_1727 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_1725)
-  %t_1730 = bitcast i8* %slot_1729 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_1727, %hkl_std.string.String* %t_1730
-  %t_1733 = bitcast i8* %live_1732 to i1*
-  store i1 true, i1* %t_1733
-  %t_1734 = bitcast i8* %live_1732 to i1*
-  store i1 false, i1* %t_1734
-  %t_1735 = bitcast i8* %slot_1729 to %hkl_std.string.String*
-  %t_1736 = load %hkl_std.string.String, %hkl_std.string.String* %t_1735
-  %t_1739 = bitcast i8* %slot_1738 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_1736, %hkl_std.string.String* %t_1739
-  %t_1742 = bitcast i8* %live_1741 to i1*
-  store i1 true, i1* %t_1742
-  %t_1743 = bitcast i8* %slot_1722 to i8**
-  %t_1744 = load i8*, i8** %t_1743
-  %t_1745 = bitcast i8* %t_1744 to %hkl_hklc.ast.ImportDecl*
-  %t_1746 = getelementptr %hkl_hklc.ast.ImportDecl, %hkl_hklc.ast.ImportDecl* %t_1745, i32 0, i32 0
-  %t_1747 = bitcast %hkl_std.list.List__std.string.String* %t_1746 to i8*
-  %t_1748 = bitcast i8* %slot_1128 to %hkl_hklc.load.Pending*
-  %t_1749 = getelementptr %hkl_hklc.load.Pending, %hkl_hklc.load.Pending* %t_1748, i32 0, i32 4
-  %t_1750 = bitcast i64* %t_1749 to i8*
-  %t_1751 = bitcast i8* %t_1750 to i64*
-  %t_1752 = load i64, i64* %t_1751
-  %t_1753 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_466)
-  %t_1756 = bitcast i8* %slot_1755 to { i8*, i64 }*
-  store { i8*, i64 } %t_1753, { i8*, i64 }* %t_1756
-  %t_1757 = call %hkl_std.string.String @hkl_f_hklc.load.find_module(i8* %t_1747, i64 %t_1752, i8* %slot_888, i8* %slot_494, i8* %slot_1755, i8* %slot_1002, i8* %slot_1738)
-  %t_1760 = bitcast i8* %slot_1759 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_1757, %hkl_std.string.String* %t_1760
-  %t_1763 = bitcast i8* %live_1762 to i1*
-  store i1 true, i1* %t_1763
-  %t_1764 = bitcast i8* %live_1762 to i1*
-  store i1 false, i1* %t_1764
-  %t_1765 = bitcast i8* %slot_1759 to %hkl_std.string.String*
-  %t_1766 = load %hkl_std.string.String, %hkl_std.string.String* %t_1765
-  %t_1769 = bitcast i8* %slot_1768 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_1766, %hkl_std.string.String* %t_1769
-  %t_1772 = bitcast i8* %live_1771 to i1*
-  store i1 true, i1* %t_1772
-  %t_1773 = call i64 @hkl_m_std.string.String_len(i8* %slot_1768)
-  %t_1776 = bitcast i8* %slot_1775 to i64*
-  store i64 %t_1773, i64* %t_1776
-  %t_1777 = bitcast i8* %slot_1775 to i64*
-  %t_1778 = load i64, i64* %t_1777
-  %t_1779 = icmp sgt i64 %t_1778, 0
-  br i1 %t_1779, label %then_1780, label %else_1781
-then_1780:
-  %t_1783 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_1768)
-  %t_1786 = bitcast i8* %slot_1785 to { i8*, i64 }*
-  store { i8*, i64 } %t_1783, { i8*, i64 }* %t_1786
-  %t_1787 = bitcast i8* %slot_1698 to %hkl_hklc.ast.Item*
-  %t_1788 = getelementptr %hkl_hklc.ast.Item, %hkl_hklc.ast.Item* %t_1787, i32 0, i32 2
-  %t_1789 = bitcast %hkl_hklc.token.Span* %t_1788 to i8*
-  %t_1790 = bitcast i8* %t_1789 to %hkl_hklc.token.Span*
-  %t_1791 = load %hkl_hklc.token.Span, %hkl_hklc.token.Span* %t_1790
-  %t_1792 = call %hkl_hklc.ast.Diag @hkl_f_hklc.ast.problem(i8* %slot_1785, %hkl_hklc.token.Span %t_1791)
-  %t_1795 = bitcast i8* %slot_1794 to %hkl_hklc.ast.Diag*
-  store %hkl_hklc.ast.Diag %t_1792, %hkl_hklc.ast.Diag* %t_1795
-  %t_1798 = bitcast i8* %live_1797 to i1*
-  store i1 true, i1* %t_1798
-  %t_1799 = bitcast i8* %slot_1794 to %hkl_hklc.ast.Diag*
-  %t_1800 = load %hkl_hklc.ast.Diag, %hkl_hklc.ast.Diag* %t_1799
-  %t_1801 = bitcast i8* %live_1797 to i1*
-  store i1 false, i1* %t_1801
-  call void @hkl_m_std.list.List__hklc.ast.Diag_push(i8* %slot_872, %hkl_hklc.ast.Diag %t_1800)
-  %t_1802 = bitcast i8* %live_1797 to i1*
-  %t_1803 = load i1, i1* %t_1802
-  br i1 %t_1803, label %then_1804, label %end_1805
-then_1804:
-  call void @hkl_drop_hklc.ast.Diag(i8* %slot_1794)
-  %t_1806 = bitcast i8* %live_1797 to i1*
-  store i1 false, i1* %t_1806
-  br label %end_1805
-end_1805:
-  br label %end_1782
-else_1781:
-  %t_1807 = call %hkl_std.list.List__std.string.String @hkl_m_std.list.List__std.string.String_new()
-  %t_1810 = bitcast i8* %slot_1809 to %hkl_std.list.List__std.string.String*
-  store %hkl_std.list.List__std.string.String %t_1807, %hkl_std.list.List__std.string.String* %t_1810
+  br label %end_1642
+end_1642:
+  %t_1644 = bitcast i8* %live_1601 to i1*
+  %t_1645 = load i1, i1* %t_1644
+  br i1 %t_1645, label %then_1646, label %end_1647
+then_1646:
+  call void @hkl_drop_std.string.String(i8* %slot_1598)
+  %t_1648 = bitcast i8* %live_1601 to i1*
+  store i1 false, i1* %t_1648
+  br label %end_1647
+end_1647:
+  %t_1649 = bitcast i8* %slot_1288 to %hkl_hklc.load.Pending*
+  %t_1650 = getelementptr %hkl_hklc.load.Pending, %hkl_hklc.load.Pending* %t_1649, i32 0, i32 0
+  %t_1651 = bitcast %hkl_std.string.String* %t_1650 to i8*
+  %t_1652 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_1651)
+  %t_1655 = bitcast i8* %slot_1654 to { i8*, i64 }*
+  store { i8*, i64 } %t_1652, { i8*, i64 }* %t_1655
+  %t_1656 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_1654)
+  %t_1659 = bitcast i8* %slot_1658 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_1656, %hkl_std.string.String* %t_1659
+  %t_1662 = bitcast i8* %live_1661 to i1*
+  store i1 true, i1* %t_1662
+  %t_1663 = bitcast i8* %slot_1658 to %hkl_std.string.String*
+  %t_1664 = load %hkl_std.string.String, %hkl_std.string.String* %t_1663
+  %t_1665 = bitcast i8* %slot_1288 to %hkl_hklc.load.Pending*
+  %t_1666 = getelementptr %hkl_hklc.load.Pending, %hkl_hklc.load.Pending* %t_1665, i32 0, i32 1
+  %t_1667 = bitcast %hkl_std.string.String* %t_1666 to i8*
+  %t_1668 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_1667)
+  %t_1671 = bitcast i8* %slot_1670 to { i8*, i64 }*
+  store { i8*, i64 } %t_1668, { i8*, i64 }* %t_1671
+  %t_1672 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_1670)
+  %t_1675 = bitcast i8* %slot_1674 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_1672, %hkl_std.string.String* %t_1675
+  %t_1678 = bitcast i8* %live_1677 to i1*
+  store i1 true, i1* %t_1678
+  %t_1679 = bitcast i8* %slot_1674 to %hkl_std.string.String*
+  %t_1680 = load %hkl_std.string.String, %hkl_std.string.String* %t_1679
+  %t_1681 = bitcast i8* %slot_1288 to %hkl_hklc.load.Pending*
+  %t_1682 = getelementptr %hkl_hklc.load.Pending, %hkl_hklc.load.Pending* %t_1681, i32 0, i32 2
+  %t_1683 = bitcast %hkl_std.string.String* %t_1682 to i8*
+  %t_1684 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_1683)
+  %t_1687 = bitcast i8* %slot_1686 to { i8*, i64 }*
+  store { i8*, i64 } %t_1684, { i8*, i64 }* %t_1687
+  %t_1688 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_1686)
+  %t_1691 = bitcast i8* %slot_1690 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_1688, %hkl_std.string.String* %t_1691
+  %t_1694 = bitcast i8* %live_1693 to i1*
+  store i1 true, i1* %t_1694
+  %t_1695 = bitcast i8* %slot_1690 to %hkl_std.string.String*
+  %t_1696 = load %hkl_std.string.String, %hkl_std.string.String* %t_1695
+  %t_1697 = bitcast i8* %slot_1288 to %hkl_hklc.load.Pending*
+  %t_1698 = getelementptr %hkl_hklc.load.Pending, %hkl_hklc.load.Pending* %t_1697, i32 0, i32 3
+  %t_1699 = bitcast i1* %t_1698 to i8*
+  %t_1700 = bitcast i8* %t_1699 to i1*
+  %t_1701 = load i1, i1* %t_1700
+  %t_1702 = bitcast i8* %slot_1288 to %hkl_hklc.load.Pending*
+  %t_1703 = getelementptr %hkl_hklc.load.Pending, %hkl_hklc.load.Pending* %t_1702, i32 0, i32 4
+  %t_1704 = bitcast i64* %t_1703 to i8*
+  %t_1705 = bitcast i8* %t_1704 to i64*
+  %t_1706 = load i64, i64* %t_1705
+  %t_1707 = bitcast i8* %live_1661 to i1*
+  store i1 false, i1* %t_1707
+  %t_1708 = bitcast i8* %live_1677 to i1*
+  store i1 false, i1* %t_1708
+  %t_1709 = bitcast i8* %live_1693 to i1*
+  store i1 false, i1* %t_1709
+  %t_1710 = insertvalue %hkl_hklc.load.Pending zeroinitializer, %hkl_std.string.String %t_1664, 0
+  %t_1711 = insertvalue %hkl_hklc.load.Pending %t_1710, %hkl_std.string.String %t_1680, 1
+  %t_1712 = insertvalue %hkl_hklc.load.Pending %t_1711, %hkl_std.string.String %t_1696, 2
+  %t_1713 = insertvalue %hkl_hklc.load.Pending %t_1712, i1 %t_1701, 3
+  %t_1714 = insertvalue %hkl_hklc.load.Pending %t_1713, i64 %t_1706, 4
+  call void @hkl_m_std.list.List__hklc.load.Pending_push(i8* %slot_1261, %hkl_hklc.load.Pending %t_1714)
+  %t_1715 = bitcast i8* %live_1693 to i1*
+  %t_1716 = load i1, i1* %t_1715
+  br i1 %t_1716, label %then_1717, label %end_1718
+then_1717:
+  call void @hkl_drop_std.string.String(i8* %slot_1690)
+  %t_1719 = bitcast i8* %live_1693 to i1*
+  store i1 false, i1* %t_1719
+  br label %end_1718
+end_1718:
+  %t_1720 = bitcast i8* %live_1677 to i1*
+  %t_1721 = load i1, i1* %t_1720
+  br i1 %t_1721, label %then_1722, label %end_1723
+then_1722:
+  call void @hkl_drop_std.string.String(i8* %slot_1674)
+  %t_1724 = bitcast i8* %live_1677 to i1*
+  store i1 false, i1* %t_1724
+  br label %end_1723
+end_1723:
+  %t_1725 = bitcast i8* %live_1661 to i1*
+  %t_1726 = load i1, i1* %t_1725
+  br i1 %t_1726, label %then_1727, label %end_1728
+then_1727:
+  call void @hkl_drop_std.string.String(i8* %slot_1658)
+  %t_1729 = bitcast i8* %live_1661 to i1*
+  store i1 false, i1* %t_1729
+  br label %end_1728
+end_1728:
+  %t_1730 = bitcast i8* %slot_1288 to %hkl_hklc.load.Pending*
+  %t_1731 = getelementptr %hkl_hklc.load.Pending, %hkl_hklc.load.Pending* %t_1730, i32 0, i32 0
+  %t_1732 = bitcast %hkl_std.string.String* %t_1731 to i8*
+  %t_1733 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_1732)
+  %t_1736 = bitcast i8* %slot_1735 to { i8*, i64 }*
+  store { i8*, i64 } %t_1733, { i8*, i64 }* %t_1736
+  %t_1737 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_1735)
+  %t_1740 = bitcast i8* %slot_1739 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_1737, %hkl_std.string.String* %t_1740
+  %t_1743 = bitcast i8* %live_1742 to i1*
+  store i1 true, i1* %t_1743
+  %t_1744 = bitcast i8* %slot_1739 to %hkl_std.string.String*
+  %t_1745 = load %hkl_std.string.String, %hkl_std.string.String* %t_1744
+  %t_1746 = call i64 @hkl_m_std.list.List__hklc.link.LinkFile_len(i8* %slot_1039)
+  %t_1749 = bitcast i8* %slot_1748 to i64*
+  store i64 %t_1746, i64* %t_1749
+  %t_1750 = bitcast i8* %slot_1748 to i64*
+  %t_1751 = load i64, i64* %t_1750
+  %t_1752 = bitcast i8* %live_1742 to i1*
+  store i1 false, i1* %t_1752
+  call void @hkl_m_std.map.Map__std.string.String__int64_insert(i8* %slot_1023, %hkl_std.string.String %t_1745, i64 %t_1751)
+  %t_1753 = bitcast i8* %live_1742 to i1*
+  %t_1754 = load i1, i1* %t_1753
+  br i1 %t_1754, label %then_1755, label %end_1756
+then_1755:
+  call void @hkl_drop_std.string.String(i8* %slot_1739)
+  %t_1757 = bitcast i8* %live_1742 to i1*
+  store i1 false, i1* %t_1757
+  br label %end_1756
+end_1756:
+  %t_1758 = bitcast i8* %slot_1288 to %hkl_hklc.load.Pending*
+  %t_1759 = getelementptr %hkl_hklc.load.Pending, %hkl_hklc.load.Pending* %t_1758, i32 0, i32 1
+  %t_1760 = bitcast %hkl_std.string.String* %t_1759 to i8*
+  %t_1761 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_1760)
+  %t_1764 = bitcast i8* %slot_1763 to { i8*, i64 }*
+  store { i8*, i64 } %t_1761, { i8*, i64 }* %t_1764
+  %t_1765 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_1763)
+  %t_1768 = bitcast i8* %slot_1767 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_1765, %hkl_std.string.String* %t_1768
+  %t_1771 = bitcast i8* %live_1770 to i1*
+  store i1 true, i1* %t_1771
+  %t_1772 = bitcast i8* %slot_1767 to %hkl_std.string.String*
+  %t_1773 = load %hkl_std.string.String, %hkl_std.string.String* %t_1772
+  %t_1774 = bitcast i8* %live_1770 to i1*
+  store i1 false, i1* %t_1774
+  call void @hkl_m_std.list.List__std.string.String_push(i8* %slot_1055, %hkl_std.string.String %t_1773)
+  %t_1775 = bitcast i8* %live_1770 to i1*
+  %t_1776 = load i1, i1* %t_1775
+  br i1 %t_1776, label %then_1777, label %end_1778
+then_1777:
+  call void @hkl_drop_std.string.String(i8* %slot_1767)
+  %t_1779 = bitcast i8* %live_1770 to i1*
+  store i1 false, i1* %t_1779
+  br label %end_1778
+end_1778:
+  %t_1780 = call %hkl_std.list.List__hklc.ast.Item @hkl_m_std.list.List__hklc.ast.Item_new()
+  %t_1783 = bitcast i8* %slot_1782 to %hkl_std.list.List__hklc.ast.Item*
+  store %hkl_std.list.List__hklc.ast.Item %t_1780, %hkl_std.list.List__hklc.ast.Item* %t_1783
+  %t_1786 = bitcast i8* %live_1785 to i1*
+  store i1 true, i1* %t_1786
+  %t_1787 = bitcast i8* %slot_1782 to %hkl_std.list.List__hklc.ast.Item*
+  %t_1788 = load %hkl_std.list.List__hklc.ast.Item, %hkl_std.list.List__hklc.ast.Item* %t_1787
+  %t_1789 = call %hkl_std.list.List__hklc.link.LinkImport @hkl_m_std.list.List__hklc.link.LinkImport_new()
+  %t_1792 = bitcast i8* %slot_1791 to %hkl_std.list.List__hklc.link.LinkImport*
+  store %hkl_std.list.List__hklc.link.LinkImport %t_1789, %hkl_std.list.List__hklc.link.LinkImport* %t_1792
+  %t_1795 = bitcast i8* %live_1794 to i1*
+  store i1 true, i1* %t_1795
+  %t_1796 = bitcast i8* %slot_1791 to %hkl_std.list.List__hklc.link.LinkImport*
+  %t_1797 = load %hkl_std.list.List__hklc.link.LinkImport, %hkl_std.list.List__hklc.link.LinkImport* %t_1796
+  %t_1798 = bitcast i8* %slot_1288 to %hkl_hklc.load.Pending*
+  %t_1799 = getelementptr %hkl_hklc.load.Pending, %hkl_hklc.load.Pending* %t_1798, i32 0, i32 4
+  %t_1800 = bitcast i64* %t_1799 to i8*
+  %t_1801 = bitcast i8* %t_1800 to i64*
+  %t_1802 = load i64, i64* %t_1801
+  %t_1803 = bitcast i8* %live_1785 to i1*
+  store i1 false, i1* %t_1803
+  %t_1804 = bitcast i8* %live_1794 to i1*
+  store i1 false, i1* %t_1804
+  %t_1805 = insertvalue %hkl_hklc.link.LinkFile zeroinitializer, %hkl_std.list.List__hklc.ast.Item %t_1788, 0
+  %t_1806 = insertvalue %hkl_hklc.link.LinkFile %t_1805, %hkl_std.list.List__hklc.link.LinkImport %t_1797, 1
+  %t_1807 = insertvalue %hkl_hklc.link.LinkFile %t_1806, i64 %t_1802, 2
+  %t_1810 = bitcast i8* %slot_1809 to %hkl_hklc.link.LinkFile*
+  store %hkl_hklc.link.LinkFile %t_1807, %hkl_hklc.link.LinkFile* %t_1810
   %t_1813 = bitcast i8* %live_1812 to i1*
   store i1 true, i1* %t_1813
-  %t_1814 = bitcast i8* %live_1812 to i1*
-  store i1 false, i1* %t_1814
-  %t_1815 = bitcast i8* %slot_1809 to %hkl_std.list.List__std.string.String*
-  %t_1816 = load %hkl_std.list.List__std.string.String, %hkl_std.list.List__std.string.String* %t_1815
-  %t_1819 = bitcast i8* %slot_1818 to %hkl_std.list.List__std.string.String*
-  store %hkl_std.list.List__std.string.String %t_1816, %hkl_std.list.List__std.string.String* %t_1819
-  %t_1822 = bitcast i8* %live_1821 to i1*
-  store i1 true, i1* %t_1822
-  %t_1823 = bitcast i8* %slot_1722 to i8**
-  %t_1824 = load i8*, i8** %t_1823
-  %t_1825 = bitcast i8* %t_1824 to %hkl_hklc.ast.ImportDecl*
-  %t_1826 = getelementptr %hkl_hklc.ast.ImportDecl, %hkl_hklc.ast.ImportDecl* %t_1825, i32 0, i32 1
-  %t_1827 = bitcast { i1, %hkl_std.string.String }* %t_1826 to i8*
-  %t_1830 = bitcast i8* %t_1827 to { i1, %hkl_std.string.String }*
-  %t_1831 = getelementptr { i1, %hkl_std.string.String }, { i1, %hkl_std.string.String }* %t_1830, i32 0, i32 0
-  %t_1832 = bitcast i1* %t_1831 to i8*
-  %t_1833 = bitcast i8* %t_1832 to i1*
-  %t_1834 = load i1, i1* %t_1833
-  br i1 %t_1834, label %match_1835, label %arm_1829
-match_1835:
-  %t_1836 = bitcast i8* %t_1827 to { i1, %hkl_std.string.String }*
-  %t_1837 = getelementptr { i1, %hkl_std.string.String }, { i1, %hkl_std.string.String }* %t_1836, i32 0, i32 1
-  %t_1838 = bitcast %hkl_std.string.String* %t_1837 to i8*
-  %t_1841 = bitcast i8* %slot_1840 to i8**
-  store i8* %t_1838, i8** %t_1841
-  %t_1842 = bitcast i8* %slot_1840 to i8**
-  %t_1843 = load i8*, i8** %t_1842
-  %t_1844 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_1843)
-  %t_1847 = bitcast i8* %slot_1846 to { i8*, i64 }*
-  store { i8*, i64 } %t_1844, { i8*, i64 }* %t_1847
-  %t_1848 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_1846)
-  %t_1851 = bitcast i8* %slot_1850 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_1848, %hkl_std.string.String* %t_1851
+  %t_1814 = call %hkl_std.list.List__hklc.load.Wanted @hkl_m_std.list.List__hklc.load.Wanted_new()
+  %t_1817 = bitcast i8* %slot_1816 to %hkl_std.list.List__hklc.load.Wanted*
+  store %hkl_std.list.List__hklc.load.Wanted %t_1814, %hkl_std.list.List__hklc.load.Wanted* %t_1817
+  %t_1820 = bitcast i8* %live_1819 to i1*
+  store i1 true, i1* %t_1820
+  %t_1821 = bitcast i8* %live_1819 to i1*
+  store i1 false, i1* %t_1821
+  %t_1822 = bitcast i8* %slot_1816 to %hkl_std.list.List__hklc.load.Wanted*
+  %t_1823 = load %hkl_std.list.List__hklc.load.Wanted, %hkl_std.list.List__hklc.load.Wanted* %t_1822
+  %t_1826 = bitcast i8* %slot_1825 to %hkl_std.list.List__hklc.load.Wanted*
+  store %hkl_std.list.List__hklc.load.Wanted %t_1823, %hkl_std.list.List__hklc.load.Wanted* %t_1826
+  %t_1829 = bitcast i8* %live_1828 to i1*
+  store i1 true, i1* %t_1829
+  call void @hkl_m_std.list.List__hklc.ast.Item_reverse(i8* %slot_1549)
+  br label %while_1830
+while_1830:
+  %t_1834 = call i64 @hkl_m_std.list.List__hklc.ast.Item_len(i8* %slot_1549)
+  %t_1837 = bitcast i8* %slot_1836 to i64*
+  store i64 %t_1834, i64* %t_1837
+  %t_1838 = bitcast i8* %slot_1836 to i64*
+  %t_1839 = load i64, i64* %t_1838
+  %t_1840 = icmp sgt i64 %t_1839, 0
+  br i1 %t_1840, label %body_1831, label %leave_1832
+leave_1832:
+  br label %end_1833
+body_1831:
+  %t_1841 = call i64 @hkl_m_std.list.List__hklc.ast.Item_len(i8* %slot_1549)
+  %t_1844 = bitcast i8* %slot_1843 to i64*
+  store i64 %t_1841, i64* %t_1844
+  %t_1845 = bitcast i8* %slot_1843 to i64*
+  %t_1846 = load i64, i64* %t_1845
+  %t_1847 = call i64 @hkl_sub_int64(i64 %t_1846, i64 1)
+  %t_1848 = call %hkl_hklc.ast.Item @hkl_m_std.list.List__hklc.ast.Item_remove(i8* %slot_1549, i64 %t_1847)
+  %t_1851 = bitcast i8* %slot_1850 to %hkl_hklc.ast.Item*
+  store %hkl_hklc.ast.Item %t_1848, %hkl_hklc.ast.Item* %t_1851
   %t_1854 = bitcast i8* %live_1853 to i1*
   store i1 true, i1* %t_1854
-  %t_1855 = bitcast i8* %slot_1850 to %hkl_std.string.String*
-  %t_1856 = load %hkl_std.string.String, %hkl_std.string.String* %t_1855
-  %t_1857 = bitcast i8* %live_1853 to i1*
-  store i1 false, i1* %t_1857
-  call void @hkl_m_std.list.List__std.string.String_push(i8* %slot_1818, %hkl_std.string.String %t_1856)
-  %t_1858 = bitcast i8* %live_1853 to i1*
-  %t_1859 = load i1, i1* %t_1858
-  br i1 %t_1859, label %then_1860, label %end_1861
-then_1860:
-  call void @hkl_drop_std.string.String(i8* %slot_1850)
-  %t_1862 = bitcast i8* %live_1853 to i1*
-  store i1 false, i1* %t_1862
-  br label %end_1861
-end_1861:
-  br label %end_1828
-arm_1829:
-  %t_1864 = bitcast i8* %t_1827 to { i1, %hkl_std.string.String }*
-  %t_1865 = getelementptr { i1, %hkl_std.string.String }, { i1, %hkl_std.string.String }* %t_1864, i32 0, i32 0
-  %t_1866 = bitcast i1* %t_1865 to i8*
-  %t_1867 = bitcast i8* %t_1866 to i1*
-  %t_1868 = load i1, i1* %t_1867
-  %t_1869 = xor i1 %t_1868, true
-  br i1 %t_1869, label %match_1870, label %arm_1863
-match_1870:
-  %t_1871 = bitcast i8* %slot_1722 to i8**
-  %t_1872 = load i8*, i8** %t_1871
-  %t_1873 = bitcast i8* %t_1872 to %hkl_hklc.ast.ImportDecl*
-  %t_1874 = getelementptr %hkl_hklc.ast.ImportDecl, %hkl_hklc.ast.ImportDecl* %t_1873, i32 0, i32 0
-  %t_1875 = bitcast %hkl_std.list.List__std.string.String* %t_1874 to i8*
-  %t_1876 = call i64 @hkl_m_std.list.List__std.string.String_len(i8* %t_1875)
-  %t_1879 = bitcast i8* %slot_1878 to i64*
-  store i64 %t_1876, i64* %t_1879
-  %t_1880 = bitcast i8* %slot_1878 to i64*
-  %t_1881 = load i64, i64* %t_1880
-  %t_1884 = bitcast i8* %slot_1883 to i64*
-  store i64 0, i64* %t_1884
-  br label %for_1885
-for_1885:
-  %t_1889 = bitcast i8* %slot_1883 to i64*
-  %t_1890 = load i64, i64* %t_1889
-  %t_1891 = icmp slt i64 %t_1890, %t_1881
-  br i1 %t_1891, label %body_1886, label %end_1888
-body_1886:
-  %t_1892 = bitcast i8* %slot_1722 to i8**
-  %t_1893 = load i8*, i8** %t_1892
-  %t_1894 = bitcast i8* %t_1893 to %hkl_hklc.ast.ImportDecl*
-  %t_1895 = getelementptr %hkl_hklc.ast.ImportDecl, %hkl_hklc.ast.ImportDecl* %t_1894, i32 0, i32 0
-  %t_1896 = bitcast %hkl_std.list.List__std.string.String* %t_1895 to i8*
-  %t_1897 = bitcast i8* %slot_1883 to i64*
-  %t_1898 = load i64, i64* %t_1897
-  %t_1899 = call i8* @hkl_m_std.list.List__std.string.String_at(i8* %t_1896, i64 %t_1898)
-  %t_1900 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_1899)
-  %t_1903 = bitcast i8* %slot_1902 to { i8*, i64 }*
-  store { i8*, i64 } %t_1900, { i8*, i64 }* %t_1903
-  %t_1904 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_1902)
-  %t_1907 = bitcast i8* %slot_1906 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_1904, %hkl_std.string.String* %t_1907
-  %t_1910 = bitcast i8* %live_1909 to i1*
-  store i1 true, i1* %t_1910
-  %t_1911 = bitcast i8* %slot_1906 to %hkl_std.string.String*
-  %t_1912 = load %hkl_std.string.String, %hkl_std.string.String* %t_1911
-  %t_1913 = bitcast i8* %live_1909 to i1*
-  store i1 false, i1* %t_1913
-  call void @hkl_m_std.list.List__std.string.String_push(i8* %slot_1818, %hkl_std.string.String %t_1912)
-  %t_1914 = bitcast i8* %live_1909 to i1*
-  %t_1915 = load i1, i1* %t_1914
-  br i1 %t_1915, label %then_1916, label %end_1917
-then_1916:
-  call void @hkl_drop_std.string.String(i8* %slot_1906)
-  %t_1918 = bitcast i8* %live_1909 to i1*
-  store i1 false, i1* %t_1918
-  br label %end_1917
-end_1917:
-  br label %step_1887
-step_1887:
-  %t_1919 = bitcast i8* %slot_1883 to i64*
-  %t_1920 = load i64, i64* %t_1919
-  %t_1921 = add i64 %t_1920, 1
-  %t_1922 = bitcast i8* %slot_1883 to i64*
-  store i64 %t_1921, i64* %t_1922
-  br label %for_1885
-end_1888:
-  br label %end_1828
-arm_1863:
-  br label %end_1828
-end_1828:
-  %t_1923 = bitcast i8* %live_1821 to i1*
-  store i1 false, i1* %t_1923
-  %t_1924 = bitcast i8* %slot_1818 to %hkl_std.list.List__std.string.String*
-  %t_1925 = load %hkl_std.list.List__std.string.String, %hkl_std.list.List__std.string.String* %t_1924
-  %t_1926 = bitcast i8* %slot_1722 to i8**
-  %t_1927 = load i8*, i8** %t_1926
-  %t_1928 = bitcast i8* %t_1927 to %hkl_hklc.ast.ImportDecl*
-  %t_1929 = getelementptr %hkl_hklc.ast.ImportDecl, %hkl_hklc.ast.ImportDecl* %t_1928, i32 0, i32 2
-  %t_1930 = bitcast { i1, %hkl_std.list.List__std.string.String }* %t_1929 to i8*
-  %t_1931 = call { i1, %hkl_std.list.List__std.string.String } @hkl_f_hklc.load.copy_listed(i8* %t_1930)
-  %t_1934 = bitcast i8* %slot_1933 to { i1, %hkl_std.list.List__std.string.String }*
-  store { i1, %hkl_std.list.List__std.string.String } %t_1931, { i1, %hkl_std.list.List__std.string.String }* %t_1934
+  %t_1855 = bitcast i8* %live_1853 to i1*
+  store i1 false, i1* %t_1855
+  %t_1856 = bitcast i8* %slot_1850 to %hkl_hklc.ast.Item*
+  %t_1857 = load %hkl_hklc.ast.Item, %hkl_hklc.ast.Item* %t_1856
+  %t_1860 = bitcast i8* %slot_1859 to %hkl_hklc.ast.Item*
+  store %hkl_hklc.ast.Item %t_1857, %hkl_hklc.ast.Item* %t_1860
+  %t_1863 = bitcast i8* %live_1862 to i1*
+  store i1 true, i1* %t_1863
+  %t_1864 = bitcast i8* %slot_1859 to %hkl_hklc.ast.Item*
+  %t_1865 = getelementptr %hkl_hklc.ast.Item, %hkl_hklc.ast.Item* %t_1864, i32 0, i32 1
+  %t_1866 = bitcast %hkl_hklc.ast.ItemKind* %t_1865 to i8*
+  %t_1869 = bitcast i8* %t_1866 to %hkl_hklc.ast.ItemKind*
+  %t_1870 = getelementptr %hkl_hklc.ast.ItemKind, %hkl_hklc.ast.ItemKind* %t_1869, i32 0, i32 0
+  %t_1871 = bitcast i32* %t_1870 to i8*
+  %t_1872 = bitcast i8* %t_1871 to i32*
+  %t_1873 = load i32, i32* %t_1872
+  %t_1874 = icmp eq i32 %t_1873, 0
+  br i1 %t_1874, label %match_1875, label %arm_1868
+match_1875:
+  %t_1876 = bitcast i8* %t_1866 to %hkl_hklc.ast.ItemKind*
+  %t_1877 = getelementptr %hkl_hklc.ast.ItemKind, %hkl_hklc.ast.ItemKind* %t_1876, i32 0, i32 1
+  %t_1878 = bitcast [46 x i64]* %t_1877 to i8*
+  %t_1879 = bitcast i8* %t_1878 to { %hkl_hklc.ast.ImportDecl }*
+  %t_1880 = getelementptr { %hkl_hklc.ast.ImportDecl }, { %hkl_hklc.ast.ImportDecl }* %t_1879, i32 0, i32 0
+  %t_1881 = bitcast %hkl_hklc.ast.ImportDecl* %t_1880 to i8*
+  %t_1884 = bitcast i8* %slot_1883 to i8**
+  store i8* %t_1881, i8** %t_1884
+  %t_1887 = bitcast i8* %slot_1886 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_1887
+  %t_1888 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_1886)
+  %t_1891 = bitcast i8* %slot_1890 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_1888, %hkl_std.string.String* %t_1891
+  %t_1894 = bitcast i8* %live_1893 to i1*
+  store i1 true, i1* %t_1894
+  %t_1895 = bitcast i8* %live_1893 to i1*
+  store i1 false, i1* %t_1895
+  %t_1896 = bitcast i8* %slot_1890 to %hkl_std.string.String*
+  %t_1897 = load %hkl_std.string.String, %hkl_std.string.String* %t_1896
+  %t_1900 = bitcast i8* %slot_1899 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_1897, %hkl_std.string.String* %t_1900
+  %t_1903 = bitcast i8* %live_1902 to i1*
+  store i1 true, i1* %t_1903
+  %t_1904 = bitcast i8* %slot_1883 to i8**
+  %t_1905 = load i8*, i8** %t_1904
+  %t_1906 = bitcast i8* %t_1905 to %hkl_hklc.ast.ImportDecl*
+  %t_1907 = getelementptr %hkl_hklc.ast.ImportDecl, %hkl_hklc.ast.ImportDecl* %t_1906, i32 0, i32 0
+  %t_1908 = bitcast %hkl_std.list.List__std.string.String* %t_1907 to i8*
+  %t_1909 = bitcast i8* %slot_1288 to %hkl_hklc.load.Pending*
+  %t_1910 = getelementptr %hkl_hklc.load.Pending, %hkl_hklc.load.Pending* %t_1909, i32 0, i32 4
+  %t_1911 = bitcast i64* %t_1910 to i8*
+  %t_1912 = bitcast i8* %t_1911 to i64*
+  %t_1913 = load i64, i64* %t_1912
+  %t_1914 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_496)
+  %t_1917 = bitcast i8* %slot_1916 to { i8*, i64 }*
+  store { i8*, i64 } %t_1914, { i8*, i64 }* %t_1917
+  %t_1918 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_466)
+  %t_1921 = bitcast i8* %slot_1920 to { i8*, i64 }*
+  store { i8*, i64 } %t_1918, { i8*, i64 }* %t_1921
+  %t_1922 = call %hkl_std.string.String @hkl_f_hklc.load.find_module(i8* %t_1908, i64 %t_1913, i8* %slot_973, i8* %slot_569, i8* %slot_1916, i8* %slot_1920, i8* %slot_1087, i8* %slot_1899)
+  %t_1925 = bitcast i8* %slot_1924 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_1922, %hkl_std.string.String* %t_1925
+  %t_1928 = bitcast i8* %live_1927 to i1*
+  store i1 true, i1* %t_1928
+  %t_1929 = bitcast i8* %live_1927 to i1*
+  store i1 false, i1* %t_1929
+  %t_1930 = bitcast i8* %slot_1924 to %hkl_std.string.String*
+  %t_1931 = load %hkl_std.string.String, %hkl_std.string.String* %t_1930
+  %t_1934 = bitcast i8* %slot_1933 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_1931, %hkl_std.string.String* %t_1934
   %t_1937 = bitcast i8* %live_1936 to i1*
   store i1 true, i1* %t_1937
-  %t_1938 = bitcast i8* %slot_1933 to { i1, %hkl_std.list.List__std.string.String }*
-  %t_1939 = load { i1, %hkl_std.list.List__std.string.String }, { i1, %hkl_std.list.List__std.string.String }* %t_1938
-  %t_1940 = bitcast i8* %live_1741 to i1*
-  store i1 false, i1* %t_1940
-  %t_1941 = bitcast i8* %slot_1738 to %hkl_std.string.String*
-  %t_1942 = load %hkl_std.string.String, %hkl_std.string.String* %t_1941
-  %t_1943 = bitcast i8* %slot_1698 to %hkl_hklc.ast.Item*
-  %t_1944 = getelementptr %hkl_hklc.ast.Item, %hkl_hklc.ast.Item* %t_1943, i32 0, i32 2
-  %t_1945 = bitcast %hkl_hklc.token.Span* %t_1944 to i8*
-  %t_1946 = bitcast i8* %t_1945 to %hkl_hklc.token.Span*
-  %t_1947 = load %hkl_hklc.token.Span, %hkl_hklc.token.Span* %t_1946
-  %t_1948 = bitcast i8* %slot_1698 to %hkl_hklc.ast.Item*
-  %t_1949 = getelementptr %hkl_hklc.ast.Item, %hkl_hklc.ast.Item* %t_1948, i32 0, i32 0
-  %t_1950 = bitcast %hkl_hklc.ast.Visibility* %t_1949 to i8*
-  %t_1951 = insertvalue %hkl_hklc.ast.Visibility zeroinitializer, i32 2, 0
-  %t_1952 = bitcast i8* %t_1950 to %hkl_hklc.ast.Visibility*
-  %t_1953 = load %hkl_hklc.ast.Visibility, %hkl_hklc.ast.Visibility* %t_1952
-  %t_1956 = bitcast i8* %slot_1955 to %hkl_hklc.ast.Visibility*
-  store %hkl_hklc.ast.Visibility %t_1953, %hkl_hklc.ast.Visibility* %t_1956
-  %t_1959 = bitcast i8* %slot_1958 to %hkl_hklc.ast.Visibility*
-  store %hkl_hklc.ast.Visibility %t_1951, %hkl_hklc.ast.Visibility* %t_1959
-  %t_1960 = call i1 @hkl_eq_hklc.ast.Visibility(i8* %slot_1955, i8* %slot_1958)
-  %t_1961 = bitcast i8* %live_1936 to i1*
-  store i1 false, i1* %t_1961
-  %t_1962 = insertvalue %hkl_hklc.load.Wanted zeroinitializer, %hkl_std.list.List__std.string.String %t_1925, 0
-  %t_1963 = insertvalue %hkl_hklc.load.Wanted %t_1962, { i1, %hkl_std.list.List__std.string.String } %t_1939, 1
-  %t_1964 = insertvalue %hkl_hklc.load.Wanted %t_1963, %hkl_std.string.String %t_1942, 2
-  %t_1965 = insertvalue %hkl_hklc.load.Wanted %t_1964, %hkl_hklc.token.Span %t_1947, 3
-  %t_1966 = insertvalue %hkl_hklc.load.Wanted %t_1965, i1 %t_1960, 4
-  call void @hkl_m_std.list.List__hklc.load.Wanted_push(i8* %slot_1664, %hkl_hklc.load.Wanted %t_1966)
-  %t_1967 = bitcast i8* %live_1936 to i1*
+  %t_1938 = call i64 @hkl_m_std.string.String_len(i8* %slot_1933)
+  %t_1941 = bitcast i8* %slot_1940 to i64*
+  store i64 %t_1938, i64* %t_1941
+  %t_1942 = bitcast i8* %slot_1940 to i64*
+  %t_1943 = load i64, i64* %t_1942
+  %t_1944 = icmp sgt i64 %t_1943, 0
+  br i1 %t_1944, label %then_1945, label %else_1946
+then_1945:
+  %t_1948 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_1933)
+  %t_1951 = bitcast i8* %slot_1950 to { i8*, i64 }*
+  store { i8*, i64 } %t_1948, { i8*, i64 }* %t_1951
+  %t_1952 = bitcast i8* %slot_1859 to %hkl_hklc.ast.Item*
+  %t_1953 = getelementptr %hkl_hklc.ast.Item, %hkl_hklc.ast.Item* %t_1952, i32 0, i32 2
+  %t_1954 = bitcast %hkl_hklc.token.Span* %t_1953 to i8*
+  %t_1955 = bitcast i8* %t_1954 to %hkl_hklc.token.Span*
+  %t_1956 = load %hkl_hklc.token.Span, %hkl_hklc.token.Span* %t_1955
+  %t_1957 = call %hkl_hklc.ast.Diag @hkl_f_hklc.ast.problem(i8* %slot_1950, %hkl_hklc.token.Span %t_1956)
+  %t_1960 = bitcast i8* %slot_1959 to %hkl_hklc.ast.Diag*
+  store %hkl_hklc.ast.Diag %t_1957, %hkl_hklc.ast.Diag* %t_1960
+  %t_1963 = bitcast i8* %live_1962 to i1*
+  store i1 true, i1* %t_1963
+  %t_1964 = bitcast i8* %slot_1959 to %hkl_hklc.ast.Diag*
+  %t_1965 = load %hkl_hklc.ast.Diag, %hkl_hklc.ast.Diag* %t_1964
+  %t_1966 = bitcast i8* %live_1962 to i1*
+  store i1 false, i1* %t_1966
+  call void @hkl_m_std.list.List__hklc.ast.Diag_push(i8* %slot_957, %hkl_hklc.ast.Diag %t_1965)
+  %t_1967 = bitcast i8* %live_1962 to i1*
   %t_1968 = load i1, i1* %t_1967
   br i1 %t_1968, label %then_1969, label %end_1970
 then_1969:
-  call void @hkl_drop_opt_std.list.List__std.string.String(i8* %slot_1933)
-  %t_1971 = bitcast i8* %live_1936 to i1*
+  call void @hkl_drop_hklc.ast.Diag(i8* %slot_1959)
+  %t_1971 = bitcast i8* %live_1962 to i1*
   store i1 false, i1* %t_1971
   br label %end_1970
 end_1970:
-  %t_1972 = bitcast i8* %live_1821 to i1*
-  %t_1973 = load i1, i1* %t_1972
-  br i1 %t_1973, label %then_1974, label %end_1975
-then_1974:
-  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_1818)
-  %t_1976 = bitcast i8* %live_1821 to i1*
-  store i1 false, i1* %t_1976
-  br label %end_1975
-end_1975:
-  %t_1977 = bitcast i8* %live_1812 to i1*
-  %t_1978 = load i1, i1* %t_1977
-  br i1 %t_1978, label %then_1979, label %end_1980
-then_1979:
-  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_1809)
-  %t_1981 = bitcast i8* %live_1812 to i1*
-  store i1 false, i1* %t_1981
-  br label %end_1980
-end_1980:
-  br label %end_1782
-end_1782:
-  %t_1982 = bitcast i8* %live_1771 to i1*
-  %t_1983 = load i1, i1* %t_1982
-  br i1 %t_1983, label %then_1984, label %end_1985
-then_1984:
-  call void @hkl_drop_std.string.String(i8* %slot_1768)
-  %t_1986 = bitcast i8* %live_1771 to i1*
-  store i1 false, i1* %t_1986
-  br label %end_1985
-end_1985:
-  %t_1987 = bitcast i8* %live_1762 to i1*
-  %t_1988 = load i1, i1* %t_1987
-  br i1 %t_1988, label %then_1989, label %end_1990
-then_1989:
-  call void @hkl_drop_std.string.String(i8* %slot_1759)
-  %t_1991 = bitcast i8* %live_1762 to i1*
-  store i1 false, i1* %t_1991
-  br label %end_1990
-end_1990:
-  %t_1992 = bitcast i8* %live_1741 to i1*
-  %t_1993 = load i1, i1* %t_1992
-  br i1 %t_1993, label %then_1994, label %end_1995
-then_1994:
-  call void @hkl_drop_std.string.String(i8* %slot_1738)
-  %t_1996 = bitcast i8* %live_1741 to i1*
-  store i1 false, i1* %t_1996
-  br label %end_1995
-end_1995:
-  %t_1997 = bitcast i8* %live_1732 to i1*
-  %t_1998 = load i1, i1* %t_1997
-  br i1 %t_1998, label %then_1999, label %end_2000
-then_1999:
-  call void @hkl_drop_std.string.String(i8* %slot_1729)
-  %t_2001 = bitcast i8* %live_1732 to i1*
-  store i1 false, i1* %t_2001
-  br label %end_2000
-end_2000:
-  %t_2002 = bitcast i8* %live_1701 to i1*
-  %t_2003 = load i1, i1* %t_2002
-  br i1 %t_2003, label %then_2004, label %end_2005
-then_2004:
-  call void @hkl_drop_hklc.ast.Item(i8* %slot_1698)
-  %t_2006 = bitcast i8* %live_1701 to i1*
-  store i1 false, i1* %t_2006
-  br label %end_2005
-end_2005:
-  %t_2007 = bitcast i8* %live_1692 to i1*
-  %t_2008 = load i1, i1* %t_2007
-  br i1 %t_2008, label %then_2009, label %end_2010
-then_2009:
-  call void @hkl_drop_hklc.ast.Item(i8* %slot_1689)
-  %t_2011 = bitcast i8* %live_1692 to i1*
-  store i1 false, i1* %t_2011
-  br label %end_2010
-end_2010:
-  br label %while_1669
-dead_2013:
-  %t_2012 = bitcast i8* %live_1771 to i1*
-  %t_2014 = load i1, i1* %t_2012
-  br i1 %t_2014, label %then_2015, label %end_2016
-then_2015:
-  call void @hkl_drop_std.string.String(i8* %slot_1768)
-  %t_2017 = bitcast i8* %live_1771 to i1*
-  store i1 false, i1* %t_2017
-  br label %end_2016
-end_2016:
-  %t_2018 = bitcast i8* %live_1762 to i1*
-  %t_2019 = load i1, i1* %t_2018
-  br i1 %t_2019, label %then_2020, label %end_2021
-then_2020:
-  call void @hkl_drop_std.string.String(i8* %slot_1759)
-  %t_2022 = bitcast i8* %live_1762 to i1*
+  br label %end_1947
+else_1946:
+  %t_1972 = call %hkl_std.list.List__std.string.String @hkl_m_std.list.List__std.string.String_new()
+  %t_1975 = bitcast i8* %slot_1974 to %hkl_std.list.List__std.string.String*
+  store %hkl_std.list.List__std.string.String %t_1972, %hkl_std.list.List__std.string.String* %t_1975
+  %t_1978 = bitcast i8* %live_1977 to i1*
+  store i1 true, i1* %t_1978
+  %t_1979 = bitcast i8* %live_1977 to i1*
+  store i1 false, i1* %t_1979
+  %t_1980 = bitcast i8* %slot_1974 to %hkl_std.list.List__std.string.String*
+  %t_1981 = load %hkl_std.list.List__std.string.String, %hkl_std.list.List__std.string.String* %t_1980
+  %t_1984 = bitcast i8* %slot_1983 to %hkl_std.list.List__std.string.String*
+  store %hkl_std.list.List__std.string.String %t_1981, %hkl_std.list.List__std.string.String* %t_1984
+  %t_1987 = bitcast i8* %live_1986 to i1*
+  store i1 true, i1* %t_1987
+  %t_1988 = bitcast i8* %slot_1883 to i8**
+  %t_1989 = load i8*, i8** %t_1988
+  %t_1990 = bitcast i8* %t_1989 to %hkl_hklc.ast.ImportDecl*
+  %t_1991 = getelementptr %hkl_hklc.ast.ImportDecl, %hkl_hklc.ast.ImportDecl* %t_1990, i32 0, i32 1
+  %t_1992 = bitcast { i1, %hkl_std.string.String }* %t_1991 to i8*
+  %t_1995 = bitcast i8* %t_1992 to { i1, %hkl_std.string.String }*
+  %t_1996 = getelementptr { i1, %hkl_std.string.String }, { i1, %hkl_std.string.String }* %t_1995, i32 0, i32 0
+  %t_1997 = bitcast i1* %t_1996 to i8*
+  %t_1998 = bitcast i8* %t_1997 to i1*
+  %t_1999 = load i1, i1* %t_1998
+  br i1 %t_1999, label %match_2000, label %arm_1994
+match_2000:
+  %t_2001 = bitcast i8* %t_1992 to { i1, %hkl_std.string.String }*
+  %t_2002 = getelementptr { i1, %hkl_std.string.String }, { i1, %hkl_std.string.String }* %t_2001, i32 0, i32 1
+  %t_2003 = bitcast %hkl_std.string.String* %t_2002 to i8*
+  %t_2006 = bitcast i8* %slot_2005 to i8**
+  store i8* %t_2003, i8** %t_2006
+  %t_2007 = bitcast i8* %slot_2005 to i8**
+  %t_2008 = load i8*, i8** %t_2007
+  %t_2009 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_2008)
+  %t_2012 = bitcast i8* %slot_2011 to { i8*, i64 }*
+  store { i8*, i64 } %t_2009, { i8*, i64 }* %t_2012
+  %t_2013 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_2011)
+  %t_2016 = bitcast i8* %slot_2015 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_2013, %hkl_std.string.String* %t_2016
+  %t_2019 = bitcast i8* %live_2018 to i1*
+  store i1 true, i1* %t_2019
+  %t_2020 = bitcast i8* %slot_2015 to %hkl_std.string.String*
+  %t_2021 = load %hkl_std.string.String, %hkl_std.string.String* %t_2020
+  %t_2022 = bitcast i8* %live_2018 to i1*
   store i1 false, i1* %t_2022
-  br label %end_2021
-end_2021:
-  %t_2023 = bitcast i8* %live_1741 to i1*
+  call void @hkl_m_std.list.List__std.string.String_push(i8* %slot_1983, %hkl_std.string.String %t_2021)
+  %t_2023 = bitcast i8* %live_2018 to i1*
   %t_2024 = load i1, i1* %t_2023
   br i1 %t_2024, label %then_2025, label %end_2026
 then_2025:
-  call void @hkl_drop_std.string.String(i8* %slot_1738)
-  %t_2027 = bitcast i8* %live_1741 to i1*
+  call void @hkl_drop_std.string.String(i8* %slot_2015)
+  %t_2027 = bitcast i8* %live_2018 to i1*
   store i1 false, i1* %t_2027
   br label %end_2026
 end_2026:
-  %t_2028 = bitcast i8* %live_1732 to i1*
-  %t_2029 = load i1, i1* %t_2028
-  br i1 %t_2029, label %then_2030, label %end_2031
-then_2030:
-  call void @hkl_drop_std.string.String(i8* %slot_1729)
-  %t_2032 = bitcast i8* %live_1732 to i1*
-  store i1 false, i1* %t_2032
-  br label %end_2031
-end_2031:
-  br label %end_1706
-arm_1707:
-  br label %end_1706
-arm_2033:
-  br label %end_1706
-end_1706:
-  %t_2034 = bitcast i8* %slot_1648 to %hkl_hklc.link.LinkFile*
-  %t_2035 = getelementptr %hkl_hklc.link.LinkFile, %hkl_hklc.link.LinkFile* %t_2034, i32 0, i32 0
-  %t_2036 = bitcast %hkl_std.list.List__hklc.ast.Item* %t_2035 to i8*
-  %t_2037 = bitcast i8* %live_1701 to i1*
-  store i1 false, i1* %t_2037
-  %t_2038 = bitcast i8* %slot_1698 to %hkl_hklc.ast.Item*
-  %t_2039 = load %hkl_hklc.ast.Item, %hkl_hklc.ast.Item* %t_2038
-  call void @hkl_m_std.list.List__hklc.ast.Item_push(i8* %t_2036, %hkl_hklc.ast.Item %t_2039)
-  %t_2040 = bitcast i8* %live_1701 to i1*
-  %t_2041 = load i1, i1* %t_2040
-  br i1 %t_2041, label %then_2042, label %end_2043
-then_2042:
-  call void @hkl_drop_hklc.ast.Item(i8* %slot_1698)
-  %t_2044 = bitcast i8* %live_1701 to i1*
-  store i1 false, i1* %t_2044
-  br label %end_2043
-end_2043:
-  %t_2045 = bitcast i8* %live_1692 to i1*
-  %t_2046 = load i1, i1* %t_2045
-  br i1 %t_2046, label %then_2047, label %end_2048
-then_2047:
-  call void @hkl_drop_hklc.ast.Item(i8* %slot_1689)
-  %t_2049 = bitcast i8* %live_1692 to i1*
-  store i1 false, i1* %t_2049
-  br label %end_2048
-end_2048:
-  br label %while_1669
-end_1672:
-  %t_2050 = bitcast i8* %live_1651 to i1*
-  store i1 false, i1* %t_2050
-  %t_2051 = bitcast i8* %slot_1648 to %hkl_hklc.link.LinkFile*
-  %t_2052 = load %hkl_hklc.link.LinkFile, %hkl_hklc.link.LinkFile* %t_2051
-  call void @hkl_m_std.list.List__hklc.link.LinkFile_push(i8* %slot_954, %hkl_hklc.link.LinkFile %t_2052)
-  %t_2053 = bitcast i8* %live_1667 to i1*
-  store i1 false, i1* %t_2053
-  %t_2054 = bitcast i8* %slot_1664 to %hkl_std.list.List__hklc.load.Wanted*
-  %t_2055 = load %hkl_std.list.List__hklc.load.Wanted, %hkl_std.list.List__hklc.load.Wanted* %t_2054
-  call void @hkl_m_std.list.List__std.list.List__hklc.load.Wanted_push(i8* %slot_986, %hkl_std.list.List__hklc.load.Wanted %t_2055)
-  %t_2056 = bitcast i8* %live_1667 to i1*
-  %t_2057 = load i1, i1* %t_2056
-  br i1 %t_2057, label %then_2058, label %end_2059
-then_2058:
-  call void @hkl_drop_std.list.List__hklc.load.Wanted(i8* %slot_1664)
-  %t_2060 = bitcast i8* %live_1667 to i1*
-  store i1 false, i1* %t_2060
-  br label %end_2059
-end_2059:
-  %t_2061 = bitcast i8* %live_1658 to i1*
-  %t_2062 = load i1, i1* %t_2061
-  br i1 %t_2062, label %then_2063, label %end_2064
-then_2063:
-  call void @hkl_drop_std.list.List__hklc.load.Wanted(i8* %slot_1655)
-  %t_2065 = bitcast i8* %live_1658 to i1*
-  store i1 false, i1* %t_2065
-  br label %end_2064
-end_2064:
-  %t_2066 = bitcast i8* %live_1651 to i1*
-  %t_2067 = load i1, i1* %t_2066
-  br i1 %t_2067, label %then_2068, label %end_2069
-then_2068:
-  call void @hkl_drop_hklc.link.LinkFile(i8* %slot_1648)
-  %t_2070 = bitcast i8* %live_1651 to i1*
-  store i1 false, i1* %t_2070
-  br label %end_2069
-end_2069:
-  %t_2071 = bitcast i8* %live_1633 to i1*
-  %t_2072 = load i1, i1* %t_2071
-  br i1 %t_2072, label %then_2073, label %end_2074
-then_2073:
-  call void @hkl_drop_std.list.List__hklc.link.LinkImport(i8* %slot_1630)
-  %t_2075 = bitcast i8* %live_1633 to i1*
-  store i1 false, i1* %t_2075
-  br label %end_2074
-end_2074:
-  %t_2076 = bitcast i8* %live_1624 to i1*
-  %t_2077 = load i1, i1* %t_2076
-  br i1 %t_2077, label %then_2078, label %end_2079
-then_2078:
-  call void @hkl_drop_std.list.List__hklc.ast.Item(i8* %slot_1621)
-  %t_2080 = bitcast i8* %live_1624 to i1*
-  store i1 false, i1* %t_2080
-  br label %end_2079
-end_2079:
-  %t_2081 = bitcast i8* %live_1391 to i1*
-  %t_2082 = load i1, i1* %t_2081
-  br i1 %t_2082, label %then_2083, label %end_2084
-then_2083:
-  call void @hkl_drop_std.list.List__hklc.ast.Item(i8* %slot_1388)
-  %t_2085 = bitcast i8* %live_1391 to i1*
-  store i1 false, i1* %t_2085
-  br label %end_2084
-end_2084:
-  %t_2086 = bitcast i8* %live_1382 to i1*
-  %t_2087 = load i1, i1* %t_2086
-  br i1 %t_2087, label %then_2088, label %end_2089
-then_2088:
-  call void @hkl_drop_std.list.List__hklc.ast.Item(i8* %slot_1379)
-  %t_2090 = bitcast i8* %live_1382 to i1*
-  store i1 false, i1* %t_2090
-  br label %end_2089
-end_2089:
-  %t_2091 = bitcast i8* %live_1172 to i1*
-  %t_2092 = load i1, i1* %t_2091
-  br i1 %t_2092, label %then_2093, label %end_2094
-then_2093:
-  call void @hkl_drop_std.string.String(i8* %slot_1169)
-  %t_2095 = bitcast i8* %live_1172 to i1*
-  store i1 false, i1* %t_2095
-  br label %end_2094
-end_2094:
-  %t_2096 = bitcast i8* %live_1163 to i1*
-  %t_2097 = load i1, i1* %t_2096
-  br i1 %t_2097, label %then_2098, label %end_2099
-then_2098:
-  call void @hkl_drop_std.string.String(i8* %slot_1160)
-  %t_2100 = bitcast i8* %live_1163 to i1*
-  store i1 false, i1* %t_2100
-  br label %end_2099
-end_2099:
-  %t_2101 = bitcast i8* %live_1131 to i1*
-  %t_2102 = load i1, i1* %t_2101
-  br i1 %t_2102, label %then_2103, label %end_2104
-then_2103:
-  call void @hkl_drop_hklc.load.Pending(i8* %slot_1128)
-  %t_2105 = bitcast i8* %live_1131 to i1*
+  br label %end_1993
+arm_1994:
+  %t_2029 = bitcast i8* %t_1992 to { i1, %hkl_std.string.String }*
+  %t_2030 = getelementptr { i1, %hkl_std.string.String }, { i1, %hkl_std.string.String }* %t_2029, i32 0, i32 0
+  %t_2031 = bitcast i1* %t_2030 to i8*
+  %t_2032 = bitcast i8* %t_2031 to i1*
+  %t_2033 = load i1, i1* %t_2032
+  %t_2034 = xor i1 %t_2033, true
+  br i1 %t_2034, label %match_2035, label %arm_2028
+match_2035:
+  %t_2036 = bitcast i8* %slot_1883 to i8**
+  %t_2037 = load i8*, i8** %t_2036
+  %t_2038 = bitcast i8* %t_2037 to %hkl_hklc.ast.ImportDecl*
+  %t_2039 = getelementptr %hkl_hklc.ast.ImportDecl, %hkl_hklc.ast.ImportDecl* %t_2038, i32 0, i32 0
+  %t_2040 = bitcast %hkl_std.list.List__std.string.String* %t_2039 to i8*
+  %t_2041 = call i64 @hkl_m_std.list.List__std.string.String_len(i8* %t_2040)
+  %t_2044 = bitcast i8* %slot_2043 to i64*
+  store i64 %t_2041, i64* %t_2044
+  %t_2045 = bitcast i8* %slot_2043 to i64*
+  %t_2046 = load i64, i64* %t_2045
+  %t_2049 = bitcast i8* %slot_2048 to i64*
+  store i64 0, i64* %t_2049
+  br label %for_2050
+for_2050:
+  %t_2054 = bitcast i8* %slot_2048 to i64*
+  %t_2055 = load i64, i64* %t_2054
+  %t_2056 = icmp slt i64 %t_2055, %t_2046
+  br i1 %t_2056, label %body_2051, label %end_2053
+body_2051:
+  %t_2057 = bitcast i8* %slot_1883 to i8**
+  %t_2058 = load i8*, i8** %t_2057
+  %t_2059 = bitcast i8* %t_2058 to %hkl_hklc.ast.ImportDecl*
+  %t_2060 = getelementptr %hkl_hklc.ast.ImportDecl, %hkl_hklc.ast.ImportDecl* %t_2059, i32 0, i32 0
+  %t_2061 = bitcast %hkl_std.list.List__std.string.String* %t_2060 to i8*
+  %t_2062 = bitcast i8* %slot_2048 to i64*
+  %t_2063 = load i64, i64* %t_2062
+  %t_2064 = call i8* @hkl_m_std.list.List__std.string.String_at(i8* %t_2061, i64 %t_2063)
+  %t_2065 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_2064)
+  %t_2068 = bitcast i8* %slot_2067 to { i8*, i64 }*
+  store { i8*, i64 } %t_2065, { i8*, i64 }* %t_2068
+  %t_2069 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_2067)
+  %t_2072 = bitcast i8* %slot_2071 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_2069, %hkl_std.string.String* %t_2072
+  %t_2075 = bitcast i8* %live_2074 to i1*
+  store i1 true, i1* %t_2075
+  %t_2076 = bitcast i8* %slot_2071 to %hkl_std.string.String*
+  %t_2077 = load %hkl_std.string.String, %hkl_std.string.String* %t_2076
+  %t_2078 = bitcast i8* %live_2074 to i1*
+  store i1 false, i1* %t_2078
+  call void @hkl_m_std.list.List__std.string.String_push(i8* %slot_1983, %hkl_std.string.String %t_2077)
+  %t_2079 = bitcast i8* %live_2074 to i1*
+  %t_2080 = load i1, i1* %t_2079
+  br i1 %t_2080, label %then_2081, label %end_2082
+then_2081:
+  call void @hkl_drop_std.string.String(i8* %slot_2071)
+  %t_2083 = bitcast i8* %live_2074 to i1*
+  store i1 false, i1* %t_2083
+  br label %end_2082
+end_2082:
+  br label %step_2052
+step_2052:
+  %t_2084 = bitcast i8* %slot_2048 to i64*
+  %t_2085 = load i64, i64* %t_2084
+  %t_2086 = add i64 %t_2085, 1
+  %t_2087 = bitcast i8* %slot_2048 to i64*
+  store i64 %t_2086, i64* %t_2087
+  br label %for_2050
+end_2053:
+  br label %end_1993
+arm_2028:
+  br label %end_1993
+end_1993:
+  %t_2088 = bitcast i8* %live_1986 to i1*
+  store i1 false, i1* %t_2088
+  %t_2089 = bitcast i8* %slot_1983 to %hkl_std.list.List__std.string.String*
+  %t_2090 = load %hkl_std.list.List__std.string.String, %hkl_std.list.List__std.string.String* %t_2089
+  %t_2091 = bitcast i8* %slot_1883 to i8**
+  %t_2092 = load i8*, i8** %t_2091
+  %t_2093 = bitcast i8* %t_2092 to %hkl_hklc.ast.ImportDecl*
+  %t_2094 = getelementptr %hkl_hklc.ast.ImportDecl, %hkl_hklc.ast.ImportDecl* %t_2093, i32 0, i32 2
+  %t_2095 = bitcast { i1, %hkl_std.list.List__std.string.String }* %t_2094 to i8*
+  %t_2096 = call { i1, %hkl_std.list.List__std.string.String } @hkl_f_hklc.load.copy_listed(i8* %t_2095)
+  %t_2099 = bitcast i8* %slot_2098 to { i1, %hkl_std.list.List__std.string.String }*
+  store { i1, %hkl_std.list.List__std.string.String } %t_2096, { i1, %hkl_std.list.List__std.string.String }* %t_2099
+  %t_2102 = bitcast i8* %live_2101 to i1*
+  store i1 true, i1* %t_2102
+  %t_2103 = bitcast i8* %slot_2098 to { i1, %hkl_std.list.List__std.string.String }*
+  %t_2104 = load { i1, %hkl_std.list.List__std.string.String }, { i1, %hkl_std.list.List__std.string.String }* %t_2103
+  %t_2105 = bitcast i8* %live_1902 to i1*
   store i1 false, i1* %t_2105
-  br label %end_2104
-end_2104:
-  %t_2106 = bitcast i8* %live_1122 to i1*
-  %t_2107 = load i1, i1* %t_2106
-  br i1 %t_2107, label %then_2108, label %end_2109
-then_2108:
-  call void @hkl_drop_hklc.load.Pending(i8* %slot_1119)
-  %t_2110 = bitcast i8* %live_1122 to i1*
-  store i1 false, i1* %t_2110
-  br label %end_2109
-end_2109:
-  br label %while_1106
-end_1109:
-  %t_2111 = call i64 @hkl_m_std.list.List__hklc.link.LinkFile_len(i8* %slot_954)
-  %t_2114 = bitcast i8* %slot_2113 to i64*
-  store i64 %t_2111, i64* %t_2114
-  %t_2115 = bitcast i8* %slot_2113 to i64*
-  %t_2116 = load i64, i64* %t_2115
-  %t_2119 = bitcast i8* %slot_2118 to i64*
-  store i64 0, i64* %t_2119
-  br label %for_2120
-for_2120:
-  %t_2124 = bitcast i8* %slot_2118 to i64*
-  %t_2125 = load i64, i64* %t_2124
-  %t_2126 = icmp slt i64 %t_2125, %t_2116
-  br i1 %t_2126, label %body_2121, label %end_2123
-body_2121:
-  %t_2127 = bitcast i8* %slot_2118 to i64*
-  %t_2128 = load i64, i64* %t_2127
-  %t_2129 = call i8* @hkl_m_std.list.List__std.list.List__hklc.load.Wanted_at(i8* %slot_986, i64 %t_2128)
-  %t_2130 = call i64 @hkl_m_std.list.List__hklc.load.Wanted_len(i8* %t_2129)
-  %t_2133 = bitcast i8* %slot_2132 to i64*
-  store i64 %t_2130, i64* %t_2133
-  %t_2134 = bitcast i8* %slot_2132 to i64*
-  %t_2135 = load i64, i64* %t_2134
-  %t_2138 = bitcast i8* %slot_2137 to i64*
-  store i64 0, i64* %t_2138
-  br label %for_2139
-for_2139:
-  %t_2143 = bitcast i8* %slot_2137 to i64*
-  %t_2144 = load i64, i64* %t_2143
-  %t_2145 = icmp slt i64 %t_2144, %t_2135
-  br i1 %t_2145, label %body_2140, label %end_2142
-body_2140:
-  %t_2146 = bitcast i8* %slot_2118 to i64*
-  %t_2147 = load i64, i64* %t_2146
-  %t_2148 = call i8* @hkl_m_std.list.List__std.list.List__hklc.load.Wanted_at(i8* %slot_986, i64 %t_2147)
-  %t_2149 = bitcast i8* %slot_2137 to i64*
-  %t_2150 = load i64, i64* %t_2149
-  %t_2151 = call i8* @hkl_m_std.list.List__hklc.load.Wanted_at(i8* %t_2148, i64 %t_2150)
-  %t_2154 = bitcast i8* %slot_2153 to i8**
-  store i8* %t_2151, i8** %t_2154
-  %t_2155 = bitcast i8* %slot_2153 to i8**
-  %t_2156 = load i8*, i8** %t_2155
-  %t_2157 = bitcast i8* %t_2156 to %hkl_hklc.load.Wanted*
-  %t_2158 = getelementptr %hkl_hklc.load.Wanted, %hkl_hklc.load.Wanted* %t_2157, i32 0, i32 2
-  %t_2159 = bitcast %hkl_std.string.String* %t_2158 to i8*
-  %t_2160 = call i1 @hkl_m_std.map.Map__std.string.String__int64_contains(i8* %slot_938, i8* %t_2159)
-  %t_2163 = bitcast i8* %slot_2162 to i1*
-  store i1 %t_2160, i1* %t_2163
-  %t_2164 = bitcast i8* %slot_2162 to i1*
-  %t_2165 = load i1, i1* %t_2164
-  br i1 %t_2165, label %then_2166, label %end_2168
-then_2166:
-  %t_2169 = bitcast i8* %slot_2153 to i8**
-  %t_2170 = load i8*, i8** %t_2169
-  %t_2171 = bitcast i8* %t_2170 to %hkl_hklc.load.Wanted*
-  %t_2172 = getelementptr %hkl_hklc.load.Wanted, %hkl_hklc.load.Wanted* %t_2171, i32 0, i32 2
-  %t_2173 = bitcast %hkl_std.string.String* %t_2172 to i8*
-  %t_2174 = call i8* @hkl_m_std.map.Map__std.string.String__int64_at(i8* %slot_938, i8* %t_2173)
-  %t_2177 = bitcast i8* %slot_2176 to i8**
-  store i8* %t_2174, i8** %t_2177
-  %t_2178 = bitcast i8* %slot_2176 to i8**
-  %t_2179 = load i8*, i8** %t_2178
-  %t_2180 = bitcast i8* %t_2179 to i64*
-  %t_2181 = load i64, i64* %t_2180
-  %t_2184 = bitcast i8* %slot_2183 to i64*
-  store i64 %t_2181, i64* %t_2184
-  %t_2185 = call %hkl_std.list.List__std.string.String @hkl_m_std.list.List__std.string.String_new()
-  %t_2188 = bitcast i8* %slot_2187 to %hkl_std.list.List__std.string.String*
-  store %hkl_std.list.List__std.string.String %t_2185, %hkl_std.list.List__std.string.String* %t_2188
-  %t_2191 = bitcast i8* %live_2190 to i1*
-  store i1 true, i1* %t_2191
-  %t_2192 = bitcast i8* %live_2190 to i1*
+  %t_2106 = bitcast i8* %slot_1899 to %hkl_std.string.String*
+  %t_2107 = load %hkl_std.string.String, %hkl_std.string.String* %t_2106
+  %t_2108 = bitcast i8* %slot_1859 to %hkl_hklc.ast.Item*
+  %t_2109 = getelementptr %hkl_hklc.ast.Item, %hkl_hklc.ast.Item* %t_2108, i32 0, i32 2
+  %t_2110 = bitcast %hkl_hklc.token.Span* %t_2109 to i8*
+  %t_2111 = bitcast i8* %t_2110 to %hkl_hklc.token.Span*
+  %t_2112 = load %hkl_hklc.token.Span, %hkl_hklc.token.Span* %t_2111
+  %t_2113 = bitcast i8* %slot_1859 to %hkl_hklc.ast.Item*
+  %t_2114 = getelementptr %hkl_hklc.ast.Item, %hkl_hklc.ast.Item* %t_2113, i32 0, i32 0
+  %t_2115 = bitcast %hkl_hklc.ast.Visibility* %t_2114 to i8*
+  %t_2116 = insertvalue %hkl_hklc.ast.Visibility zeroinitializer, i32 2, 0
+  %t_2117 = bitcast i8* %t_2115 to %hkl_hklc.ast.Visibility*
+  %t_2118 = load %hkl_hklc.ast.Visibility, %hkl_hklc.ast.Visibility* %t_2117
+  %t_2121 = bitcast i8* %slot_2120 to %hkl_hklc.ast.Visibility*
+  store %hkl_hklc.ast.Visibility %t_2118, %hkl_hklc.ast.Visibility* %t_2121
+  %t_2124 = bitcast i8* %slot_2123 to %hkl_hklc.ast.Visibility*
+  store %hkl_hklc.ast.Visibility %t_2116, %hkl_hklc.ast.Visibility* %t_2124
+  %t_2125 = call i1 @hkl_eq_hklc.ast.Visibility(i8* %slot_2120, i8* %slot_2123)
+  %t_2126 = bitcast i8* %live_2101 to i1*
+  store i1 false, i1* %t_2126
+  %t_2127 = insertvalue %hkl_hklc.load.Wanted zeroinitializer, %hkl_std.list.List__std.string.String %t_2090, 0
+  %t_2128 = insertvalue %hkl_hklc.load.Wanted %t_2127, { i1, %hkl_std.list.List__std.string.String } %t_2104, 1
+  %t_2129 = insertvalue %hkl_hklc.load.Wanted %t_2128, %hkl_std.string.String %t_2107, 2
+  %t_2130 = insertvalue %hkl_hklc.load.Wanted %t_2129, %hkl_hklc.token.Span %t_2112, 3
+  %t_2131 = insertvalue %hkl_hklc.load.Wanted %t_2130, i1 %t_2125, 4
+  call void @hkl_m_std.list.List__hklc.load.Wanted_push(i8* %slot_1825, %hkl_hklc.load.Wanted %t_2131)
+  %t_2132 = bitcast i8* %live_2101 to i1*
+  %t_2133 = load i1, i1* %t_2132
+  br i1 %t_2133, label %then_2134, label %end_2135
+then_2134:
+  call void @hkl_drop_opt_std.list.List__std.string.String(i8* %slot_2098)
+  %t_2136 = bitcast i8* %live_2101 to i1*
+  store i1 false, i1* %t_2136
+  br label %end_2135
+end_2135:
+  %t_2137 = bitcast i8* %live_1986 to i1*
+  %t_2138 = load i1, i1* %t_2137
+  br i1 %t_2138, label %then_2139, label %end_2140
+then_2139:
+  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_1983)
+  %t_2141 = bitcast i8* %live_1986 to i1*
+  store i1 false, i1* %t_2141
+  br label %end_2140
+end_2140:
+  %t_2142 = bitcast i8* %live_1977 to i1*
+  %t_2143 = load i1, i1* %t_2142
+  br i1 %t_2143, label %then_2144, label %end_2145
+then_2144:
+  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_1974)
+  %t_2146 = bitcast i8* %live_1977 to i1*
+  store i1 false, i1* %t_2146
+  br label %end_2145
+end_2145:
+  br label %end_1947
+end_1947:
+  %t_2147 = bitcast i8* %live_1936 to i1*
+  %t_2148 = load i1, i1* %t_2147
+  br i1 %t_2148, label %then_2149, label %end_2150
+then_2149:
+  call void @hkl_drop_std.string.String(i8* %slot_1933)
+  %t_2151 = bitcast i8* %live_1936 to i1*
+  store i1 false, i1* %t_2151
+  br label %end_2150
+end_2150:
+  %t_2152 = bitcast i8* %live_1927 to i1*
+  %t_2153 = load i1, i1* %t_2152
+  br i1 %t_2153, label %then_2154, label %end_2155
+then_2154:
+  call void @hkl_drop_std.string.String(i8* %slot_1924)
+  %t_2156 = bitcast i8* %live_1927 to i1*
+  store i1 false, i1* %t_2156
+  br label %end_2155
+end_2155:
+  %t_2157 = bitcast i8* %live_1902 to i1*
+  %t_2158 = load i1, i1* %t_2157
+  br i1 %t_2158, label %then_2159, label %end_2160
+then_2159:
+  call void @hkl_drop_std.string.String(i8* %slot_1899)
+  %t_2161 = bitcast i8* %live_1902 to i1*
+  store i1 false, i1* %t_2161
+  br label %end_2160
+end_2160:
+  %t_2162 = bitcast i8* %live_1893 to i1*
+  %t_2163 = load i1, i1* %t_2162
+  br i1 %t_2163, label %then_2164, label %end_2165
+then_2164:
+  call void @hkl_drop_std.string.String(i8* %slot_1890)
+  %t_2166 = bitcast i8* %live_1893 to i1*
+  store i1 false, i1* %t_2166
+  br label %end_2165
+end_2165:
+  %t_2167 = bitcast i8* %live_1862 to i1*
+  %t_2168 = load i1, i1* %t_2167
+  br i1 %t_2168, label %then_2169, label %end_2170
+then_2169:
+  call void @hkl_drop_hklc.ast.Item(i8* %slot_1859)
+  %t_2171 = bitcast i8* %live_1862 to i1*
+  store i1 false, i1* %t_2171
+  br label %end_2170
+end_2170:
+  %t_2172 = bitcast i8* %live_1853 to i1*
+  %t_2173 = load i1, i1* %t_2172
+  br i1 %t_2173, label %then_2174, label %end_2175
+then_2174:
+  call void @hkl_drop_hklc.ast.Item(i8* %slot_1850)
+  %t_2176 = bitcast i8* %live_1853 to i1*
+  store i1 false, i1* %t_2176
+  br label %end_2175
+end_2175:
+  br label %while_1830
+dead_2178:
+  %t_2177 = bitcast i8* %live_1936 to i1*
+  %t_2179 = load i1, i1* %t_2177
+  br i1 %t_2179, label %then_2180, label %end_2181
+then_2180:
+  call void @hkl_drop_std.string.String(i8* %slot_1933)
+  %t_2182 = bitcast i8* %live_1936 to i1*
+  store i1 false, i1* %t_2182
+  br label %end_2181
+end_2181:
+  %t_2183 = bitcast i8* %live_1927 to i1*
+  %t_2184 = load i1, i1* %t_2183
+  br i1 %t_2184, label %then_2185, label %end_2186
+then_2185:
+  call void @hkl_drop_std.string.String(i8* %slot_1924)
+  %t_2187 = bitcast i8* %live_1927 to i1*
+  store i1 false, i1* %t_2187
+  br label %end_2186
+end_2186:
+  %t_2188 = bitcast i8* %live_1902 to i1*
+  %t_2189 = load i1, i1* %t_2188
+  br i1 %t_2189, label %then_2190, label %end_2191
+then_2190:
+  call void @hkl_drop_std.string.String(i8* %slot_1899)
+  %t_2192 = bitcast i8* %live_1902 to i1*
   store i1 false, i1* %t_2192
-  %t_2193 = bitcast i8* %slot_2187 to %hkl_std.list.List__std.string.String*
-  %t_2194 = load %hkl_std.list.List__std.string.String, %hkl_std.list.List__std.string.String* %t_2193
-  %t_2197 = bitcast i8* %slot_2196 to %hkl_std.list.List__std.string.String*
-  store %hkl_std.list.List__std.string.String %t_2194, %hkl_std.list.List__std.string.String* %t_2197
-  %t_2200 = bitcast i8* %live_2199 to i1*
-  store i1 true, i1* %t_2200
-  %t_2201 = bitcast i8* %slot_2153 to i8**
-  %t_2202 = load i8*, i8** %t_2201
-  %t_2203 = bitcast i8* %t_2202 to %hkl_hklc.load.Wanted*
-  %t_2204 = getelementptr %hkl_hklc.load.Wanted, %hkl_hklc.load.Wanted* %t_2203, i32 0, i32 0
-  %t_2205 = bitcast %hkl_std.list.List__std.string.String* %t_2204 to i8*
-  %t_2206 = call i64 @hkl_m_std.list.List__std.string.String_len(i8* %t_2205)
-  %t_2209 = bitcast i8* %slot_2208 to i64*
-  store i64 %t_2206, i64* %t_2209
-  %t_2210 = bitcast i8* %slot_2208 to i64*
-  %t_2211 = load i64, i64* %t_2210
-  %t_2214 = bitcast i8* %slot_2213 to i64*
-  store i64 0, i64* %t_2214
-  br label %for_2215
-for_2215:
-  %t_2219 = bitcast i8* %slot_2213 to i64*
-  %t_2220 = load i64, i64* %t_2219
-  %t_2221 = icmp slt i64 %t_2220, %t_2211
-  br i1 %t_2221, label %body_2216, label %end_2218
-body_2216:
-  %t_2222 = bitcast i8* %slot_2153 to i8**
-  %t_2223 = load i8*, i8** %t_2222
-  %t_2224 = bitcast i8* %t_2223 to %hkl_hklc.load.Wanted*
-  %t_2225 = getelementptr %hkl_hklc.load.Wanted, %hkl_hklc.load.Wanted* %t_2224, i32 0, i32 0
-  %t_2226 = bitcast %hkl_std.list.List__std.string.String* %t_2225 to i8*
-  %t_2227 = bitcast i8* %slot_2213 to i64*
-  %t_2228 = load i64, i64* %t_2227
-  %t_2229 = call i8* @hkl_m_std.list.List__std.string.String_at(i8* %t_2226, i64 %t_2228)
-  %t_2230 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_2229)
-  %t_2233 = bitcast i8* %slot_2232 to { i8*, i64 }*
-  store { i8*, i64 } %t_2230, { i8*, i64 }* %t_2233
-  %t_2234 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_2232)
-  %t_2237 = bitcast i8* %slot_2236 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_2234, %hkl_std.string.String* %t_2237
-  %t_2240 = bitcast i8* %live_2239 to i1*
-  store i1 true, i1* %t_2240
-  %t_2241 = bitcast i8* %slot_2236 to %hkl_std.string.String*
-  %t_2242 = load %hkl_std.string.String, %hkl_std.string.String* %t_2241
-  %t_2243 = bitcast i8* %live_2239 to i1*
-  store i1 false, i1* %t_2243
-  call void @hkl_m_std.list.List__std.string.String_push(i8* %slot_2196, %hkl_std.string.String %t_2242)
-  %t_2244 = bitcast i8* %live_2239 to i1*
-  %t_2245 = load i1, i1* %t_2244
-  br i1 %t_2245, label %then_2246, label %end_2247
-then_2246:
-  call void @hkl_drop_std.string.String(i8* %slot_2236)
-  %t_2248 = bitcast i8* %live_2239 to i1*
-  store i1 false, i1* %t_2248
-  br label %end_2247
-end_2247:
-  br label %step_2217
-step_2217:
-  %t_2249 = bitcast i8* %slot_2213 to i64*
-  %t_2250 = load i64, i64* %t_2249
-  %t_2251 = add i64 %t_2250, 1
-  %t_2252 = bitcast i8* %slot_2213 to i64*
-  store i64 %t_2251, i64* %t_2252
-  br label %for_2215
-end_2218:
-  %t_2253 = bitcast i8* %slot_2118 to i64*
-  %t_2254 = load i64, i64* %t_2253
-  %t_2255 = call i8* @hkl_m_std.list.List__hklc.link.LinkFile_at(i8* %slot_954, i64 %t_2254)
-  %t_2256 = bitcast i8* %t_2255 to %hkl_hklc.link.LinkFile*
-  %t_2257 = getelementptr %hkl_hklc.link.LinkFile, %hkl_hklc.link.LinkFile* %t_2256, i32 0, i32 1
-  %t_2258 = bitcast %hkl_std.list.List__hklc.link.LinkImport* %t_2257 to i8*
-  %t_2259 = bitcast i8* %live_2199 to i1*
-  store i1 false, i1* %t_2259
-  %t_2260 = bitcast i8* %slot_2196 to %hkl_std.list.List__std.string.String*
-  %t_2261 = load %hkl_std.list.List__std.string.String, %hkl_std.list.List__std.string.String* %t_2260
-  %t_2262 = bitcast i8* %slot_2183 to i64*
-  %t_2263 = load i64, i64* %t_2262
-  %t_2264 = bitcast i8* %slot_2153 to i8**
-  %t_2265 = load i8*, i8** %t_2264
-  %t_2266 = bitcast i8* %t_2265 to %hkl_hklc.load.Wanted*
-  %t_2267 = getelementptr %hkl_hklc.load.Wanted, %hkl_hklc.load.Wanted* %t_2266, i32 0, i32 1
-  %t_2268 = bitcast { i1, %hkl_std.list.List__std.string.String }* %t_2267 to i8*
-  %t_2269 = call { i1, %hkl_std.list.List__std.string.String } @hkl_f_hklc.load.copy_listed(i8* %t_2268)
-  %t_2272 = bitcast i8* %slot_2271 to { i1, %hkl_std.list.List__std.string.String }*
-  store { i1, %hkl_std.list.List__std.string.String } %t_2269, { i1, %hkl_std.list.List__std.string.String }* %t_2272
-  %t_2275 = bitcast i8* %live_2274 to i1*
-  store i1 true, i1* %t_2275
-  %t_2276 = bitcast i8* %slot_2271 to { i1, %hkl_std.list.List__std.string.String }*
-  %t_2277 = load { i1, %hkl_std.list.List__std.string.String }, { i1, %hkl_std.list.List__std.string.String }* %t_2276
-  %t_2278 = bitcast i8* %slot_2153 to i8**
-  %t_2279 = load i8*, i8** %t_2278
-  %t_2280 = bitcast i8* %t_2279 to %hkl_hklc.load.Wanted*
-  %t_2281 = getelementptr %hkl_hklc.load.Wanted, %hkl_hklc.load.Wanted* %t_2280, i32 0, i32 3
-  %t_2282 = bitcast %hkl_hklc.token.Span* %t_2281 to i8*
-  %t_2283 = bitcast i8* %t_2282 to %hkl_hklc.token.Span*
-  %t_2284 = load %hkl_hklc.token.Span, %hkl_hklc.token.Span* %t_2283
-  %t_2285 = bitcast i8* %slot_2153 to i8**
-  %t_2286 = load i8*, i8** %t_2285
-  %t_2287 = bitcast i8* %t_2286 to %hkl_hklc.load.Wanted*
-  %t_2288 = getelementptr %hkl_hklc.load.Wanted, %hkl_hklc.load.Wanted* %t_2287, i32 0, i32 4
-  %t_2289 = bitcast i1* %t_2288 to i8*
-  %t_2290 = bitcast i8* %t_2289 to i1*
-  %t_2291 = load i1, i1* %t_2290
-  %t_2292 = bitcast i8* %live_2274 to i1*
-  store i1 false, i1* %t_2292
-  %t_2293 = insertvalue %hkl_hklc.link.LinkImport zeroinitializer, %hkl_std.list.List__std.string.String %t_2261, 0
-  %t_2294 = insertvalue %hkl_hklc.link.LinkImport %t_2293, i64 %t_2263, 1
-  %t_2295 = insertvalue %hkl_hklc.link.LinkImport %t_2294, { i1, %hkl_std.list.List__std.string.String } %t_2277, 2
-  %t_2296 = insertvalue %hkl_hklc.link.LinkImport %t_2295, %hkl_hklc.token.Span %t_2284, 3
-  %t_2297 = insertvalue %hkl_hklc.link.LinkImport %t_2296, i1 %t_2291, 4
-  call void @hkl_m_std.list.List__hklc.link.LinkImport_push(i8* %t_2258, %hkl_hklc.link.LinkImport %t_2297)
-  %t_2298 = bitcast i8* %live_2274 to i1*
-  %t_2299 = load i1, i1* %t_2298
-  br i1 %t_2299, label %then_2300, label %end_2301
-then_2300:
-  call void @hkl_drop_opt_std.list.List__std.string.String(i8* %slot_2271)
-  %t_2302 = bitcast i8* %live_2274 to i1*
-  store i1 false, i1* %t_2302
-  br label %end_2301
-end_2301:
-  %t_2303 = bitcast i8* %live_2199 to i1*
-  %t_2304 = load i1, i1* %t_2303
-  br i1 %t_2304, label %then_2305, label %end_2306
-then_2305:
-  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_2196)
-  %t_2307 = bitcast i8* %live_2199 to i1*
-  store i1 false, i1* %t_2307
-  br label %end_2306
-end_2306:
-  %t_2308 = bitcast i8* %live_2190 to i1*
-  %t_2309 = load i1, i1* %t_2308
-  br i1 %t_2309, label %then_2310, label %end_2311
-then_2310:
-  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_2187)
-  %t_2312 = bitcast i8* %live_2190 to i1*
-  store i1 false, i1* %t_2312
-  br label %end_2311
-end_2311:
-  br label %end_2168
-end_2168:
-  br label %step_2141
-step_2141:
-  %t_2313 = bitcast i8* %slot_2137 to i64*
-  %t_2314 = load i64, i64* %t_2313
-  %t_2315 = add i64 %t_2314, 1
-  %t_2316 = bitcast i8* %slot_2137 to i64*
-  store i64 %t_2315, i64* %t_2316
-  br label %for_2139
-end_2142:
-  br label %step_2122
-step_2122:
-  %t_2317 = bitcast i8* %slot_2118 to i64*
-  %t_2318 = load i64, i64* %t_2317
-  %t_2319 = add i64 %t_2318, 1
-  %t_2320 = bitcast i8* %slot_2118 to i64*
-  store i64 %t_2319, i64* %t_2320
-  br label %for_2120
-end_2123:
-  %t_2321 = call i8* @hkl_m_std.list.List__hklc.load.Package_at(i8* %slot_888, i64 0)
-  %t_2322 = bitcast i8* %t_2321 to %hkl_hklc.load.Package*
-  %t_2323 = getelementptr %hkl_hklc.load.Package, %hkl_hklc.load.Package* %t_2322, i32 0, i32 4
+  br label %end_2191
+end_2191:
+  %t_2193 = bitcast i8* %live_1893 to i1*
+  %t_2194 = load i1, i1* %t_2193
+  br i1 %t_2194, label %then_2195, label %end_2196
+then_2195:
+  call void @hkl_drop_std.string.String(i8* %slot_1890)
+  %t_2197 = bitcast i8* %live_1893 to i1*
+  store i1 false, i1* %t_2197
+  br label %end_2196
+end_2196:
+  br label %end_1867
+arm_1868:
+  br label %end_1867
+arm_2198:
+  br label %end_1867
+end_1867:
+  %t_2199 = bitcast i8* %slot_1809 to %hkl_hklc.link.LinkFile*
+  %t_2200 = getelementptr %hkl_hklc.link.LinkFile, %hkl_hklc.link.LinkFile* %t_2199, i32 0, i32 0
+  %t_2201 = bitcast %hkl_std.list.List__hklc.ast.Item* %t_2200 to i8*
+  %t_2202 = bitcast i8* %live_1862 to i1*
+  store i1 false, i1* %t_2202
+  %t_2203 = bitcast i8* %slot_1859 to %hkl_hklc.ast.Item*
+  %t_2204 = load %hkl_hklc.ast.Item, %hkl_hklc.ast.Item* %t_2203
+  call void @hkl_m_std.list.List__hklc.ast.Item_push(i8* %t_2201, %hkl_hklc.ast.Item %t_2204)
+  %t_2205 = bitcast i8* %live_1862 to i1*
+  %t_2206 = load i1, i1* %t_2205
+  br i1 %t_2206, label %then_2207, label %end_2208
+then_2207:
+  call void @hkl_drop_hklc.ast.Item(i8* %slot_1859)
+  %t_2209 = bitcast i8* %live_1862 to i1*
+  store i1 false, i1* %t_2209
+  br label %end_2208
+end_2208:
+  %t_2210 = bitcast i8* %live_1853 to i1*
+  %t_2211 = load i1, i1* %t_2210
+  br i1 %t_2211, label %then_2212, label %end_2213
+then_2212:
+  call void @hkl_drop_hklc.ast.Item(i8* %slot_1850)
+  %t_2214 = bitcast i8* %live_1853 to i1*
+  store i1 false, i1* %t_2214
+  br label %end_2213
+end_2213:
+  br label %while_1830
+end_1833:
+  %t_2215 = bitcast i8* %live_1812 to i1*
+  store i1 false, i1* %t_2215
+  %t_2216 = bitcast i8* %slot_1809 to %hkl_hklc.link.LinkFile*
+  %t_2217 = load %hkl_hklc.link.LinkFile, %hkl_hklc.link.LinkFile* %t_2216
+  call void @hkl_m_std.list.List__hklc.link.LinkFile_push(i8* %slot_1039, %hkl_hklc.link.LinkFile %t_2217)
+  %t_2218 = bitcast i8* %live_1828 to i1*
+  store i1 false, i1* %t_2218
+  %t_2219 = bitcast i8* %slot_1825 to %hkl_std.list.List__hklc.load.Wanted*
+  %t_2220 = load %hkl_std.list.List__hklc.load.Wanted, %hkl_std.list.List__hklc.load.Wanted* %t_2219
+  call void @hkl_m_std.list.List__std.list.List__hklc.load.Wanted_push(i8* %slot_1071, %hkl_std.list.List__hklc.load.Wanted %t_2220)
+  %t_2221 = bitcast i8* %live_1828 to i1*
+  %t_2222 = load i1, i1* %t_2221
+  br i1 %t_2222, label %then_2223, label %end_2224
+then_2223:
+  call void @hkl_drop_std.list.List__hklc.load.Wanted(i8* %slot_1825)
+  %t_2225 = bitcast i8* %live_1828 to i1*
+  store i1 false, i1* %t_2225
+  br label %end_2224
+end_2224:
+  %t_2226 = bitcast i8* %live_1819 to i1*
+  %t_2227 = load i1, i1* %t_2226
+  br i1 %t_2227, label %then_2228, label %end_2229
+then_2228:
+  call void @hkl_drop_std.list.List__hklc.load.Wanted(i8* %slot_1816)
+  %t_2230 = bitcast i8* %live_1819 to i1*
+  store i1 false, i1* %t_2230
+  br label %end_2229
+end_2229:
+  %t_2231 = bitcast i8* %live_1812 to i1*
+  %t_2232 = load i1, i1* %t_2231
+  br i1 %t_2232, label %then_2233, label %end_2234
+then_2233:
+  call void @hkl_drop_hklc.link.LinkFile(i8* %slot_1809)
+  %t_2235 = bitcast i8* %live_1812 to i1*
+  store i1 false, i1* %t_2235
+  br label %end_2234
+end_2234:
+  %t_2236 = bitcast i8* %live_1794 to i1*
+  %t_2237 = load i1, i1* %t_2236
+  br i1 %t_2237, label %then_2238, label %end_2239
+then_2238:
+  call void @hkl_drop_std.list.List__hklc.link.LinkImport(i8* %slot_1791)
+  %t_2240 = bitcast i8* %live_1794 to i1*
+  store i1 false, i1* %t_2240
+  br label %end_2239
+end_2239:
+  %t_2241 = bitcast i8* %live_1785 to i1*
+  %t_2242 = load i1, i1* %t_2241
+  br i1 %t_2242, label %then_2243, label %end_2244
+then_2243:
+  call void @hkl_drop_std.list.List__hklc.ast.Item(i8* %slot_1782)
+  %t_2245 = bitcast i8* %live_1785 to i1*
+  store i1 false, i1* %t_2245
+  br label %end_2244
+end_2244:
+  %t_2246 = bitcast i8* %live_1552 to i1*
+  %t_2247 = load i1, i1* %t_2246
+  br i1 %t_2247, label %then_2248, label %end_2249
+then_2248:
+  call void @hkl_drop_std.list.List__hklc.ast.Item(i8* %slot_1549)
+  %t_2250 = bitcast i8* %live_1552 to i1*
+  store i1 false, i1* %t_2250
+  br label %end_2249
+end_2249:
+  %t_2251 = bitcast i8* %live_1543 to i1*
+  %t_2252 = load i1, i1* %t_2251
+  br i1 %t_2252, label %then_2253, label %end_2254
+then_2253:
+  call void @hkl_drop_std.list.List__hklc.ast.Item(i8* %slot_1540)
+  %t_2255 = bitcast i8* %live_1543 to i1*
+  store i1 false, i1* %t_2255
+  br label %end_2254
+end_2254:
+  %t_2256 = bitcast i8* %live_1332 to i1*
+  %t_2257 = load i1, i1* %t_2256
+  br i1 %t_2257, label %then_2258, label %end_2259
+then_2258:
+  call void @hkl_drop_std.string.String(i8* %slot_1329)
+  %t_2260 = bitcast i8* %live_1332 to i1*
+  store i1 false, i1* %t_2260
+  br label %end_2259
+end_2259:
+  %t_2261 = bitcast i8* %live_1323 to i1*
+  %t_2262 = load i1, i1* %t_2261
+  br i1 %t_2262, label %then_2263, label %end_2264
+then_2263:
+  call void @hkl_drop_std.string.String(i8* %slot_1320)
+  %t_2265 = bitcast i8* %live_1323 to i1*
+  store i1 false, i1* %t_2265
+  br label %end_2264
+end_2264:
+  %t_2266 = bitcast i8* %live_1291 to i1*
+  %t_2267 = load i1, i1* %t_2266
+  br i1 %t_2267, label %then_2268, label %end_2269
+then_2268:
+  call void @hkl_drop_hklc.load.Pending(i8* %slot_1288)
+  %t_2270 = bitcast i8* %live_1291 to i1*
+  store i1 false, i1* %t_2270
+  br label %end_2269
+end_2269:
+  %t_2271 = bitcast i8* %live_1282 to i1*
+  %t_2272 = load i1, i1* %t_2271
+  br i1 %t_2272, label %then_2273, label %end_2274
+then_2273:
+  call void @hkl_drop_hklc.load.Pending(i8* %slot_1279)
+  %t_2275 = bitcast i8* %live_1282 to i1*
+  store i1 false, i1* %t_2275
+  br label %end_2274
+end_2274:
+  br label %while_1266
+end_1269:
+  %t_2276 = call i64 @hkl_m_std.list.List__hklc.link.LinkFile_len(i8* %slot_1039)
+  %t_2279 = bitcast i8* %slot_2278 to i64*
+  store i64 %t_2276, i64* %t_2279
+  %t_2280 = bitcast i8* %slot_2278 to i64*
+  %t_2281 = load i64, i64* %t_2280
+  %t_2284 = bitcast i8* %slot_2283 to i64*
+  store i64 0, i64* %t_2284
+  br label %for_2285
+for_2285:
+  %t_2289 = bitcast i8* %slot_2283 to i64*
+  %t_2290 = load i64, i64* %t_2289
+  %t_2291 = icmp slt i64 %t_2290, %t_2281
+  br i1 %t_2291, label %body_2286, label %end_2288
+body_2286:
+  %t_2292 = bitcast i8* %slot_2283 to i64*
+  %t_2293 = load i64, i64* %t_2292
+  %t_2294 = call i8* @hkl_m_std.list.List__std.list.List__hklc.load.Wanted_at(i8* %slot_1071, i64 %t_2293)
+  %t_2295 = call i64 @hkl_m_std.list.List__hklc.load.Wanted_len(i8* %t_2294)
+  %t_2298 = bitcast i8* %slot_2297 to i64*
+  store i64 %t_2295, i64* %t_2298
+  %t_2299 = bitcast i8* %slot_2297 to i64*
+  %t_2300 = load i64, i64* %t_2299
+  %t_2303 = bitcast i8* %slot_2302 to i64*
+  store i64 0, i64* %t_2303
+  br label %for_2304
+for_2304:
+  %t_2308 = bitcast i8* %slot_2302 to i64*
+  %t_2309 = load i64, i64* %t_2308
+  %t_2310 = icmp slt i64 %t_2309, %t_2300
+  br i1 %t_2310, label %body_2305, label %end_2307
+body_2305:
+  %t_2311 = bitcast i8* %slot_2283 to i64*
+  %t_2312 = load i64, i64* %t_2311
+  %t_2313 = call i8* @hkl_m_std.list.List__std.list.List__hklc.load.Wanted_at(i8* %slot_1071, i64 %t_2312)
+  %t_2314 = bitcast i8* %slot_2302 to i64*
+  %t_2315 = load i64, i64* %t_2314
+  %t_2316 = call i8* @hkl_m_std.list.List__hklc.load.Wanted_at(i8* %t_2313, i64 %t_2315)
+  %t_2319 = bitcast i8* %slot_2318 to i8**
+  store i8* %t_2316, i8** %t_2319
+  %t_2320 = bitcast i8* %slot_2318 to i8**
+  %t_2321 = load i8*, i8** %t_2320
+  %t_2322 = bitcast i8* %t_2321 to %hkl_hklc.load.Wanted*
+  %t_2323 = getelementptr %hkl_hklc.load.Wanted, %hkl_hklc.load.Wanted* %t_2322, i32 0, i32 2
   %t_2324 = bitcast %hkl_std.string.String* %t_2323 to i8*
-  %t_2325 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_2324)
-  %t_2328 = bitcast i8* %slot_2327 to { i8*, i64 }*
-  store { i8*, i64 } %t_2325, { i8*, i64 }* %t_2328
-  %t_2329 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_2327)
-  %t_2332 = bitcast i8* %slot_2331 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_2329, %hkl_std.string.String* %t_2332
-  %t_2335 = bitcast i8* %live_2334 to i1*
-  store i1 true, i1* %t_2335
-  %t_2336 = bitcast i8* %live_2334 to i1*
-  store i1 false, i1* %t_2336
-  %t_2337 = bitcast i8* %slot_2331 to %hkl_std.string.String*
-  %t_2338 = load %hkl_std.string.String, %hkl_std.string.String* %t_2337
-  %t_2341 = bitcast i8* %slot_2340 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_2338, %hkl_std.string.String* %t_2341
-  %t_2344 = bitcast i8* %live_2343 to i1*
-  store i1 true, i1* %t_2344
-  %t_2345 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_2340)
-  %t_2348 = bitcast i8* %slot_2347 to { i8*, i64 }*
-  store { i8*, i64 } %t_2345, { i8*, i64 }* %t_2348
-  %t_2349 = call i8* @hkl_m_std.list.List__hklc.load.Package_at(i8* %slot_888, i64 0)
-  %t_2350 = bitcast i8* %t_2349 to %hkl_hklc.load.Package*
-  %t_2351 = getelementptr %hkl_hklc.load.Package, %hkl_hklc.load.Package* %t_2350, i32 0, i32 0
-  %t_2352 = bitcast %hkl_std.string.String* %t_2351 to i8*
-  %t_2353 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_2352)
-  %t_2356 = bitcast i8* %slot_2355 to { i8*, i64 }*
-  store { i8*, i64 } %t_2353, { i8*, i64 }* %t_2356
-  %t_2357 = call %hkl_std.string.String @hkl_f_hklc.load.icon_problem(i8* %slot_2347, i8* %slot_2355)
-  %t_2360 = bitcast i8* %slot_2359 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_2357, %hkl_std.string.String* %t_2360
-  %t_2363 = bitcast i8* %live_2362 to i1*
-  store i1 true, i1* %t_2363
-  %t_2364 = bitcast i8* %live_2362 to i1*
-  store i1 false, i1* %t_2364
-  %t_2365 = bitcast i8* %slot_2359 to %hkl_std.string.String*
-  %t_2366 = load %hkl_std.string.String, %hkl_std.string.String* %t_2365
-  %t_2369 = bitcast i8* %slot_2368 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_2366, %hkl_std.string.String* %t_2369
-  %t_2372 = bitcast i8* %live_2371 to i1*
-  store i1 true, i1* %t_2372
-  %t_2373 = call i64 @hkl_m_std.string.String_len(i8* %slot_2368)
-  %t_2376 = bitcast i8* %slot_2375 to i64*
-  store i64 %t_2373, i64* %t_2376
-  %t_2377 = bitcast i8* %slot_2375 to i64*
-  %t_2378 = load i64, i64* %t_2377
-  %t_2379 = icmp sgt i64 %t_2378, 0
-  br i1 %t_2379, label %then_2380, label %end_2382
-then_2380:
-  %t_2383 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_2368)
-  %t_2386 = bitcast i8* %slot_2385 to { i8*, i64 }*
-  store { i8*, i64 } %t_2383, { i8*, i64 }* %t_2386
-  %t_2387 = insertvalue %hkl_hklc.token.Span zeroinitializer, i64 0, 0
-  %t_2388 = insertvalue %hkl_hklc.token.Span %t_2387, i64 0, 1
-  %t_2389 = call %hkl_hklc.ast.Diag @hkl_f_hklc.ast.problem(i8* %slot_2385, %hkl_hklc.token.Span %t_2388)
-  %t_2392 = bitcast i8* %slot_2391 to %hkl_hklc.ast.Diag*
-  store %hkl_hklc.ast.Diag %t_2389, %hkl_hklc.ast.Diag* %t_2392
-  %t_2395 = bitcast i8* %live_2394 to i1*
-  store i1 true, i1* %t_2395
-  %t_2396 = bitcast i8* %slot_2391 to %hkl_hklc.ast.Diag*
-  %t_2397 = load %hkl_hklc.ast.Diag, %hkl_hklc.ast.Diag* %t_2396
-  %t_2398 = bitcast i8* %live_2394 to i1*
-  store i1 false, i1* %t_2398
-  call void @hkl_m_std.list.List__hklc.ast.Diag_push(i8* %slot_872, %hkl_hklc.ast.Diag %t_2397)
-  %t_2399 = bitcast i8* %live_2394 to i1*
-  %t_2400 = load i1, i1* %t_2399
-  br i1 %t_2400, label %then_2401, label %end_2402
-then_2401:
-  call void @hkl_drop_hklc.ast.Diag(i8* %slot_2391)
-  %t_2403 = bitcast i8* %live_2394 to i1*
-  store i1 false, i1* %t_2403
-  br label %end_2402
-end_2402:
-  br label %end_2382
-end_2382:
-  %t_2404 = call i8* @hkl_m_std.list.List__hklc.load.Package_at(i8* %slot_888, i64 0)
-  %t_2405 = bitcast i8* %t_2404 to %hkl_hklc.load.Package*
-  %t_2406 = getelementptr %hkl_hklc.load.Package, %hkl_hklc.load.Package* %t_2405, i32 0, i32 5
-  %t_2407 = bitcast %hkl_std.string.String* %t_2406 to i8*
-  %t_2408 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_2407)
-  %t_2411 = bitcast i8* %slot_2410 to { i8*, i64 }*
-  store { i8*, i64 } %t_2408, { i8*, i64 }* %t_2411
-  %t_2412 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_2410)
-  %t_2415 = bitcast i8* %slot_2414 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_2412, %hkl_std.string.String* %t_2415
-  %t_2418 = bitcast i8* %live_2417 to i1*
-  store i1 true, i1* %t_2418
-  %t_2419 = bitcast i8* %live_2417 to i1*
-  store i1 false, i1* %t_2419
-  %t_2420 = bitcast i8* %slot_2414 to %hkl_std.string.String*
-  %t_2421 = load %hkl_std.string.String, %hkl_std.string.String* %t_2420
-  %t_2424 = bitcast i8* %slot_2423 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_2421, %hkl_std.string.String* %t_2424
-  %t_2427 = bitcast i8* %live_2426 to i1*
-  store i1 true, i1* %t_2427
-  %t_2428 = call i8* @hkl_m_std.list.List__hklc.load.Package_at(i8* %slot_888, i64 0)
-  %t_2429 = bitcast i8* %t_2428 to %hkl_hklc.load.Package*
-  %t_2430 = getelementptr %hkl_hklc.load.Package, %hkl_hklc.load.Package* %t_2429, i32 0, i32 6
-  %t_2431 = bitcast i1* %t_2430 to i8*
-  %t_2432 = bitcast i8* %t_2431 to i1*
-  %t_2433 = load i1, i1* %t_2432
-  %t_2436 = bitcast i8* %slot_2435 to i1*
-  store i1 %t_2433, i1* %t_2436
-  br i1 %t_2433, label %rhs_2437, label %end_2438
-rhs_2437:
-  %t_2441 = bitcast i8* %slot_2440 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([7 x i8]* @.str.6d30950b1b733c6f to i8*), i64 6 }, { i8*, i64 }* %t_2441
-  %t_2442 = call i1 @hkl_m_std.string.String_equals(i8* %slot_2423, i8* %slot_2440)
-  %t_2445 = bitcast i8* %slot_2444 to i1*
-  store i1 %t_2442, i1* %t_2445
-  %t_2446 = bitcast i8* %slot_2444 to i1*
-  %t_2447 = load i1, i1* %t_2446
-  %t_2448 = xor i1 %t_2447, true
-  %t_2449 = bitcast i8* %slot_2435 to i1*
-  store i1 %t_2448, i1* %t_2449
-  br label %end_2438
-end_2438:
-  %t_2450 = bitcast i8* %slot_2435 to i1*
-  %t_2451 = load i1, i1* %t_2450
-  %t_2454 = bitcast i8* %slot_2453 to i1*
-  store i1 %t_2451, i1* %t_2454
-  br i1 %t_2451, label %rhs_2455, label %end_2456
-rhs_2455:
-  %t_2459 = bitcast i8* %slot_2458 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([8 x i8]* @.str.b8d89f9e825a53a7 to i8*), i64 7 }, { i8*, i64 }* %t_2459
-  %t_2460 = call i1 @hkl_m_std.string.String_equals(i8* %slot_2423, i8* %slot_2458)
-  %t_2463 = bitcast i8* %slot_2462 to i1*
-  store i1 %t_2460, i1* %t_2463
-  %t_2464 = bitcast i8* %slot_2462 to i1*
-  %t_2465 = load i1, i1* %t_2464
-  %t_2466 = xor i1 %t_2465, true
-  %t_2467 = bitcast i8* %slot_2453 to i1*
-  store i1 %t_2466, i1* %t_2467
-  br label %end_2456
-end_2456:
-  %t_2468 = bitcast i8* %slot_2453 to i1*
+  %t_2325 = call i1 @hkl_m_std.map.Map__std.string.String__int64_contains(i8* %slot_1023, i8* %t_2324)
+  %t_2328 = bitcast i8* %slot_2327 to i1*
+  store i1 %t_2325, i1* %t_2328
+  %t_2329 = bitcast i8* %slot_2327 to i1*
+  %t_2330 = load i1, i1* %t_2329
+  br i1 %t_2330, label %then_2331, label %end_2333
+then_2331:
+  %t_2334 = bitcast i8* %slot_2318 to i8**
+  %t_2335 = load i8*, i8** %t_2334
+  %t_2336 = bitcast i8* %t_2335 to %hkl_hklc.load.Wanted*
+  %t_2337 = getelementptr %hkl_hklc.load.Wanted, %hkl_hklc.load.Wanted* %t_2336, i32 0, i32 2
+  %t_2338 = bitcast %hkl_std.string.String* %t_2337 to i8*
+  %t_2339 = call i8* @hkl_m_std.map.Map__std.string.String__int64_at(i8* %slot_1023, i8* %t_2338)
+  %t_2342 = bitcast i8* %slot_2341 to i8**
+  store i8* %t_2339, i8** %t_2342
+  %t_2343 = bitcast i8* %slot_2341 to i8**
+  %t_2344 = load i8*, i8** %t_2343
+  %t_2345 = bitcast i8* %t_2344 to i64*
+  %t_2346 = load i64, i64* %t_2345
+  %t_2349 = bitcast i8* %slot_2348 to i64*
+  store i64 %t_2346, i64* %t_2349
+  %t_2350 = call %hkl_std.list.List__std.string.String @hkl_m_std.list.List__std.string.String_new()
+  %t_2353 = bitcast i8* %slot_2352 to %hkl_std.list.List__std.string.String*
+  store %hkl_std.list.List__std.string.String %t_2350, %hkl_std.list.List__std.string.String* %t_2353
+  %t_2356 = bitcast i8* %live_2355 to i1*
+  store i1 true, i1* %t_2356
+  %t_2357 = bitcast i8* %live_2355 to i1*
+  store i1 false, i1* %t_2357
+  %t_2358 = bitcast i8* %slot_2352 to %hkl_std.list.List__std.string.String*
+  %t_2359 = load %hkl_std.list.List__std.string.String, %hkl_std.list.List__std.string.String* %t_2358
+  %t_2362 = bitcast i8* %slot_2361 to %hkl_std.list.List__std.string.String*
+  store %hkl_std.list.List__std.string.String %t_2359, %hkl_std.list.List__std.string.String* %t_2362
+  %t_2365 = bitcast i8* %live_2364 to i1*
+  store i1 true, i1* %t_2365
+  %t_2366 = bitcast i8* %slot_2318 to i8**
+  %t_2367 = load i8*, i8** %t_2366
+  %t_2368 = bitcast i8* %t_2367 to %hkl_hklc.load.Wanted*
+  %t_2369 = getelementptr %hkl_hklc.load.Wanted, %hkl_hklc.load.Wanted* %t_2368, i32 0, i32 0
+  %t_2370 = bitcast %hkl_std.list.List__std.string.String* %t_2369 to i8*
+  %t_2371 = call i64 @hkl_m_std.list.List__std.string.String_len(i8* %t_2370)
+  %t_2374 = bitcast i8* %slot_2373 to i64*
+  store i64 %t_2371, i64* %t_2374
+  %t_2375 = bitcast i8* %slot_2373 to i64*
+  %t_2376 = load i64, i64* %t_2375
+  %t_2379 = bitcast i8* %slot_2378 to i64*
+  store i64 0, i64* %t_2379
+  br label %for_2380
+for_2380:
+  %t_2384 = bitcast i8* %slot_2378 to i64*
+  %t_2385 = load i64, i64* %t_2384
+  %t_2386 = icmp slt i64 %t_2385, %t_2376
+  br i1 %t_2386, label %body_2381, label %end_2383
+body_2381:
+  %t_2387 = bitcast i8* %slot_2318 to i8**
+  %t_2388 = load i8*, i8** %t_2387
+  %t_2389 = bitcast i8* %t_2388 to %hkl_hklc.load.Wanted*
+  %t_2390 = getelementptr %hkl_hklc.load.Wanted, %hkl_hklc.load.Wanted* %t_2389, i32 0, i32 0
+  %t_2391 = bitcast %hkl_std.list.List__std.string.String* %t_2390 to i8*
+  %t_2392 = bitcast i8* %slot_2378 to i64*
+  %t_2393 = load i64, i64* %t_2392
+  %t_2394 = call i8* @hkl_m_std.list.List__std.string.String_at(i8* %t_2391, i64 %t_2393)
+  %t_2395 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_2394)
+  %t_2398 = bitcast i8* %slot_2397 to { i8*, i64 }*
+  store { i8*, i64 } %t_2395, { i8*, i64 }* %t_2398
+  %t_2399 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_2397)
+  %t_2402 = bitcast i8* %slot_2401 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_2399, %hkl_std.string.String* %t_2402
+  %t_2405 = bitcast i8* %live_2404 to i1*
+  store i1 true, i1* %t_2405
+  %t_2406 = bitcast i8* %slot_2401 to %hkl_std.string.String*
+  %t_2407 = load %hkl_std.string.String, %hkl_std.string.String* %t_2406
+  %t_2408 = bitcast i8* %live_2404 to i1*
+  store i1 false, i1* %t_2408
+  call void @hkl_m_std.list.List__std.string.String_push(i8* %slot_2361, %hkl_std.string.String %t_2407)
+  %t_2409 = bitcast i8* %live_2404 to i1*
+  %t_2410 = load i1, i1* %t_2409
+  br i1 %t_2410, label %then_2411, label %end_2412
+then_2411:
+  call void @hkl_drop_std.string.String(i8* %slot_2401)
+  %t_2413 = bitcast i8* %live_2404 to i1*
+  store i1 false, i1* %t_2413
+  br label %end_2412
+end_2412:
+  br label %step_2382
+step_2382:
+  %t_2414 = bitcast i8* %slot_2378 to i64*
+  %t_2415 = load i64, i64* %t_2414
+  %t_2416 = add i64 %t_2415, 1
+  %t_2417 = bitcast i8* %slot_2378 to i64*
+  store i64 %t_2416, i64* %t_2417
+  br label %for_2380
+end_2383:
+  %t_2418 = bitcast i8* %slot_2283 to i64*
+  %t_2419 = load i64, i64* %t_2418
+  %t_2420 = call i8* @hkl_m_std.list.List__hklc.link.LinkFile_at(i8* %slot_1039, i64 %t_2419)
+  %t_2421 = bitcast i8* %t_2420 to %hkl_hklc.link.LinkFile*
+  %t_2422 = getelementptr %hkl_hklc.link.LinkFile, %hkl_hklc.link.LinkFile* %t_2421, i32 0, i32 1
+  %t_2423 = bitcast %hkl_std.list.List__hklc.link.LinkImport* %t_2422 to i8*
+  %t_2424 = bitcast i8* %live_2364 to i1*
+  store i1 false, i1* %t_2424
+  %t_2425 = bitcast i8* %slot_2361 to %hkl_std.list.List__std.string.String*
+  %t_2426 = load %hkl_std.list.List__std.string.String, %hkl_std.list.List__std.string.String* %t_2425
+  %t_2427 = bitcast i8* %slot_2348 to i64*
+  %t_2428 = load i64, i64* %t_2427
+  %t_2429 = bitcast i8* %slot_2318 to i8**
+  %t_2430 = load i8*, i8** %t_2429
+  %t_2431 = bitcast i8* %t_2430 to %hkl_hklc.load.Wanted*
+  %t_2432 = getelementptr %hkl_hklc.load.Wanted, %hkl_hklc.load.Wanted* %t_2431, i32 0, i32 1
+  %t_2433 = bitcast { i1, %hkl_std.list.List__std.string.String }* %t_2432 to i8*
+  %t_2434 = call { i1, %hkl_std.list.List__std.string.String } @hkl_f_hklc.load.copy_listed(i8* %t_2433)
+  %t_2437 = bitcast i8* %slot_2436 to { i1, %hkl_std.list.List__std.string.String }*
+  store { i1, %hkl_std.list.List__std.string.String } %t_2434, { i1, %hkl_std.list.List__std.string.String }* %t_2437
+  %t_2440 = bitcast i8* %live_2439 to i1*
+  store i1 true, i1* %t_2440
+  %t_2441 = bitcast i8* %slot_2436 to { i1, %hkl_std.list.List__std.string.String }*
+  %t_2442 = load { i1, %hkl_std.list.List__std.string.String }, { i1, %hkl_std.list.List__std.string.String }* %t_2441
+  %t_2443 = bitcast i8* %slot_2318 to i8**
+  %t_2444 = load i8*, i8** %t_2443
+  %t_2445 = bitcast i8* %t_2444 to %hkl_hklc.load.Wanted*
+  %t_2446 = getelementptr %hkl_hklc.load.Wanted, %hkl_hklc.load.Wanted* %t_2445, i32 0, i32 3
+  %t_2447 = bitcast %hkl_hklc.token.Span* %t_2446 to i8*
+  %t_2448 = bitcast i8* %t_2447 to %hkl_hklc.token.Span*
+  %t_2449 = load %hkl_hklc.token.Span, %hkl_hklc.token.Span* %t_2448
+  %t_2450 = bitcast i8* %slot_2318 to i8**
+  %t_2451 = load i8*, i8** %t_2450
+  %t_2452 = bitcast i8* %t_2451 to %hkl_hklc.load.Wanted*
+  %t_2453 = getelementptr %hkl_hklc.load.Wanted, %hkl_hklc.load.Wanted* %t_2452, i32 0, i32 4
+  %t_2454 = bitcast i1* %t_2453 to i8*
+  %t_2455 = bitcast i8* %t_2454 to i1*
+  %t_2456 = load i1, i1* %t_2455
+  %t_2457 = bitcast i8* %live_2439 to i1*
+  store i1 false, i1* %t_2457
+  %t_2458 = insertvalue %hkl_hklc.link.LinkImport zeroinitializer, %hkl_std.list.List__std.string.String %t_2426, 0
+  %t_2459 = insertvalue %hkl_hklc.link.LinkImport %t_2458, i64 %t_2428, 1
+  %t_2460 = insertvalue %hkl_hklc.link.LinkImport %t_2459, { i1, %hkl_std.list.List__std.string.String } %t_2442, 2
+  %t_2461 = insertvalue %hkl_hklc.link.LinkImport %t_2460, %hkl_hklc.token.Span %t_2449, 3
+  %t_2462 = insertvalue %hkl_hklc.link.LinkImport %t_2461, i1 %t_2456, 4
+  call void @hkl_m_std.list.List__hklc.link.LinkImport_push(i8* %t_2423, %hkl_hklc.link.LinkImport %t_2462)
+  %t_2463 = bitcast i8* %live_2439 to i1*
+  %t_2464 = load i1, i1* %t_2463
+  br i1 %t_2464, label %then_2465, label %end_2466
+then_2465:
+  call void @hkl_drop_opt_std.list.List__std.string.String(i8* %slot_2436)
+  %t_2467 = bitcast i8* %live_2439 to i1*
+  store i1 false, i1* %t_2467
+  br label %end_2466
+end_2466:
+  %t_2468 = bitcast i8* %live_2364 to i1*
   %t_2469 = load i1, i1* %t_2468
-  br i1 %t_2469, label %then_2470, label %end_2472
+  br i1 %t_2469, label %then_2470, label %end_2471
 then_2470:
-  %t_2473 = call i8* @hkl_m_std.list.List__hklc.load.Package_at(i8* %slot_888, i64 0)
-  %t_2474 = bitcast i8* %t_2473 to %hkl_hklc.load.Package*
-  %t_2475 = getelementptr %hkl_hklc.load.Package, %hkl_hklc.load.Package* %t_2474, i32 0, i32 0
-  %t_2476 = bitcast %hkl_std.string.String* %t_2475 to i8*
-  %t_2477 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_2476)
-  %t_2480 = bitcast i8* %slot_2479 to { i8*, i64 }*
-  store { i8*, i64 } %t_2477, { i8*, i64 }* %t_2480
-  %t_2483 = bitcast i8* %slot_2482 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([9 x i8]* @.str.8eac6e7fac9f2920 to i8*), i64 8 }, { i8*, i64 }* %t_2483
-  %t_2484 = call %hkl_std.string.String @hkl_f_hklc.load.join_path(i8* %slot_2479, i8* %slot_2482)
-  %t_2487 = bitcast i8* %slot_2486 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_2484, %hkl_std.string.String* %t_2487
-  %t_2490 = bitcast i8* %live_2489 to i1*
-  store i1 true, i1* %t_2490
-  %t_2491 = bitcast i8* %live_2489 to i1*
-  store i1 false, i1* %t_2491
-  %t_2492 = bitcast i8* %slot_2486 to %hkl_std.string.String*
-  %t_2493 = load %hkl_std.string.String, %hkl_std.string.String* %t_2492
-  %t_2496 = bitcast i8* %slot_2495 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_2493, %hkl_std.string.String* %t_2496
-  %t_2499 = bitcast i8* %live_2498 to i1*
-  store i1 true, i1* %t_2499
-  %t_2504 = bitcast i8* %slot_2503 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_2504
-  %t_2505 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_2503)
-  %t_2508 = bitcast i8* %slot_2507 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_2505, %hkl_std.string.String* %t_2508
-  %t_2511 = bitcast i8* %live_2510 to i1*
-  store i1 true, i1* %t_2511
-  %t_2512 = bitcast i8* %live_2510 to i1*
-  store i1 false, i1* %t_2512
-  %t_2513 = bitcast i8* %slot_2507 to %hkl_std.string.String*
-  %t_2514 = load %hkl_std.string.String, %hkl_std.string.String* %t_2513
-  %t_2517 = bitcast i8* %slot_2516 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_2514, %hkl_std.string.String* %t_2517
-  %t_2520 = bitcast i8* %live_2519 to i1*
-  store i1 true, i1* %t_2520
-  %t_2523 = bitcast i8* %slot_2522 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([15 x i8]* @.str.14c4a18fd144d642 to i8*), i64 14 }, { i8*, i64 }* %t_2523
-  call void @hkl_m_std.string.String_push_str(i8* %slot_2516, i8* %slot_2522)
-  call void @hkl_m_std.string.String_show(i8* %slot_2495, i8* %slot_2516)
-  %t_2526 = bitcast i8* %slot_2525 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([34 x i8]* @.str.712a2de2291e8876 to i8*), i64 33 }, { i8*, i64 }* %t_2526
-  call void @hkl_m_std.string.String_push_str(i8* %slot_2516, i8* %slot_2525)
-  call void @hkl_m_std.string.String_show(i8* %slot_2423, i8* %slot_2516)
-  %t_2529 = bitcast i8* %slot_2528 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([2 x i8]* @.str.562208ba3197399f to i8*), i64 1 }, { i8*, i64 }* %t_2529
-  call void @hkl_m_std.string.String_push_str(i8* %slot_2516, i8* %slot_2528)
-  %t_2530 = bitcast i8* %slot_2516 to %hkl_std.string.String*
+  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_2361)
+  %t_2472 = bitcast i8* %live_2364 to i1*
+  store i1 false, i1* %t_2472
+  br label %end_2471
+end_2471:
+  %t_2473 = bitcast i8* %live_2355 to i1*
+  %t_2474 = load i1, i1* %t_2473
+  br i1 %t_2474, label %then_2475, label %end_2476
+then_2475:
+  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_2352)
+  %t_2477 = bitcast i8* %live_2355 to i1*
+  store i1 false, i1* %t_2477
+  br label %end_2476
+end_2476:
+  br label %end_2333
+end_2333:
+  br label %step_2306
+step_2306:
+  %t_2478 = bitcast i8* %slot_2302 to i64*
+  %t_2479 = load i64, i64* %t_2478
+  %t_2480 = add i64 %t_2479, 1
+  %t_2481 = bitcast i8* %slot_2302 to i64*
+  store i64 %t_2480, i64* %t_2481
+  br label %for_2304
+end_2307:
+  br label %step_2287
+step_2287:
+  %t_2482 = bitcast i8* %slot_2283 to i64*
+  %t_2483 = load i64, i64* %t_2482
+  %t_2484 = add i64 %t_2483, 1
+  %t_2485 = bitcast i8* %slot_2283 to i64*
+  store i64 %t_2484, i64* %t_2485
+  br label %for_2285
+end_2288:
+  %t_2486 = call i8* @hkl_m_std.list.List__hklc.load.Package_at(i8* %slot_973, i64 0)
+  %t_2487 = bitcast i8* %t_2486 to %hkl_hklc.load.Package*
+  %t_2488 = getelementptr %hkl_hklc.load.Package, %hkl_hklc.load.Package* %t_2487, i32 0, i32 4
+  %t_2489 = bitcast %hkl_std.string.String* %t_2488 to i8*
+  %t_2490 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_2489)
+  %t_2493 = bitcast i8* %slot_2492 to { i8*, i64 }*
+  store { i8*, i64 } %t_2490, { i8*, i64 }* %t_2493
+  %t_2494 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_2492)
+  %t_2497 = bitcast i8* %slot_2496 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_2494, %hkl_std.string.String* %t_2497
+  %t_2500 = bitcast i8* %live_2499 to i1*
+  store i1 true, i1* %t_2500
+  %t_2501 = bitcast i8* %live_2499 to i1*
+  store i1 false, i1* %t_2501
+  %t_2502 = bitcast i8* %slot_2496 to %hkl_std.string.String*
+  %t_2503 = load %hkl_std.string.String, %hkl_std.string.String* %t_2502
+  %t_2506 = bitcast i8* %slot_2505 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_2503, %hkl_std.string.String* %t_2506
+  %t_2509 = bitcast i8* %live_2508 to i1*
+  store i1 true, i1* %t_2509
+  %t_2510 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_2505)
+  %t_2513 = bitcast i8* %slot_2512 to { i8*, i64 }*
+  store { i8*, i64 } %t_2510, { i8*, i64 }* %t_2513
+  %t_2514 = call i8* @hkl_m_std.list.List__hklc.load.Package_at(i8* %slot_973, i64 0)
+  %t_2515 = bitcast i8* %t_2514 to %hkl_hklc.load.Package*
+  %t_2516 = getelementptr %hkl_hklc.load.Package, %hkl_hklc.load.Package* %t_2515, i32 0, i32 0
+  %t_2517 = bitcast %hkl_std.string.String* %t_2516 to i8*
+  %t_2518 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_2517)
+  %t_2521 = bitcast i8* %slot_2520 to { i8*, i64 }*
+  store { i8*, i64 } %t_2518, { i8*, i64 }* %t_2521
+  %t_2522 = call %hkl_std.string.String @hkl_f_hklc.load.icon_problem(i8* %slot_2512, i8* %slot_2520)
+  %t_2525 = bitcast i8* %slot_2524 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_2522, %hkl_std.string.String* %t_2525
+  %t_2528 = bitcast i8* %live_2527 to i1*
+  store i1 true, i1* %t_2528
+  %t_2529 = bitcast i8* %live_2527 to i1*
+  store i1 false, i1* %t_2529
+  %t_2530 = bitcast i8* %slot_2524 to %hkl_std.string.String*
   %t_2531 = load %hkl_std.string.String, %hkl_std.string.String* %t_2530
-  %t_2532 = bitcast i8* %slot_2501 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_2531, %hkl_std.string.String* %t_2532
-  %t_2533 = bitcast i8* %live_2519 to i1*
-  store i1 false, i1* %t_2533
-  %t_2534 = bitcast i8* %live_2519 to i1*
-  %t_2535 = load i1, i1* %t_2534
-  br i1 %t_2535, label %then_2536, label %end_2537
-then_2536:
-  call void @hkl_drop_std.string.String(i8* %slot_2516)
-  %t_2538 = bitcast i8* %live_2519 to i1*
-  store i1 false, i1* %t_2538
-  br label %end_2537
-end_2537:
-  %t_2539 = bitcast i8* %live_2510 to i1*
-  %t_2540 = load i1, i1* %t_2539
-  br i1 %t_2540, label %then_2541, label %end_2542
-then_2541:
-  call void @hkl_drop_std.string.String(i8* %slot_2507)
-  %t_2543 = bitcast i8* %live_2510 to i1*
-  store i1 false, i1* %t_2543
-  br label %end_2542
-end_2542:
-  %t_2546 = bitcast i8* %live_2545 to i1*
-  store i1 true, i1* %t_2546
-  %t_2547 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_2501)
-  %t_2550 = bitcast i8* %slot_2549 to { i8*, i64 }*
-  store { i8*, i64 } %t_2547, { i8*, i64 }* %t_2550
-  %t_2551 = insertvalue %hkl_hklc.token.Span zeroinitializer, i64 0, 0
-  %t_2552 = insertvalue %hkl_hklc.token.Span %t_2551, i64 0, 1
-  %t_2553 = call %hkl_hklc.ast.Diag @hkl_f_hklc.ast.problem(i8* %slot_2549, %hkl_hklc.token.Span %t_2552)
-  %t_2556 = bitcast i8* %slot_2555 to %hkl_hklc.ast.Diag*
-  store %hkl_hklc.ast.Diag %t_2553, %hkl_hklc.ast.Diag* %t_2556
-  %t_2559 = bitcast i8* %live_2558 to i1*
-  store i1 true, i1* %t_2559
-  %t_2560 = bitcast i8* %slot_2555 to %hkl_hklc.ast.Diag*
-  %t_2561 = load %hkl_hklc.ast.Diag, %hkl_hklc.ast.Diag* %t_2560
-  %t_2562 = bitcast i8* %live_2558 to i1*
-  store i1 false, i1* %t_2562
-  call void @hkl_m_std.list.List__hklc.ast.Diag_push(i8* %slot_872, %hkl_hklc.ast.Diag %t_2561)
-  %t_2563 = bitcast i8* %live_2558 to i1*
-  %t_2564 = load i1, i1* %t_2563
-  br i1 %t_2564, label %then_2565, label %end_2566
-then_2565:
-  call void @hkl_drop_hklc.ast.Diag(i8* %slot_2555)
-  %t_2567 = bitcast i8* %live_2558 to i1*
-  store i1 false, i1* %t_2567
-  br label %end_2566
-end_2566:
-  %t_2568 = bitcast i8* %live_2545 to i1*
-  %t_2569 = load i1, i1* %t_2568
-  br i1 %t_2569, label %then_2570, label %end_2571
-then_2570:
-  call void @hkl_drop_std.string.String(i8* %slot_2501)
-  %t_2572 = bitcast i8* %live_2545 to i1*
-  store i1 false, i1* %t_2572
-  br label %end_2571
-end_2571:
-  %t_2573 = bitcast i8* %live_2498 to i1*
-  %t_2574 = load i1, i1* %t_2573
-  br i1 %t_2574, label %then_2575, label %end_2576
-then_2575:
-  call void @hkl_drop_std.string.String(i8* %slot_2495)
-  %t_2577 = bitcast i8* %live_2498 to i1*
-  store i1 false, i1* %t_2577
-  br label %end_2576
-end_2576:
-  %t_2578 = bitcast i8* %live_2489 to i1*
-  %t_2579 = load i1, i1* %t_2578
-  br i1 %t_2579, label %then_2580, label %end_2581
-then_2580:
-  call void @hkl_drop_std.string.String(i8* %slot_2486)
-  %t_2582 = bitcast i8* %live_2489 to i1*
-  store i1 false, i1* %t_2582
-  br label %end_2581
-end_2581:
-  br label %end_2472
-end_2472:
-  %t_2583 = call i64 @hkl_m_std.list.List__hklc.ast.Diag_len(i8* %slot_872)
-  %t_2586 = bitcast i8* %slot_2585 to i64*
-  store i64 %t_2583, i64* %t_2586
-  %t_2587 = bitcast i8* %slot_2585 to i64*
-  %t_2588 = load i64, i64* %t_2587
-  %t_2589 = icmp sgt i64 %t_2588, 0
-  br i1 %t_2589, label %then_2590, label %end_2592
-then_2590:
-  %t_2593 = bitcast i8* %live_859 to i1*
-  store i1 false, i1* %t_2593
-  %t_2594 = bitcast i8* %slot_856 to %hkl_std.list.List__hklc.load.SourceFile*
-  %t_2595 = load %hkl_std.list.List__hklc.load.SourceFile, %hkl_std.list.List__hklc.load.SourceFile* %t_2594
-  %t_2596 = call %hkl_std.list.List__hklc.ast.Item @hkl_m_std.list.List__hklc.ast.Item_new()
-  %t_2599 = bitcast i8* %slot_2598 to %hkl_std.list.List__hklc.ast.Item*
-  store %hkl_std.list.List__hklc.ast.Item %t_2596, %hkl_std.list.List__hklc.ast.Item* %t_2599
-  %t_2602 = bitcast i8* %live_2601 to i1*
-  store i1 true, i1* %t_2602
-  %t_2603 = bitcast i8* %slot_2598 to %hkl_std.list.List__hklc.ast.Item*
-  %t_2604 = load %hkl_std.list.List__hklc.ast.Item, %hkl_std.list.List__hklc.ast.Item* %t_2603
-  %t_2605 = bitcast i8* %live_2601 to i1*
-  store i1 false, i1* %t_2605
-  %t_2606 = call %hkl_hklc.ast.Module @hkl_f_hklc.ast.module_of(%hkl_std.list.List__hklc.ast.Item %t_2604)
-  %t_2609 = bitcast i8* %slot_2608 to %hkl_hklc.ast.Module*
-  store %hkl_hklc.ast.Module %t_2606, %hkl_hklc.ast.Module* %t_2609
-  %t_2612 = bitcast i8* %live_2611 to i1*
-  store i1 true, i1* %t_2612
-  %t_2613 = bitcast i8* %slot_2608 to %hkl_hklc.ast.Module*
-  %t_2614 = load %hkl_hklc.ast.Module, %hkl_hklc.ast.Module* %t_2613
-  %t_2615 = bitcast i8* %live_875 to i1*
-  store i1 false, i1* %t_2615
-  %t_2616 = bitcast i8* %slot_872 to %hkl_std.list.List__hklc.ast.Diag*
-  %t_2617 = load %hkl_std.list.List__hklc.ast.Diag, %hkl_std.list.List__hklc.ast.Diag* %t_2616
-  %t_2618 = call %hkl_hklc.load.Link @hkl_f_hklc.load.no_link()
-  %t_2621 = bitcast i8* %slot_2620 to %hkl_hklc.load.Link*
-  store %hkl_hklc.load.Link %t_2618, %hkl_hklc.load.Link* %t_2621
-  %t_2624 = bitcast i8* %live_2623 to i1*
-  store i1 true, i1* %t_2624
-  %t_2625 = bitcast i8* %slot_2620 to %hkl_hklc.load.Link*
-  %t_2626 = load %hkl_hklc.load.Link, %hkl_hklc.load.Link* %t_2625
-  %t_2629 = bitcast i8* %slot_2628 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_2629
-  %t_2630 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_2628)
-  %t_2633 = bitcast i8* %slot_2632 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_2630, %hkl_std.string.String* %t_2633
-  %t_2636 = bitcast i8* %live_2635 to i1*
-  store i1 true, i1* %t_2636
-  %t_2637 = bitcast i8* %slot_2632 to %hkl_std.string.String*
-  %t_2638 = load %hkl_std.string.String, %hkl_std.string.String* %t_2637
-  %t_2639 = call %hkl_hklc.ast.CodeUnits @hkl_f_hklc.ast.no_units()
-  %t_2642 = bitcast i8* %slot_2641 to %hkl_hklc.ast.CodeUnits*
-  store %hkl_hklc.ast.CodeUnits %t_2639, %hkl_hklc.ast.CodeUnits* %t_2642
-  %t_2645 = bitcast i8* %live_2644 to i1*
-  store i1 true, i1* %t_2645
-  %t_2646 = bitcast i8* %slot_2641 to %hkl_hklc.ast.CodeUnits*
-  %t_2647 = load %hkl_hklc.ast.CodeUnits, %hkl_hklc.ast.CodeUnits* %t_2646
-  %t_2650 = bitcast i8* %slot_2649 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_2650
-  %t_2651 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_2649)
-  %t_2654 = bitcast i8* %slot_2653 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_2651, %hkl_std.string.String* %t_2654
-  %t_2657 = bitcast i8* %live_2656 to i1*
-  store i1 true, i1* %t_2657
-  %t_2658 = bitcast i8* %slot_2653 to %hkl_std.string.String*
-  %t_2659 = load %hkl_std.string.String, %hkl_std.string.String* %t_2658
-  %t_2662 = bitcast i8* %slot_2661 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_2662
-  %t_2663 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_2661)
-  %t_2666 = bitcast i8* %slot_2665 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_2663, %hkl_std.string.String* %t_2666
-  %t_2669 = bitcast i8* %live_2668 to i1*
-  store i1 true, i1* %t_2669
-  %t_2670 = bitcast i8* %slot_2665 to %hkl_std.string.String*
-  %t_2671 = load %hkl_std.string.String, %hkl_std.string.String* %t_2670
-  %t_2672 = call %hkl_std.list.List__std.string.String @hkl_m_std.list.List__std.string.String_new()
-  %t_2675 = bitcast i8* %slot_2674 to %hkl_std.list.List__std.string.String*
-  store %hkl_std.list.List__std.string.String %t_2672, %hkl_std.list.List__std.string.String* %t_2675
-  %t_2678 = bitcast i8* %live_2677 to i1*
-  store i1 true, i1* %t_2678
-  %t_2679 = bitcast i8* %slot_2674 to %hkl_std.list.List__std.string.String*
-  %t_2680 = load %hkl_std.list.List__std.string.String, %hkl_std.list.List__std.string.String* %t_2679
-  %t_2681 = bitcast i8* %live_2611 to i1*
-  store i1 false, i1* %t_2681
-  %t_2682 = bitcast i8* %live_2623 to i1*
-  store i1 false, i1* %t_2682
-  %t_2683 = bitcast i8* %live_2635 to i1*
-  store i1 false, i1* %t_2683
-  %t_2684 = bitcast i8* %live_2644 to i1*
-  store i1 false, i1* %t_2684
-  %t_2685 = bitcast i8* %live_2656 to i1*
-  store i1 false, i1* %t_2685
-  %t_2686 = bitcast i8* %live_2668 to i1*
-  store i1 false, i1* %t_2686
-  %t_2687 = bitcast i8* %live_2677 to i1*
-  store i1 false, i1* %t_2687
-  %t_2688 = insertvalue %hkl_hklc.load.Loaded zeroinitializer, %hkl_std.list.List__hklc.load.SourceFile %t_2595, 0
-  %t_2689 = insertvalue %hkl_hklc.load.Loaded %t_2688, %hkl_hklc.ast.Module %t_2614, 1
-  %t_2690 = insertvalue %hkl_hklc.load.Loaded %t_2689, %hkl_std.list.List__hklc.ast.Diag %t_2617, 2
-  %t_2691 = insertvalue %hkl_hklc.load.Loaded %t_2690, %hkl_hklc.load.Link %t_2626, 3
-  %t_2692 = insertvalue %hkl_hklc.load.Loaded %t_2691, %hkl_std.string.String %t_2638, 4
-  %t_2693 = insertvalue %hkl_hklc.load.Loaded %t_2692, %hkl_hklc.ast.CodeUnits %t_2647, 5
-  %t_2694 = insertvalue %hkl_hklc.load.Loaded %t_2693, %hkl_std.string.String %t_2659, 6
-  %t_2695 = insertvalue %hkl_hklc.load.Loaded %t_2694, %hkl_std.string.String %t_2671, 7
-  %t_2696 = insertvalue %hkl_hklc.load.Loaded %t_2695, %hkl_std.list.List__std.string.String %t_2680, 8
-  %t_2697 = bitcast i8* %live_2677 to i1*
-  %t_2698 = load i1, i1* %t_2697
-  br i1 %t_2698, label %then_2699, label %end_2700
-then_2699:
-  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_2674)
-  %t_2701 = bitcast i8* %live_2677 to i1*
-  store i1 false, i1* %t_2701
-  br label %end_2700
-end_2700:
-  %t_2702 = bitcast i8* %live_2668 to i1*
-  %t_2703 = load i1, i1* %t_2702
-  br i1 %t_2703, label %then_2704, label %end_2705
-then_2704:
-  call void @hkl_drop_std.string.String(i8* %slot_2665)
-  %t_2706 = bitcast i8* %live_2668 to i1*
-  store i1 false, i1* %t_2706
-  br label %end_2705
-end_2705:
-  %t_2707 = bitcast i8* %live_2656 to i1*
-  %t_2708 = load i1, i1* %t_2707
-  br i1 %t_2708, label %then_2709, label %end_2710
-then_2709:
-  call void @hkl_drop_std.string.String(i8* %slot_2653)
-  %t_2711 = bitcast i8* %live_2656 to i1*
-  store i1 false, i1* %t_2711
-  br label %end_2710
-end_2710:
-  %t_2712 = bitcast i8* %live_2644 to i1*
-  %t_2713 = load i1, i1* %t_2712
-  br i1 %t_2713, label %then_2714, label %end_2715
-then_2714:
-  call void @hkl_drop_hklc.ast.CodeUnits(i8* %slot_2641)
-  %t_2716 = bitcast i8* %live_2644 to i1*
-  store i1 false, i1* %t_2716
-  br label %end_2715
-end_2715:
-  %t_2717 = bitcast i8* %live_2635 to i1*
-  %t_2718 = load i1, i1* %t_2717
-  br i1 %t_2718, label %then_2719, label %end_2720
-then_2719:
-  call void @hkl_drop_std.string.String(i8* %slot_2632)
-  %t_2721 = bitcast i8* %live_2635 to i1*
-  store i1 false, i1* %t_2721
-  br label %end_2720
-end_2720:
-  %t_2722 = bitcast i8* %live_2623 to i1*
-  %t_2723 = load i1, i1* %t_2722
-  br i1 %t_2723, label %then_2724, label %end_2725
-then_2724:
-  call void @hkl_drop_hklc.load.Link(i8* %slot_2620)
-  %t_2726 = bitcast i8* %live_2623 to i1*
-  store i1 false, i1* %t_2726
-  br label %end_2725
-end_2725:
-  %t_2727 = bitcast i8* %live_2611 to i1*
-  %t_2728 = load i1, i1* %t_2727
-  br i1 %t_2728, label %then_2729, label %end_2730
-then_2729:
-  call void @hkl_drop_hklc.ast.Module(i8* %slot_2608)
-  %t_2731 = bitcast i8* %live_2611 to i1*
-  store i1 false, i1* %t_2731
-  br label %end_2730
-end_2730:
-  %t_2732 = bitcast i8* %live_2601 to i1*
-  %t_2733 = load i1, i1* %t_2732
-  br i1 %t_2733, label %then_2734, label %end_2735
-then_2734:
-  call void @hkl_drop_std.list.List__hklc.ast.Item(i8* %slot_2598)
-  %t_2736 = bitcast i8* %live_2601 to i1*
-  store i1 false, i1* %t_2736
-  br label %end_2735
-end_2735:
-  %t_2737 = bitcast i8* %live_2426 to i1*
-  %t_2738 = load i1, i1* %t_2737
-  br i1 %t_2738, label %then_2739, label %end_2740
-then_2739:
-  call void @hkl_drop_std.string.String(i8* %slot_2423)
-  %t_2741 = bitcast i8* %live_2426 to i1*
-  store i1 false, i1* %t_2741
-  br label %end_2740
-end_2740:
-  %t_2742 = bitcast i8* %live_2417 to i1*
-  %t_2743 = load i1, i1* %t_2742
-  br i1 %t_2743, label %then_2744, label %end_2745
-then_2744:
-  call void @hkl_drop_std.string.String(i8* %slot_2414)
-  %t_2746 = bitcast i8* %live_2417 to i1*
-  store i1 false, i1* %t_2746
-  br label %end_2745
-end_2745:
-  %t_2747 = bitcast i8* %live_2371 to i1*
-  %t_2748 = load i1, i1* %t_2747
-  br i1 %t_2748, label %then_2749, label %end_2750
-then_2749:
-  call void @hkl_drop_std.string.String(i8* %slot_2368)
-  %t_2751 = bitcast i8* %live_2371 to i1*
-  store i1 false, i1* %t_2751
-  br label %end_2750
-end_2750:
-  %t_2752 = bitcast i8* %live_2362 to i1*
-  %t_2753 = load i1, i1* %t_2752
-  br i1 %t_2753, label %then_2754, label %end_2755
-then_2754:
-  call void @hkl_drop_std.string.String(i8* %slot_2359)
-  %t_2756 = bitcast i8* %live_2362 to i1*
-  store i1 false, i1* %t_2756
-  br label %end_2755
-end_2755:
-  %t_2757 = bitcast i8* %live_2343 to i1*
-  %t_2758 = load i1, i1* %t_2757
-  br i1 %t_2758, label %then_2759, label %end_2760
-then_2759:
-  call void @hkl_drop_std.string.String(i8* %slot_2340)
-  %t_2761 = bitcast i8* %live_2343 to i1*
-  store i1 false, i1* %t_2761
-  br label %end_2760
-end_2760:
-  %t_2762 = bitcast i8* %live_2334 to i1*
-  %t_2763 = load i1, i1* %t_2762
-  br i1 %t_2763, label %then_2764, label %end_2765
-then_2764:
-  call void @hkl_drop_std.string.String(i8* %slot_2331)
-  %t_2766 = bitcast i8* %live_2334 to i1*
-  store i1 false, i1* %t_2766
-  br label %end_2765
-end_2765:
-  %t_2767 = bitcast i8* %live_1104 to i1*
-  %t_2768 = load i1, i1* %t_2767
-  br i1 %t_2768, label %then_2769, label %end_2770
-then_2769:
-  call void @hkl_drop_std.list.List__hklc.load.Pending(i8* %slot_1101)
-  %t_2771 = bitcast i8* %live_1104 to i1*
-  store i1 false, i1* %t_2771
-  br label %end_2770
-end_2770:
-  %t_2772 = bitcast i8* %live_1095 to i1*
-  %t_2773 = load i1, i1* %t_2772
-  br i1 %t_2773, label %then_2774, label %end_2775
-then_2774:
-  call void @hkl_drop_std.list.List__hklc.load.Pending(i8* %slot_1092)
-  %t_2776 = bitcast i8* %live_1095 to i1*
-  store i1 false, i1* %t_2776
-  br label %end_2775
-end_2775:
-  %t_2777 = bitcast i8* %live_1005 to i1*
-  %t_2778 = load i1, i1* %t_2777
-  br i1 %t_2778, label %then_2779, label %end_2780
-then_2779:
-  call void @hkl_drop_std.list.List__hklc.load.Pending(i8* %slot_1002)
-  %t_2781 = bitcast i8* %live_1005 to i1*
-  store i1 false, i1* %t_2781
-  br label %end_2780
-end_2780:
-  %t_2782 = bitcast i8* %live_996 to i1*
-  %t_2783 = load i1, i1* %t_2782
-  br i1 %t_2783, label %then_2784, label %end_2785
-then_2784:
-  call void @hkl_drop_std.list.List__hklc.load.Pending(i8* %slot_993)
-  %t_2786 = bitcast i8* %live_996 to i1*
-  store i1 false, i1* %t_2786
-  br label %end_2785
-end_2785:
-  %t_2787 = bitcast i8* %live_989 to i1*
-  %t_2788 = load i1, i1* %t_2787
-  br i1 %t_2788, label %then_2789, label %end_2790
-then_2789:
-  call void @hkl_drop_std.list.List__std.list.List__hklc.load.Wanted(i8* %slot_986)
-  %t_2791 = bitcast i8* %live_989 to i1*
-  store i1 false, i1* %t_2791
-  br label %end_2790
-end_2790:
-  %t_2792 = bitcast i8* %live_980 to i1*
-  %t_2793 = load i1, i1* %t_2792
-  br i1 %t_2793, label %then_2794, label %end_2795
-then_2794:
-  call void @hkl_drop_std.list.List__std.list.List__hklc.load.Wanted(i8* %slot_977)
-  %t_2796 = bitcast i8* %live_980 to i1*
-  store i1 false, i1* %t_2796
-  br label %end_2795
-end_2795:
-  %t_2797 = bitcast i8* %live_973 to i1*
-  %t_2798 = load i1, i1* %t_2797
-  br i1 %t_2798, label %then_2799, label %end_2800
-then_2799:
-  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_970)
-  %t_2801 = bitcast i8* %live_973 to i1*
-  store i1 false, i1* %t_2801
-  br label %end_2800
-end_2800:
-  %t_2802 = bitcast i8* %live_964 to i1*
-  %t_2803 = load i1, i1* %t_2802
-  br i1 %t_2803, label %then_2804, label %end_2805
-then_2804:
-  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_961)
-  %t_2806 = bitcast i8* %live_964 to i1*
-  store i1 false, i1* %t_2806
-  br label %end_2805
-end_2805:
-  %t_2807 = bitcast i8* %live_957 to i1*
-  %t_2808 = load i1, i1* %t_2807
-  br i1 %t_2808, label %then_2809, label %end_2810
-then_2809:
-  call void @hkl_drop_std.list.List__hklc.link.LinkFile(i8* %slot_954)
-  %t_2811 = bitcast i8* %live_957 to i1*
-  store i1 false, i1* %t_2811
-  br label %end_2810
-end_2810:
-  %t_2812 = bitcast i8* %live_948 to i1*
-  %t_2813 = load i1, i1* %t_2812
-  br i1 %t_2813, label %then_2814, label %end_2815
-then_2814:
-  call void @hkl_drop_std.list.List__hklc.link.LinkFile(i8* %slot_945)
-  %t_2816 = bitcast i8* %live_948 to i1*
-  store i1 false, i1* %t_2816
-  br label %end_2815
-end_2815:
-  %t_2817 = bitcast i8* %live_941 to i1*
-  %t_2818 = load i1, i1* %t_2817
-  br i1 %t_2818, label %then_2819, label %end_2820
-then_2819:
-  call void @hkl_drop_std.map.Map__std.string.String__int64(i8* %slot_938)
-  %t_2821 = bitcast i8* %live_941 to i1*
-  store i1 false, i1* %t_2821
-  br label %end_2820
-end_2820:
-  %t_2822 = bitcast i8* %live_932 to i1*
-  %t_2823 = load i1, i1* %t_2822
-  br i1 %t_2823, label %then_2824, label %end_2825
-then_2824:
-  call void @hkl_drop_std.map.Map__std.string.String__int64(i8* %slot_929)
-  %t_2826 = bitcast i8* %live_932 to i1*
-  store i1 false, i1* %t_2826
-  br label %end_2825
-end_2825:
-  %t_2827 = bitcast i8* %live_891 to i1*
-  %t_2828 = load i1, i1* %t_2827
-  br i1 %t_2828, label %then_2829, label %end_2830
-then_2829:
-  call void @hkl_drop_std.list.List__hklc.load.Package(i8* %slot_888)
-  %t_2831 = bitcast i8* %live_891 to i1*
-  store i1 false, i1* %t_2831
-  br label %end_2830
-end_2830:
-  %t_2832 = bitcast i8* %live_882 to i1*
-  %t_2833 = load i1, i1* %t_2832
-  br i1 %t_2833, label %then_2834, label %end_2835
-then_2834:
-  call void @hkl_drop_std.list.List__hklc.load.Package(i8* %slot_879)
-  %t_2836 = bitcast i8* %live_882 to i1*
-  store i1 false, i1* %t_2836
-  br label %end_2835
-end_2835:
-  %t_2837 = bitcast i8* %live_875 to i1*
-  %t_2838 = load i1, i1* %t_2837
-  br i1 %t_2838, label %then_2839, label %end_2840
-then_2839:
-  call void @hkl_drop_std.list.List__hklc.ast.Diag(i8* %slot_872)
-  %t_2841 = bitcast i8* %live_875 to i1*
-  store i1 false, i1* %t_2841
-  br label %end_2840
-end_2840:
-  %t_2842 = bitcast i8* %live_866 to i1*
-  %t_2843 = load i1, i1* %t_2842
-  br i1 %t_2843, label %then_2844, label %end_2845
-then_2844:
-  call void @hkl_drop_std.list.List__hklc.ast.Diag(i8* %slot_863)
-  %t_2846 = bitcast i8* %live_866 to i1*
+  %t_2534 = bitcast i8* %slot_2533 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_2531, %hkl_std.string.String* %t_2534
+  %t_2537 = bitcast i8* %live_2536 to i1*
+  store i1 true, i1* %t_2537
+  %t_2538 = call i64 @hkl_m_std.string.String_len(i8* %slot_2533)
+  %t_2541 = bitcast i8* %slot_2540 to i64*
+  store i64 %t_2538, i64* %t_2541
+  %t_2542 = bitcast i8* %slot_2540 to i64*
+  %t_2543 = load i64, i64* %t_2542
+  %t_2544 = icmp sgt i64 %t_2543, 0
+  br i1 %t_2544, label %then_2545, label %end_2547
+then_2545:
+  %t_2548 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_2533)
+  %t_2551 = bitcast i8* %slot_2550 to { i8*, i64 }*
+  store { i8*, i64 } %t_2548, { i8*, i64 }* %t_2551
+  %t_2552 = insertvalue %hkl_hklc.token.Span zeroinitializer, i64 0, 0
+  %t_2553 = insertvalue %hkl_hklc.token.Span %t_2552, i64 0, 1
+  %t_2554 = call %hkl_hklc.ast.Diag @hkl_f_hklc.ast.problem(i8* %slot_2550, %hkl_hklc.token.Span %t_2553)
+  %t_2557 = bitcast i8* %slot_2556 to %hkl_hklc.ast.Diag*
+  store %hkl_hklc.ast.Diag %t_2554, %hkl_hklc.ast.Diag* %t_2557
+  %t_2560 = bitcast i8* %live_2559 to i1*
+  store i1 true, i1* %t_2560
+  %t_2561 = bitcast i8* %slot_2556 to %hkl_hklc.ast.Diag*
+  %t_2562 = load %hkl_hklc.ast.Diag, %hkl_hklc.ast.Diag* %t_2561
+  %t_2563 = bitcast i8* %live_2559 to i1*
+  store i1 false, i1* %t_2563
+  call void @hkl_m_std.list.List__hklc.ast.Diag_push(i8* %slot_957, %hkl_hklc.ast.Diag %t_2562)
+  %t_2564 = bitcast i8* %live_2559 to i1*
+  %t_2565 = load i1, i1* %t_2564
+  br i1 %t_2565, label %then_2566, label %end_2567
+then_2566:
+  call void @hkl_drop_hklc.ast.Diag(i8* %slot_2556)
+  %t_2568 = bitcast i8* %live_2559 to i1*
+  store i1 false, i1* %t_2568
+  br label %end_2567
+end_2567:
+  br label %end_2547
+end_2547:
+  %t_2569 = call i8* @hkl_m_std.list.List__hklc.load.Package_at(i8* %slot_973, i64 0)
+  %t_2570 = bitcast i8* %t_2569 to %hkl_hklc.load.Package*
+  %t_2571 = getelementptr %hkl_hklc.load.Package, %hkl_hklc.load.Package* %t_2570, i32 0, i32 5
+  %t_2572 = bitcast %hkl_std.string.String* %t_2571 to i8*
+  %t_2573 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_2572)
+  %t_2576 = bitcast i8* %slot_2575 to { i8*, i64 }*
+  store { i8*, i64 } %t_2573, { i8*, i64 }* %t_2576
+  %t_2577 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_2575)
+  %t_2580 = bitcast i8* %slot_2579 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_2577, %hkl_std.string.String* %t_2580
+  %t_2583 = bitcast i8* %live_2582 to i1*
+  store i1 true, i1* %t_2583
+  %t_2584 = bitcast i8* %live_2582 to i1*
+  store i1 false, i1* %t_2584
+  %t_2585 = bitcast i8* %slot_2579 to %hkl_std.string.String*
+  %t_2586 = load %hkl_std.string.String, %hkl_std.string.String* %t_2585
+  %t_2589 = bitcast i8* %slot_2588 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_2586, %hkl_std.string.String* %t_2589
+  %t_2592 = bitcast i8* %live_2591 to i1*
+  store i1 true, i1* %t_2592
+  %t_2593 = call i8* @hkl_m_std.list.List__hklc.load.Package_at(i8* %slot_973, i64 0)
+  %t_2594 = bitcast i8* %t_2593 to %hkl_hklc.load.Package*
+  %t_2595 = getelementptr %hkl_hklc.load.Package, %hkl_hklc.load.Package* %t_2594, i32 0, i32 6
+  %t_2596 = bitcast i1* %t_2595 to i8*
+  %t_2597 = bitcast i8* %t_2596 to i1*
+  %t_2598 = load i1, i1* %t_2597
+  %t_2601 = bitcast i8* %slot_2600 to i1*
+  store i1 %t_2598, i1* %t_2601
+  br i1 %t_2598, label %rhs_2602, label %end_2603
+rhs_2602:
+  %t_2606 = bitcast i8* %slot_2605 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([7 x i8]* @.str.6d30950b1b733c6f to i8*), i64 6 }, { i8*, i64 }* %t_2606
+  %t_2607 = call i1 @hkl_m_std.string.String_equals(i8* %slot_2588, i8* %slot_2605)
+  %t_2610 = bitcast i8* %slot_2609 to i1*
+  store i1 %t_2607, i1* %t_2610
+  %t_2611 = bitcast i8* %slot_2609 to i1*
+  %t_2612 = load i1, i1* %t_2611
+  %t_2613 = xor i1 %t_2612, true
+  %t_2614 = bitcast i8* %slot_2600 to i1*
+  store i1 %t_2613, i1* %t_2614
+  br label %end_2603
+end_2603:
+  %t_2615 = bitcast i8* %slot_2600 to i1*
+  %t_2616 = load i1, i1* %t_2615
+  %t_2619 = bitcast i8* %slot_2618 to i1*
+  store i1 %t_2616, i1* %t_2619
+  br i1 %t_2616, label %rhs_2620, label %end_2621
+rhs_2620:
+  %t_2624 = bitcast i8* %slot_2623 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([8 x i8]* @.str.b8d89f9e825a53a7 to i8*), i64 7 }, { i8*, i64 }* %t_2624
+  %t_2625 = call i1 @hkl_m_std.string.String_equals(i8* %slot_2588, i8* %slot_2623)
+  %t_2628 = bitcast i8* %slot_2627 to i1*
+  store i1 %t_2625, i1* %t_2628
+  %t_2629 = bitcast i8* %slot_2627 to i1*
+  %t_2630 = load i1, i1* %t_2629
+  %t_2631 = xor i1 %t_2630, true
+  %t_2632 = bitcast i8* %slot_2618 to i1*
+  store i1 %t_2631, i1* %t_2632
+  br label %end_2621
+end_2621:
+  %t_2633 = bitcast i8* %slot_2618 to i1*
+  %t_2634 = load i1, i1* %t_2633
+  br i1 %t_2634, label %then_2635, label %end_2637
+then_2635:
+  %t_2638 = call i8* @hkl_m_std.list.List__hklc.load.Package_at(i8* %slot_973, i64 0)
+  %t_2639 = bitcast i8* %t_2638 to %hkl_hklc.load.Package*
+  %t_2640 = getelementptr %hkl_hklc.load.Package, %hkl_hklc.load.Package* %t_2639, i32 0, i32 0
+  %t_2641 = bitcast %hkl_std.string.String* %t_2640 to i8*
+  %t_2642 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_2641)
+  %t_2645 = bitcast i8* %slot_2644 to { i8*, i64 }*
+  store { i8*, i64 } %t_2642, { i8*, i64 }* %t_2645
+  %t_2648 = bitcast i8* %slot_2647 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([9 x i8]* @.str.8eac6e7fac9f2920 to i8*), i64 8 }, { i8*, i64 }* %t_2648
+  %t_2649 = call %hkl_std.string.String @hkl_f_hklc.load.join_path(i8* %slot_2644, i8* %slot_2647)
+  %t_2652 = bitcast i8* %slot_2651 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_2649, %hkl_std.string.String* %t_2652
+  %t_2655 = bitcast i8* %live_2654 to i1*
+  store i1 true, i1* %t_2655
+  %t_2656 = bitcast i8* %live_2654 to i1*
+  store i1 false, i1* %t_2656
+  %t_2657 = bitcast i8* %slot_2651 to %hkl_std.string.String*
+  %t_2658 = load %hkl_std.string.String, %hkl_std.string.String* %t_2657
+  %t_2661 = bitcast i8* %slot_2660 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_2658, %hkl_std.string.String* %t_2661
+  %t_2664 = bitcast i8* %live_2663 to i1*
+  store i1 true, i1* %t_2664
+  %t_2669 = bitcast i8* %slot_2668 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_2669
+  %t_2670 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_2668)
+  %t_2673 = bitcast i8* %slot_2672 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_2670, %hkl_std.string.String* %t_2673
+  %t_2676 = bitcast i8* %live_2675 to i1*
+  store i1 true, i1* %t_2676
+  %t_2677 = bitcast i8* %live_2675 to i1*
+  store i1 false, i1* %t_2677
+  %t_2678 = bitcast i8* %slot_2672 to %hkl_std.string.String*
+  %t_2679 = load %hkl_std.string.String, %hkl_std.string.String* %t_2678
+  %t_2682 = bitcast i8* %slot_2681 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_2679, %hkl_std.string.String* %t_2682
+  %t_2685 = bitcast i8* %live_2684 to i1*
+  store i1 true, i1* %t_2685
+  %t_2688 = bitcast i8* %slot_2687 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([15 x i8]* @.str.14c4a18fd144d642 to i8*), i64 14 }, { i8*, i64 }* %t_2688
+  call void @hkl_m_std.string.String_push_str(i8* %slot_2681, i8* %slot_2687)
+  call void @hkl_m_std.string.String_show(i8* %slot_2660, i8* %slot_2681)
+  %t_2691 = bitcast i8* %slot_2690 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([34 x i8]* @.str.712a2de2291e8876 to i8*), i64 33 }, { i8*, i64 }* %t_2691
+  call void @hkl_m_std.string.String_push_str(i8* %slot_2681, i8* %slot_2690)
+  call void @hkl_m_std.string.String_show(i8* %slot_2588, i8* %slot_2681)
+  %t_2694 = bitcast i8* %slot_2693 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([2 x i8]* @.str.562208ba3197399f to i8*), i64 1 }, { i8*, i64 }* %t_2694
+  call void @hkl_m_std.string.String_push_str(i8* %slot_2681, i8* %slot_2693)
+  %t_2695 = bitcast i8* %slot_2681 to %hkl_std.string.String*
+  %t_2696 = load %hkl_std.string.String, %hkl_std.string.String* %t_2695
+  %t_2697 = bitcast i8* %slot_2666 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_2696, %hkl_std.string.String* %t_2697
+  %t_2698 = bitcast i8* %live_2684 to i1*
+  store i1 false, i1* %t_2698
+  %t_2699 = bitcast i8* %live_2684 to i1*
+  %t_2700 = load i1, i1* %t_2699
+  br i1 %t_2700, label %then_2701, label %end_2702
+then_2701:
+  call void @hkl_drop_std.string.String(i8* %slot_2681)
+  %t_2703 = bitcast i8* %live_2684 to i1*
+  store i1 false, i1* %t_2703
+  br label %end_2702
+end_2702:
+  %t_2704 = bitcast i8* %live_2675 to i1*
+  %t_2705 = load i1, i1* %t_2704
+  br i1 %t_2705, label %then_2706, label %end_2707
+then_2706:
+  call void @hkl_drop_std.string.String(i8* %slot_2672)
+  %t_2708 = bitcast i8* %live_2675 to i1*
+  store i1 false, i1* %t_2708
+  br label %end_2707
+end_2707:
+  %t_2711 = bitcast i8* %live_2710 to i1*
+  store i1 true, i1* %t_2711
+  %t_2712 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_2666)
+  %t_2715 = bitcast i8* %slot_2714 to { i8*, i64 }*
+  store { i8*, i64 } %t_2712, { i8*, i64 }* %t_2715
+  %t_2716 = insertvalue %hkl_hklc.token.Span zeroinitializer, i64 0, 0
+  %t_2717 = insertvalue %hkl_hklc.token.Span %t_2716, i64 0, 1
+  %t_2718 = call %hkl_hklc.ast.Diag @hkl_f_hklc.ast.problem(i8* %slot_2714, %hkl_hklc.token.Span %t_2717)
+  %t_2721 = bitcast i8* %slot_2720 to %hkl_hklc.ast.Diag*
+  store %hkl_hklc.ast.Diag %t_2718, %hkl_hklc.ast.Diag* %t_2721
+  %t_2724 = bitcast i8* %live_2723 to i1*
+  store i1 true, i1* %t_2724
+  %t_2725 = bitcast i8* %slot_2720 to %hkl_hklc.ast.Diag*
+  %t_2726 = load %hkl_hklc.ast.Diag, %hkl_hklc.ast.Diag* %t_2725
+  %t_2727 = bitcast i8* %live_2723 to i1*
+  store i1 false, i1* %t_2727
+  call void @hkl_m_std.list.List__hklc.ast.Diag_push(i8* %slot_957, %hkl_hklc.ast.Diag %t_2726)
+  %t_2728 = bitcast i8* %live_2723 to i1*
+  %t_2729 = load i1, i1* %t_2728
+  br i1 %t_2729, label %then_2730, label %end_2731
+then_2730:
+  call void @hkl_drop_hklc.ast.Diag(i8* %slot_2720)
+  %t_2732 = bitcast i8* %live_2723 to i1*
+  store i1 false, i1* %t_2732
+  br label %end_2731
+end_2731:
+  %t_2733 = bitcast i8* %live_2710 to i1*
+  %t_2734 = load i1, i1* %t_2733
+  br i1 %t_2734, label %then_2735, label %end_2736
+then_2735:
+  call void @hkl_drop_std.string.String(i8* %slot_2666)
+  %t_2737 = bitcast i8* %live_2710 to i1*
+  store i1 false, i1* %t_2737
+  br label %end_2736
+end_2736:
+  %t_2738 = bitcast i8* %live_2663 to i1*
+  %t_2739 = load i1, i1* %t_2738
+  br i1 %t_2739, label %then_2740, label %end_2741
+then_2740:
+  call void @hkl_drop_std.string.String(i8* %slot_2660)
+  %t_2742 = bitcast i8* %live_2663 to i1*
+  store i1 false, i1* %t_2742
+  br label %end_2741
+end_2741:
+  %t_2743 = bitcast i8* %live_2654 to i1*
+  %t_2744 = load i1, i1* %t_2743
+  br i1 %t_2744, label %then_2745, label %end_2746
+then_2745:
+  call void @hkl_drop_std.string.String(i8* %slot_2651)
+  %t_2747 = bitcast i8* %live_2654 to i1*
+  store i1 false, i1* %t_2747
+  br label %end_2746
+end_2746:
+  br label %end_2637
+end_2637:
+  %t_2748 = call i64 @hkl_m_std.list.List__hklc.ast.Diag_len(i8* %slot_957)
+  %t_2751 = bitcast i8* %slot_2750 to i64*
+  store i64 %t_2748, i64* %t_2751
+  %t_2752 = bitcast i8* %slot_2750 to i64*
+  %t_2753 = load i64, i64* %t_2752
+  %t_2754 = icmp sgt i64 %t_2753, 0
+  br i1 %t_2754, label %then_2755, label %end_2757
+then_2755:
+  %t_2758 = bitcast i8* %live_944 to i1*
+  store i1 false, i1* %t_2758
+  %t_2759 = bitcast i8* %slot_941 to %hkl_std.list.List__hklc.load.SourceFile*
+  %t_2760 = load %hkl_std.list.List__hklc.load.SourceFile, %hkl_std.list.List__hklc.load.SourceFile* %t_2759
+  %t_2761 = call %hkl_std.list.List__hklc.ast.Item @hkl_m_std.list.List__hklc.ast.Item_new()
+  %t_2764 = bitcast i8* %slot_2763 to %hkl_std.list.List__hklc.ast.Item*
+  store %hkl_std.list.List__hklc.ast.Item %t_2761, %hkl_std.list.List__hklc.ast.Item* %t_2764
+  %t_2767 = bitcast i8* %live_2766 to i1*
+  store i1 true, i1* %t_2767
+  %t_2768 = bitcast i8* %slot_2763 to %hkl_std.list.List__hklc.ast.Item*
+  %t_2769 = load %hkl_std.list.List__hklc.ast.Item, %hkl_std.list.List__hklc.ast.Item* %t_2768
+  %t_2770 = bitcast i8* %live_2766 to i1*
+  store i1 false, i1* %t_2770
+  %t_2771 = call %hkl_hklc.ast.Module @hkl_f_hklc.ast.module_of(%hkl_std.list.List__hklc.ast.Item %t_2769)
+  %t_2774 = bitcast i8* %slot_2773 to %hkl_hklc.ast.Module*
+  store %hkl_hklc.ast.Module %t_2771, %hkl_hklc.ast.Module* %t_2774
+  %t_2777 = bitcast i8* %live_2776 to i1*
+  store i1 true, i1* %t_2777
+  %t_2778 = bitcast i8* %slot_2773 to %hkl_hklc.ast.Module*
+  %t_2779 = load %hkl_hklc.ast.Module, %hkl_hklc.ast.Module* %t_2778
+  %t_2780 = bitcast i8* %live_960 to i1*
+  store i1 false, i1* %t_2780
+  %t_2781 = bitcast i8* %slot_957 to %hkl_std.list.List__hklc.ast.Diag*
+  %t_2782 = load %hkl_std.list.List__hklc.ast.Diag, %hkl_std.list.List__hklc.ast.Diag* %t_2781
+  %t_2783 = call %hkl_hklc.load.Link @hkl_f_hklc.load.no_link()
+  %t_2786 = bitcast i8* %slot_2785 to %hkl_hklc.load.Link*
+  store %hkl_hklc.load.Link %t_2783, %hkl_hklc.load.Link* %t_2786
+  %t_2789 = bitcast i8* %live_2788 to i1*
+  store i1 true, i1* %t_2789
+  %t_2790 = bitcast i8* %slot_2785 to %hkl_hklc.load.Link*
+  %t_2791 = load %hkl_hklc.load.Link, %hkl_hklc.load.Link* %t_2790
+  %t_2794 = bitcast i8* %slot_2793 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_2794
+  %t_2795 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_2793)
+  %t_2798 = bitcast i8* %slot_2797 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_2795, %hkl_std.string.String* %t_2798
+  %t_2801 = bitcast i8* %live_2800 to i1*
+  store i1 true, i1* %t_2801
+  %t_2802 = bitcast i8* %slot_2797 to %hkl_std.string.String*
+  %t_2803 = load %hkl_std.string.String, %hkl_std.string.String* %t_2802
+  %t_2804 = call %hkl_hklc.ast.CodeUnits @hkl_f_hklc.ast.no_units()
+  %t_2807 = bitcast i8* %slot_2806 to %hkl_hklc.ast.CodeUnits*
+  store %hkl_hklc.ast.CodeUnits %t_2804, %hkl_hklc.ast.CodeUnits* %t_2807
+  %t_2810 = bitcast i8* %live_2809 to i1*
+  store i1 true, i1* %t_2810
+  %t_2811 = bitcast i8* %slot_2806 to %hkl_hklc.ast.CodeUnits*
+  %t_2812 = load %hkl_hklc.ast.CodeUnits, %hkl_hklc.ast.CodeUnits* %t_2811
+  %t_2815 = bitcast i8* %slot_2814 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_2815
+  %t_2816 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_2814)
+  %t_2819 = bitcast i8* %slot_2818 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_2816, %hkl_std.string.String* %t_2819
+  %t_2822 = bitcast i8* %live_2821 to i1*
+  store i1 true, i1* %t_2822
+  %t_2823 = bitcast i8* %slot_2818 to %hkl_std.string.String*
+  %t_2824 = load %hkl_std.string.String, %hkl_std.string.String* %t_2823
+  %t_2827 = bitcast i8* %slot_2826 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_2827
+  %t_2828 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_2826)
+  %t_2831 = bitcast i8* %slot_2830 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_2828, %hkl_std.string.String* %t_2831
+  %t_2834 = bitcast i8* %live_2833 to i1*
+  store i1 true, i1* %t_2834
+  %t_2835 = bitcast i8* %slot_2830 to %hkl_std.string.String*
+  %t_2836 = load %hkl_std.string.String, %hkl_std.string.String* %t_2835
+  %t_2837 = call %hkl_std.list.List__std.string.String @hkl_m_std.list.List__std.string.String_new()
+  %t_2840 = bitcast i8* %slot_2839 to %hkl_std.list.List__std.string.String*
+  store %hkl_std.list.List__std.string.String %t_2837, %hkl_std.list.List__std.string.String* %t_2840
+  %t_2843 = bitcast i8* %live_2842 to i1*
+  store i1 true, i1* %t_2843
+  %t_2844 = bitcast i8* %slot_2839 to %hkl_std.list.List__std.string.String*
+  %t_2845 = load %hkl_std.list.List__std.string.String, %hkl_std.list.List__std.string.String* %t_2844
+  %t_2846 = bitcast i8* %live_2776 to i1*
   store i1 false, i1* %t_2846
-  br label %end_2845
-end_2845:
-  %t_2847 = bitcast i8* %live_859 to i1*
-  %t_2848 = load i1, i1* %t_2847
-  br i1 %t_2848, label %then_2849, label %end_2850
-then_2849:
-  call void @hkl_drop_std.list.List__hklc.load.SourceFile(i8* %slot_856)
-  %t_2851 = bitcast i8* %live_859 to i1*
+  %t_2847 = bitcast i8* %live_2788 to i1*
+  store i1 false, i1* %t_2847
+  %t_2848 = bitcast i8* %live_2800 to i1*
+  store i1 false, i1* %t_2848
+  %t_2849 = bitcast i8* %live_2809 to i1*
+  store i1 false, i1* %t_2849
+  %t_2850 = bitcast i8* %live_2821 to i1*
+  store i1 false, i1* %t_2850
+  %t_2851 = bitcast i8* %live_2833 to i1*
   store i1 false, i1* %t_2851
-  br label %end_2850
-end_2850:
-  %t_2852 = bitcast i8* %live_850 to i1*
-  %t_2853 = load i1, i1* %t_2852
-  br i1 %t_2853, label %then_2854, label %end_2855
-then_2854:
-  call void @hkl_drop_std.list.List__hklc.load.SourceFile(i8* %slot_847)
-  %t_2856 = bitcast i8* %live_850 to i1*
-  store i1 false, i1* %t_2856
-  br label %end_2855
-end_2855:
-  %t_2857 = bitcast i8* %live_497 to i1*
-  %t_2858 = load i1, i1* %t_2857
-  br i1 %t_2858, label %then_2859, label %end_2860
-then_2859:
-  call void @hkl_drop_hklc.packages.PackageGraph(i8* %slot_494)
-  %t_2861 = bitcast i8* %live_497 to i1*
-  store i1 false, i1* %t_2861
-  br label %end_2860
-end_2860:
-  %t_2862 = bitcast i8* %live_488 to i1*
+  %t_2852 = bitcast i8* %live_2842 to i1*
+  store i1 false, i1* %t_2852
+  %t_2853 = insertvalue %hkl_hklc.load.Loaded zeroinitializer, %hkl_std.list.List__hklc.load.SourceFile %t_2760, 0
+  %t_2854 = insertvalue %hkl_hklc.load.Loaded %t_2853, %hkl_hklc.ast.Module %t_2779, 1
+  %t_2855 = insertvalue %hkl_hklc.load.Loaded %t_2854, %hkl_std.list.List__hklc.ast.Diag %t_2782, 2
+  %t_2856 = insertvalue %hkl_hklc.load.Loaded %t_2855, %hkl_hklc.load.Link %t_2791, 3
+  %t_2857 = insertvalue %hkl_hklc.load.Loaded %t_2856, %hkl_std.string.String %t_2803, 4
+  %t_2858 = insertvalue %hkl_hklc.load.Loaded %t_2857, %hkl_hklc.ast.CodeUnits %t_2812, 5
+  %t_2859 = insertvalue %hkl_hklc.load.Loaded %t_2858, %hkl_std.string.String %t_2824, 6
+  %t_2860 = insertvalue %hkl_hklc.load.Loaded %t_2859, %hkl_std.string.String %t_2836, 7
+  %t_2861 = insertvalue %hkl_hklc.load.Loaded %t_2860, %hkl_std.list.List__std.string.String %t_2845, 8
+  %t_2862 = bitcast i8* %live_2842 to i1*
   %t_2863 = load i1, i1* %t_2862
   br i1 %t_2863, label %then_2864, label %end_2865
 then_2864:
-  call void @hkl_drop_hklc.packages.PackageGraph(i8* %slot_485)
-  %t_2866 = bitcast i8* %live_488 to i1*
+  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_2839)
+  %t_2866 = bitcast i8* %live_2842 to i1*
   store i1 false, i1* %t_2866
   br label %end_2865
 end_2865:
-  %t_2867 = bitcast i8* %live_481 to i1*
+  %t_2867 = bitcast i8* %live_2833 to i1*
   %t_2868 = load i1, i1* %t_2867
   br i1 %t_2868, label %then_2869, label %end_2870
 then_2869:
-  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_478)
-  %t_2871 = bitcast i8* %live_481 to i1*
+  call void @hkl_drop_std.string.String(i8* %slot_2830)
+  %t_2871 = bitcast i8* %live_2833 to i1*
   store i1 false, i1* %t_2871
   br label %end_2870
 end_2870:
-  %t_2872 = bitcast i8* %live_469 to i1*
+  %t_2872 = bitcast i8* %live_2821 to i1*
   %t_2873 = load i1, i1* %t_2872
   br i1 %t_2873, label %then_2874, label %end_2875
 then_2874:
-  call void @hkl_drop_std.string.String(i8* %slot_466)
-  %t_2876 = bitcast i8* %live_469 to i1*
+  call void @hkl_drop_std.string.String(i8* %slot_2818)
+  %t_2876 = bitcast i8* %live_2821 to i1*
   store i1 false, i1* %t_2876
   br label %end_2875
 end_2875:
-  %t_2877 = bitcast i8* %live_460 to i1*
+  %t_2877 = bitcast i8* %live_2809 to i1*
   %t_2878 = load i1, i1* %t_2877
   br i1 %t_2878, label %then_2879, label %end_2880
 then_2879:
-  call void @hkl_drop_std.string.String(i8* %slot_457)
-  %t_2881 = bitcast i8* %live_460 to i1*
+  call void @hkl_drop_hklc.ast.CodeUnits(i8* %slot_2806)
+  %t_2881 = bitcast i8* %live_2809 to i1*
   store i1 false, i1* %t_2881
   br label %end_2880
 end_2880:
-  %t_2882 = bitcast i8* %live_378 to i1*
+  %t_2882 = bitcast i8* %live_2800 to i1*
   %t_2883 = load i1, i1* %t_2882
   br i1 %t_2883, label %then_2884, label %end_2885
 then_2884:
-  call void @hkl_drop_std.string.String(i8* %slot_375)
-  %t_2886 = bitcast i8* %live_378 to i1*
+  call void @hkl_drop_std.string.String(i8* %slot_2797)
+  %t_2886 = bitcast i8* %live_2800 to i1*
   store i1 false, i1* %t_2886
   br label %end_2885
 end_2885:
-  %t_2887 = bitcast i8* %live_369 to i1*
+  %t_2887 = bitcast i8* %live_2788 to i1*
   %t_2888 = load i1, i1* %t_2887
   br i1 %t_2888, label %then_2889, label %end_2890
 then_2889:
-  call void @hkl_drop_std.string.String(i8* %slot_366)
-  %t_2891 = bitcast i8* %live_369 to i1*
+  call void @hkl_drop_hklc.load.Link(i8* %slot_2785)
+  %t_2891 = bitcast i8* %live_2788 to i1*
   store i1 false, i1* %t_2891
   br label %end_2890
 end_2890:
-  %t_2892 = bitcast i8* %live_25 to i1*
+  %t_2892 = bitcast i8* %live_2776 to i1*
   %t_2893 = load i1, i1* %t_2892
   br i1 %t_2893, label %then_2894, label %end_2895
 then_2894:
-  call void @hkl_drop_std.string.String(i8* %slot_22)
-  %t_2896 = bitcast i8* %live_25 to i1*
+  call void @hkl_drop_hklc.ast.Module(i8* %slot_2773)
+  %t_2896 = bitcast i8* %live_2776 to i1*
   store i1 false, i1* %t_2896
   br label %end_2895
 end_2895:
-  %t_2897 = bitcast i8* %live_16 to i1*
+  %t_2897 = bitcast i8* %live_2766 to i1*
   %t_2898 = load i1, i1* %t_2897
   br i1 %t_2898, label %then_2899, label %end_2900
 then_2899:
-  call void @hkl_drop_std.string.String(i8* %slot_13)
-  %t_2901 = bitcast i8* %live_16 to i1*
+  call void @hkl_drop_std.list.List__hklc.ast.Item(i8* %slot_2763)
+  %t_2901 = bitcast i8* %live_2766 to i1*
   store i1 false, i1* %t_2901
   br label %end_2900
 end_2900:
-  ret %hkl_hklc.load.Loaded %t_2696
-dead_2903:
-  %t_2902 = bitcast i8* %live_2677 to i1*
-  %t_2904 = load i1, i1* %t_2902
-  br i1 %t_2904, label %then_2905, label %end_2906
-then_2905:
-  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_2674)
-  %t_2907 = bitcast i8* %live_2677 to i1*
-  store i1 false, i1* %t_2907
-  br label %end_2906
-end_2906:
-  %t_2908 = bitcast i8* %live_2668 to i1*
-  %t_2909 = load i1, i1* %t_2908
-  br i1 %t_2909, label %then_2910, label %end_2911
-then_2910:
-  call void @hkl_drop_std.string.String(i8* %slot_2665)
-  %t_2912 = bitcast i8* %live_2668 to i1*
-  store i1 false, i1* %t_2912
-  br label %end_2911
-end_2911:
-  %t_2913 = bitcast i8* %live_2656 to i1*
-  %t_2914 = load i1, i1* %t_2913
-  br i1 %t_2914, label %then_2915, label %end_2916
-then_2915:
-  call void @hkl_drop_std.string.String(i8* %slot_2653)
-  %t_2917 = bitcast i8* %live_2656 to i1*
-  store i1 false, i1* %t_2917
-  br label %end_2916
-end_2916:
-  %t_2918 = bitcast i8* %live_2644 to i1*
-  %t_2919 = load i1, i1* %t_2918
-  br i1 %t_2919, label %then_2920, label %end_2921
-then_2920:
-  call void @hkl_drop_hklc.ast.CodeUnits(i8* %slot_2641)
-  %t_2922 = bitcast i8* %live_2644 to i1*
-  store i1 false, i1* %t_2922
-  br label %end_2921
-end_2921:
-  %t_2923 = bitcast i8* %live_2635 to i1*
-  %t_2924 = load i1, i1* %t_2923
-  br i1 %t_2924, label %then_2925, label %end_2926
-then_2925:
-  call void @hkl_drop_std.string.String(i8* %slot_2632)
-  %t_2927 = bitcast i8* %live_2635 to i1*
-  store i1 false, i1* %t_2927
-  br label %end_2926
-end_2926:
-  %t_2928 = bitcast i8* %live_2623 to i1*
-  %t_2929 = load i1, i1* %t_2928
-  br i1 %t_2929, label %then_2930, label %end_2931
-then_2930:
-  call void @hkl_drop_hklc.load.Link(i8* %slot_2620)
-  %t_2932 = bitcast i8* %live_2623 to i1*
-  store i1 false, i1* %t_2932
-  br label %end_2931
-end_2931:
-  %t_2933 = bitcast i8* %live_2611 to i1*
-  %t_2934 = load i1, i1* %t_2933
-  br i1 %t_2934, label %then_2935, label %end_2936
-then_2935:
-  call void @hkl_drop_hklc.ast.Module(i8* %slot_2608)
-  %t_2937 = bitcast i8* %live_2611 to i1*
-  store i1 false, i1* %t_2937
-  br label %end_2936
-end_2936:
-  %t_2938 = bitcast i8* %live_2601 to i1*
-  %t_2939 = load i1, i1* %t_2938
-  br i1 %t_2939, label %then_2940, label %end_2941
-then_2940:
-  call void @hkl_drop_std.list.List__hklc.ast.Item(i8* %slot_2598)
-  %t_2942 = bitcast i8* %live_2601 to i1*
-  store i1 false, i1* %t_2942
-  br label %end_2941
-end_2941:
-  br label %end_2592
-end_2592:
-  %t_2943 = call %hkl_hklc.load.Link @hkl_f_hklc.load.no_link()
-  %t_2946 = bitcast i8* %slot_2945 to %hkl_hklc.load.Link*
-  store %hkl_hklc.load.Link %t_2943, %hkl_hklc.load.Link* %t_2946
-  %t_2949 = bitcast i8* %live_2948 to i1*
-  store i1 true, i1* %t_2949
-  %t_2950 = bitcast i8* %live_2948 to i1*
-  store i1 false, i1* %t_2950
-  %t_2951 = bitcast i8* %slot_2945 to %hkl_hklc.load.Link*
-  %t_2952 = load %hkl_hklc.load.Link, %hkl_hklc.load.Link* %t_2951
-  %t_2955 = bitcast i8* %slot_2954 to %hkl_hklc.load.Link*
-  store %hkl_hklc.load.Link %t_2952, %hkl_hklc.load.Link* %t_2955
-  %t_2958 = bitcast i8* %live_2957 to i1*
-  store i1 true, i1* %t_2958
-  %t_2959 = call i64 @hkl_m_std.list.List__hklc.load.Package_len(i8* %slot_888)
-  %t_2962 = bitcast i8* %slot_2961 to i64*
-  store i64 %t_2959, i64* %t_2962
-  %t_2963 = bitcast i8* %slot_2961 to i64*
-  %t_2964 = load i64, i64* %t_2963
-  %t_2967 = bitcast i8* %slot_2966 to i64*
-  store i64 0, i64* %t_2967
-  br label %for_2968
-for_2968:
-  %t_2972 = bitcast i8* %slot_2966 to i64*
-  %t_2973 = load i64, i64* %t_2972
-  %t_2974 = icmp slt i64 %t_2973, %t_2964
-  br i1 %t_2974, label %body_2969, label %end_2971
-body_2969:
-  %t_2975 = bitcast i8* %slot_2966 to i64*
-  %t_2976 = load i64, i64* %t_2975
-  %t_2977 = call i8* @hkl_m_std.list.List__hklc.load.Package_at(i8* %slot_888, i64 %t_2976)
-  %t_2978 = bitcast i8* %t_2977 to %hkl_hklc.load.Package*
-  %t_2979 = getelementptr %hkl_hklc.load.Package, %hkl_hklc.load.Package* %t_2978, i32 0, i32 3
-  %t_2980 = bitcast %hkl_hklc.load.Link* %t_2979 to i8*
-  %t_2983 = bitcast i8* %slot_2982 to i8**
-  store i8* %t_2980, i8** %t_2983
-  %t_2984 = bitcast i8* %slot_2982 to i8**
-  %t_2985 = load i8*, i8** %t_2984
-  %t_2986 = bitcast i8* %t_2985 to %hkl_hklc.load.Link*
-  %t_2987 = getelementptr %hkl_hklc.load.Link, %hkl_hklc.load.Link* %t_2986, i32 0, i32 0
-  %t_2988 = bitcast %hkl_std.list.List__std.string.String* %t_2987 to i8*
-  %t_2989 = call i64 @hkl_m_std.list.List__std.string.String_len(i8* %t_2988)
-  %t_2992 = bitcast i8* %slot_2991 to i64*
-  store i64 %t_2989, i64* %t_2992
-  %t_2993 = bitcast i8* %slot_2991 to i64*
-  %t_2994 = load i64, i64* %t_2993
-  %t_2997 = bitcast i8* %slot_2996 to i64*
-  store i64 0, i64* %t_2997
-  br label %for_2998
-for_2998:
-  %t_3002 = bitcast i8* %slot_2996 to i64*
-  %t_3003 = load i64, i64* %t_3002
-  %t_3004 = icmp slt i64 %t_3003, %t_2994
-  br i1 %t_3004, label %body_2999, label %end_3001
-body_2999:
-  %t_3005 = bitcast i8* %slot_2954 to %hkl_hklc.load.Link*
-  %t_3006 = getelementptr %hkl_hklc.load.Link, %hkl_hklc.load.Link* %t_3005, i32 0, i32 0
-  %t_3007 = bitcast %hkl_std.list.List__std.string.String* %t_3006 to i8*
-  %t_3008 = bitcast i8* %slot_2982 to i8**
-  %t_3009 = load i8*, i8** %t_3008
-  %t_3010 = bitcast i8* %t_3009 to %hkl_hklc.load.Link*
-  %t_3011 = getelementptr %hkl_hklc.load.Link, %hkl_hklc.load.Link* %t_3010, i32 0, i32 0
-  %t_3012 = bitcast %hkl_std.list.List__std.string.String* %t_3011 to i8*
-  %t_3013 = bitcast i8* %slot_2996 to i64*
-  %t_3014 = load i64, i64* %t_3013
-  %t_3015 = call i8* @hkl_m_std.list.List__std.string.String_at(i8* %t_3012, i64 %t_3014)
-  %t_3016 = call i1 @hkl_m_std.list.List__std.string.String_contains(i8* %t_3007, i8* %t_3015)
-  %t_3019 = bitcast i8* %slot_3018 to i1*
-  store i1 %t_3016, i1* %t_3019
-  %t_3020 = bitcast i8* %slot_3018 to i1*
-  %t_3021 = load i1, i1* %t_3020
-  %t_3022 = xor i1 %t_3021, true
-  br i1 %t_3022, label %then_3023, label %end_3025
-then_3023:
-  %t_3026 = bitcast i8* %slot_2954 to %hkl_hklc.load.Link*
-  %t_3027 = getelementptr %hkl_hklc.load.Link, %hkl_hklc.load.Link* %t_3026, i32 0, i32 0
-  %t_3028 = bitcast %hkl_std.list.List__std.string.String* %t_3027 to i8*
-  %t_3029 = bitcast i8* %slot_2982 to i8**
-  %t_3030 = load i8*, i8** %t_3029
-  %t_3031 = bitcast i8* %t_3030 to %hkl_hklc.load.Link*
-  %t_3032 = getelementptr %hkl_hklc.load.Link, %hkl_hklc.load.Link* %t_3031, i32 0, i32 0
-  %t_3033 = bitcast %hkl_std.list.List__std.string.String* %t_3032 to i8*
-  %t_3034 = bitcast i8* %slot_2996 to i64*
-  %t_3035 = load i64, i64* %t_3034
-  %t_3036 = call i8* @hkl_m_std.list.List__std.string.String_at(i8* %t_3033, i64 %t_3035)
-  %t_3037 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_3036)
-  %t_3040 = bitcast i8* %slot_3039 to { i8*, i64 }*
-  store { i8*, i64 } %t_3037, { i8*, i64 }* %t_3040
-  %t_3041 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_3039)
-  %t_3044 = bitcast i8* %slot_3043 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_3041, %hkl_std.string.String* %t_3044
-  %t_3047 = bitcast i8* %live_3046 to i1*
-  store i1 true, i1* %t_3047
-  %t_3048 = bitcast i8* %slot_3043 to %hkl_std.string.String*
-  %t_3049 = load %hkl_std.string.String, %hkl_std.string.String* %t_3048
-  %t_3050 = bitcast i8* %live_3046 to i1*
-  store i1 false, i1* %t_3050
-  call void @hkl_m_std.list.List__std.string.String_push(i8* %t_3028, %hkl_std.string.String %t_3049)
-  %t_3051 = bitcast i8* %live_3046 to i1*
-  %t_3052 = load i1, i1* %t_3051
-  br i1 %t_3052, label %then_3053, label %end_3054
-then_3053:
-  call void @hkl_drop_std.string.String(i8* %slot_3043)
-  %t_3055 = bitcast i8* %live_3046 to i1*
-  store i1 false, i1* %t_3055
-  br label %end_3054
-end_3054:
+  %t_2902 = bitcast i8* %live_2591 to i1*
+  %t_2903 = load i1, i1* %t_2902
+  br i1 %t_2903, label %then_2904, label %end_2905
+then_2904:
+  call void @hkl_drop_std.string.String(i8* %slot_2588)
+  %t_2906 = bitcast i8* %live_2591 to i1*
+  store i1 false, i1* %t_2906
+  br label %end_2905
+end_2905:
+  %t_2907 = bitcast i8* %live_2582 to i1*
+  %t_2908 = load i1, i1* %t_2907
+  br i1 %t_2908, label %then_2909, label %end_2910
+then_2909:
+  call void @hkl_drop_std.string.String(i8* %slot_2579)
+  %t_2911 = bitcast i8* %live_2582 to i1*
+  store i1 false, i1* %t_2911
+  br label %end_2910
+end_2910:
+  %t_2912 = bitcast i8* %live_2536 to i1*
+  %t_2913 = load i1, i1* %t_2912
+  br i1 %t_2913, label %then_2914, label %end_2915
+then_2914:
+  call void @hkl_drop_std.string.String(i8* %slot_2533)
+  %t_2916 = bitcast i8* %live_2536 to i1*
+  store i1 false, i1* %t_2916
+  br label %end_2915
+end_2915:
+  %t_2917 = bitcast i8* %live_2527 to i1*
+  %t_2918 = load i1, i1* %t_2917
+  br i1 %t_2918, label %then_2919, label %end_2920
+then_2919:
+  call void @hkl_drop_std.string.String(i8* %slot_2524)
+  %t_2921 = bitcast i8* %live_2527 to i1*
+  store i1 false, i1* %t_2921
+  br label %end_2920
+end_2920:
+  %t_2922 = bitcast i8* %live_2508 to i1*
+  %t_2923 = load i1, i1* %t_2922
+  br i1 %t_2923, label %then_2924, label %end_2925
+then_2924:
+  call void @hkl_drop_std.string.String(i8* %slot_2505)
+  %t_2926 = bitcast i8* %live_2508 to i1*
+  store i1 false, i1* %t_2926
+  br label %end_2925
+end_2925:
+  %t_2927 = bitcast i8* %live_2499 to i1*
+  %t_2928 = load i1, i1* %t_2927
+  br i1 %t_2928, label %then_2929, label %end_2930
+then_2929:
+  call void @hkl_drop_std.string.String(i8* %slot_2496)
+  %t_2931 = bitcast i8* %live_2499 to i1*
+  store i1 false, i1* %t_2931
+  br label %end_2930
+end_2930:
+  %t_2932 = bitcast i8* %live_1264 to i1*
+  %t_2933 = load i1, i1* %t_2932
+  br i1 %t_2933, label %then_2934, label %end_2935
+then_2934:
+  call void @hkl_drop_std.list.List__hklc.load.Pending(i8* %slot_1261)
+  %t_2936 = bitcast i8* %live_1264 to i1*
+  store i1 false, i1* %t_2936
+  br label %end_2935
+end_2935:
+  %t_2937 = bitcast i8* %live_1255 to i1*
+  %t_2938 = load i1, i1* %t_2937
+  br i1 %t_2938, label %then_2939, label %end_2940
+then_2939:
+  call void @hkl_drop_std.list.List__hklc.load.Pending(i8* %slot_1252)
+  %t_2941 = bitcast i8* %live_1255 to i1*
+  store i1 false, i1* %t_2941
+  br label %end_2940
+end_2940:
+  %t_2942 = bitcast i8* %live_1109 to i1*
+  %t_2943 = load i1, i1* %t_2942
+  br i1 %t_2943, label %then_2944, label %end_2945
+then_2944:
+  call void @hkl_drop_std.string.String(i8* %slot_1106)
+  %t_2946 = bitcast i8* %live_1109 to i1*
+  store i1 false, i1* %t_2946
+  br label %end_2945
+end_2945:
+  %t_2947 = bitcast i8* %live_1100 to i1*
+  %t_2948 = load i1, i1* %t_2947
+  br i1 %t_2948, label %then_2949, label %end_2950
+then_2949:
+  call void @hkl_drop_std.string.String(i8* %slot_1097)
+  %t_2951 = bitcast i8* %live_1100 to i1*
+  store i1 false, i1* %t_2951
+  br label %end_2950
+end_2950:
+  %t_2952 = bitcast i8* %live_1090 to i1*
+  %t_2953 = load i1, i1* %t_2952
+  br i1 %t_2953, label %then_2954, label %end_2955
+then_2954:
+  call void @hkl_drop_std.list.List__hklc.load.Pending(i8* %slot_1087)
+  %t_2956 = bitcast i8* %live_1090 to i1*
+  store i1 false, i1* %t_2956
+  br label %end_2955
+end_2955:
+  %t_2957 = bitcast i8* %live_1081 to i1*
+  %t_2958 = load i1, i1* %t_2957
+  br i1 %t_2958, label %then_2959, label %end_2960
+then_2959:
+  call void @hkl_drop_std.list.List__hklc.load.Pending(i8* %slot_1078)
+  %t_2961 = bitcast i8* %live_1081 to i1*
+  store i1 false, i1* %t_2961
+  br label %end_2960
+end_2960:
+  %t_2962 = bitcast i8* %live_1074 to i1*
+  %t_2963 = load i1, i1* %t_2962
+  br i1 %t_2963, label %then_2964, label %end_2965
+then_2964:
+  call void @hkl_drop_std.list.List__std.list.List__hklc.load.Wanted(i8* %slot_1071)
+  %t_2966 = bitcast i8* %live_1074 to i1*
+  store i1 false, i1* %t_2966
+  br label %end_2965
+end_2965:
+  %t_2967 = bitcast i8* %live_1065 to i1*
+  %t_2968 = load i1, i1* %t_2967
+  br i1 %t_2968, label %then_2969, label %end_2970
+then_2969:
+  call void @hkl_drop_std.list.List__std.list.List__hklc.load.Wanted(i8* %slot_1062)
+  %t_2971 = bitcast i8* %live_1065 to i1*
+  store i1 false, i1* %t_2971
+  br label %end_2970
+end_2970:
+  %t_2972 = bitcast i8* %live_1058 to i1*
+  %t_2973 = load i1, i1* %t_2972
+  br i1 %t_2973, label %then_2974, label %end_2975
+then_2974:
+  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_1055)
+  %t_2976 = bitcast i8* %live_1058 to i1*
+  store i1 false, i1* %t_2976
+  br label %end_2975
+end_2975:
+  %t_2977 = bitcast i8* %live_1049 to i1*
+  %t_2978 = load i1, i1* %t_2977
+  br i1 %t_2978, label %then_2979, label %end_2980
+then_2979:
+  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_1046)
+  %t_2981 = bitcast i8* %live_1049 to i1*
+  store i1 false, i1* %t_2981
+  br label %end_2980
+end_2980:
+  %t_2982 = bitcast i8* %live_1042 to i1*
+  %t_2983 = load i1, i1* %t_2982
+  br i1 %t_2983, label %then_2984, label %end_2985
+then_2984:
+  call void @hkl_drop_std.list.List__hklc.link.LinkFile(i8* %slot_1039)
+  %t_2986 = bitcast i8* %live_1042 to i1*
+  store i1 false, i1* %t_2986
+  br label %end_2985
+end_2985:
+  %t_2987 = bitcast i8* %live_1033 to i1*
+  %t_2988 = load i1, i1* %t_2987
+  br i1 %t_2988, label %then_2989, label %end_2990
+then_2989:
+  call void @hkl_drop_std.list.List__hklc.link.LinkFile(i8* %slot_1030)
+  %t_2991 = bitcast i8* %live_1033 to i1*
+  store i1 false, i1* %t_2991
+  br label %end_2990
+end_2990:
+  %t_2992 = bitcast i8* %live_1026 to i1*
+  %t_2993 = load i1, i1* %t_2992
+  br i1 %t_2993, label %then_2994, label %end_2995
+then_2994:
+  call void @hkl_drop_std.map.Map__std.string.String__int64(i8* %slot_1023)
+  %t_2996 = bitcast i8* %live_1026 to i1*
+  store i1 false, i1* %t_2996
+  br label %end_2995
+end_2995:
+  %t_2997 = bitcast i8* %live_1017 to i1*
+  %t_2998 = load i1, i1* %t_2997
+  br i1 %t_2998, label %then_2999, label %end_3000
+then_2999:
+  call void @hkl_drop_std.map.Map__std.string.String__int64(i8* %slot_1014)
+  %t_3001 = bitcast i8* %live_1017 to i1*
+  store i1 false, i1* %t_3001
+  br label %end_3000
+end_3000:
+  %t_3002 = bitcast i8* %live_976 to i1*
+  %t_3003 = load i1, i1* %t_3002
+  br i1 %t_3003, label %then_3004, label %end_3005
+then_3004:
+  call void @hkl_drop_std.list.List__hklc.load.Package(i8* %slot_973)
+  %t_3006 = bitcast i8* %live_976 to i1*
+  store i1 false, i1* %t_3006
+  br label %end_3005
+end_3005:
+  %t_3007 = bitcast i8* %live_967 to i1*
+  %t_3008 = load i1, i1* %t_3007
+  br i1 %t_3008, label %then_3009, label %end_3010
+then_3009:
+  call void @hkl_drop_std.list.List__hklc.load.Package(i8* %slot_964)
+  %t_3011 = bitcast i8* %live_967 to i1*
+  store i1 false, i1* %t_3011
+  br label %end_3010
+end_3010:
+  %t_3012 = bitcast i8* %live_960 to i1*
+  %t_3013 = load i1, i1* %t_3012
+  br i1 %t_3013, label %then_3014, label %end_3015
+then_3014:
+  call void @hkl_drop_std.list.List__hklc.ast.Diag(i8* %slot_957)
+  %t_3016 = bitcast i8* %live_960 to i1*
+  store i1 false, i1* %t_3016
+  br label %end_3015
+end_3015:
+  %t_3017 = bitcast i8* %live_951 to i1*
+  %t_3018 = load i1, i1* %t_3017
+  br i1 %t_3018, label %then_3019, label %end_3020
+then_3019:
+  call void @hkl_drop_std.list.List__hklc.ast.Diag(i8* %slot_948)
+  %t_3021 = bitcast i8* %live_951 to i1*
+  store i1 false, i1* %t_3021
+  br label %end_3020
+end_3020:
+  %t_3022 = bitcast i8* %live_944 to i1*
+  %t_3023 = load i1, i1* %t_3022
+  br i1 %t_3023, label %then_3024, label %end_3025
+then_3024:
+  call void @hkl_drop_std.list.List__hklc.load.SourceFile(i8* %slot_941)
+  %t_3026 = bitcast i8* %live_944 to i1*
+  store i1 false, i1* %t_3026
   br label %end_3025
 end_3025:
-  br label %step_3000
-step_3000:
-  %t_3056 = bitcast i8* %slot_2996 to i64*
-  %t_3057 = load i64, i64* %t_3056
-  %t_3058 = add i64 %t_3057, 1
-  %t_3059 = bitcast i8* %slot_2996 to i64*
-  store i64 %t_3058, i64* %t_3059
-  br label %for_2998
-end_3001:
-  %t_3060 = bitcast i8* %slot_2982 to i8**
-  %t_3061 = load i8*, i8** %t_3060
-  %t_3062 = bitcast i8* %t_3061 to %hkl_hklc.load.Link*
-  %t_3063 = getelementptr %hkl_hklc.load.Link, %hkl_hklc.load.Link* %t_3062, i32 0, i32 1
-  %t_3064 = bitcast %hkl_std.list.List__std.string.String* %t_3063 to i8*
-  %t_3065 = call i64 @hkl_m_std.list.List__std.string.String_len(i8* %t_3064)
-  %t_3068 = bitcast i8* %slot_3067 to i64*
-  store i64 %t_3065, i64* %t_3068
-  %t_3069 = bitcast i8* %slot_3067 to i64*
-  %t_3070 = load i64, i64* %t_3069
-  %t_3073 = bitcast i8* %slot_3072 to i64*
-  store i64 0, i64* %t_3073
-  br label %for_3074
-for_3074:
-  %t_3078 = bitcast i8* %slot_3072 to i64*
-  %t_3079 = load i64, i64* %t_3078
-  %t_3080 = icmp slt i64 %t_3079, %t_3070
-  br i1 %t_3080, label %body_3075, label %end_3077
-body_3075:
-  %t_3081 = bitcast i8* %slot_2954 to %hkl_hklc.load.Link*
-  %t_3082 = getelementptr %hkl_hklc.load.Link, %hkl_hklc.load.Link* %t_3081, i32 0, i32 1
-  %t_3083 = bitcast %hkl_std.list.List__std.string.String* %t_3082 to i8*
-  %t_3084 = bitcast i8* %slot_2982 to i8**
-  %t_3085 = load i8*, i8** %t_3084
-  %t_3086 = bitcast i8* %t_3085 to %hkl_hklc.load.Link*
-  %t_3087 = getelementptr %hkl_hklc.load.Link, %hkl_hklc.load.Link* %t_3086, i32 0, i32 1
-  %t_3088 = bitcast %hkl_std.list.List__std.string.String* %t_3087 to i8*
-  %t_3089 = bitcast i8* %slot_3072 to i64*
-  %t_3090 = load i64, i64* %t_3089
-  %t_3091 = call i8* @hkl_m_std.list.List__std.string.String_at(i8* %t_3088, i64 %t_3090)
-  %t_3092 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_3091)
-  %t_3095 = bitcast i8* %slot_3094 to { i8*, i64 }*
-  store { i8*, i64 } %t_3092, { i8*, i64 }* %t_3095
-  %t_3096 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_3094)
-  %t_3099 = bitcast i8* %slot_3098 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_3096, %hkl_std.string.String* %t_3099
-  %t_3102 = bitcast i8* %live_3101 to i1*
-  store i1 true, i1* %t_3102
-  %t_3103 = bitcast i8* %slot_3098 to %hkl_std.string.String*
-  %t_3104 = load %hkl_std.string.String, %hkl_std.string.String* %t_3103
-  %t_3105 = bitcast i8* %live_3101 to i1*
-  store i1 false, i1* %t_3105
-  call void @hkl_m_std.list.List__std.string.String_push(i8* %t_3083, %hkl_std.string.String %t_3104)
-  %t_3106 = bitcast i8* %live_3101 to i1*
-  %t_3107 = load i1, i1* %t_3106
-  br i1 %t_3107, label %then_3108, label %end_3109
-then_3108:
-  call void @hkl_drop_std.string.String(i8* %slot_3098)
-  %t_3110 = bitcast i8* %live_3101 to i1*
-  store i1 false, i1* %t_3110
-  br label %end_3109
-end_3109:
-  br label %step_3076
-step_3076:
-  %t_3111 = bitcast i8* %slot_3072 to i64*
-  %t_3112 = load i64, i64* %t_3111
-  %t_3113 = add i64 %t_3112, 1
-  %t_3114 = bitcast i8* %slot_3072 to i64*
-  store i64 %t_3113, i64* %t_3114
-  br label %for_3074
-end_3077:
-  %t_3115 = bitcast i8* %slot_2982 to i8**
-  %t_3116 = load i8*, i8** %t_3115
-  %t_3117 = bitcast i8* %t_3116 to %hkl_hklc.load.Link*
-  %t_3118 = getelementptr %hkl_hklc.load.Link, %hkl_hklc.load.Link* %t_3117, i32 0, i32 2
-  %t_3119 = bitcast %hkl_std.list.List__std.string.String* %t_3118 to i8*
-  %t_3120 = call i64 @hkl_m_std.list.List__std.string.String_len(i8* %t_3119)
-  %t_3123 = bitcast i8* %slot_3122 to i64*
-  store i64 %t_3120, i64* %t_3123
-  %t_3124 = bitcast i8* %slot_3122 to i64*
-  %t_3125 = load i64, i64* %t_3124
-  %t_3128 = bitcast i8* %slot_3127 to i64*
-  store i64 0, i64* %t_3128
-  br label %for_3129
-for_3129:
-  %t_3133 = bitcast i8* %slot_3127 to i64*
-  %t_3134 = load i64, i64* %t_3133
-  %t_3135 = icmp slt i64 %t_3134, %t_3125
-  br i1 %t_3135, label %body_3130, label %end_3132
-body_3130:
-  %t_3136 = bitcast i8* %slot_2954 to %hkl_hklc.load.Link*
-  %t_3137 = getelementptr %hkl_hklc.load.Link, %hkl_hklc.load.Link* %t_3136, i32 0, i32 2
-  %t_3138 = bitcast %hkl_std.list.List__std.string.String* %t_3137 to i8*
-  %t_3139 = bitcast i8* %slot_2982 to i8**
-  %t_3140 = load i8*, i8** %t_3139
-  %t_3141 = bitcast i8* %t_3140 to %hkl_hklc.load.Link*
-  %t_3142 = getelementptr %hkl_hklc.load.Link, %hkl_hklc.load.Link* %t_3141, i32 0, i32 2
-  %t_3143 = bitcast %hkl_std.list.List__std.string.String* %t_3142 to i8*
-  %t_3144 = bitcast i8* %slot_3127 to i64*
-  %t_3145 = load i64, i64* %t_3144
-  %t_3146 = call i8* @hkl_m_std.list.List__std.string.String_at(i8* %t_3143, i64 %t_3145)
-  %t_3147 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_3146)
-  %t_3150 = bitcast i8* %slot_3149 to { i8*, i64 }*
-  store { i8*, i64 } %t_3147, { i8*, i64 }* %t_3150
-  %t_3151 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_3149)
-  %t_3154 = bitcast i8* %slot_3153 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_3151, %hkl_std.string.String* %t_3154
-  %t_3157 = bitcast i8* %live_3156 to i1*
-  store i1 true, i1* %t_3157
-  %t_3158 = bitcast i8* %slot_3153 to %hkl_std.string.String*
-  %t_3159 = load %hkl_std.string.String, %hkl_std.string.String* %t_3158
-  %t_3160 = bitcast i8* %live_3156 to i1*
-  store i1 false, i1* %t_3160
-  call void @hkl_m_std.list.List__std.string.String_push(i8* %t_3138, %hkl_std.string.String %t_3159)
-  %t_3161 = bitcast i8* %live_3156 to i1*
-  %t_3162 = load i1, i1* %t_3161
-  br i1 %t_3162, label %then_3163, label %end_3164
-then_3163:
-  call void @hkl_drop_std.string.String(i8* %slot_3153)
-  %t_3165 = bitcast i8* %live_3156 to i1*
-  store i1 false, i1* %t_3165
-  br label %end_3164
-end_3164:
-  br label %step_3131
-step_3131:
-  %t_3166 = bitcast i8* %slot_3127 to i64*
-  %t_3167 = load i64, i64* %t_3166
-  %t_3168 = add i64 %t_3167, 1
-  %t_3169 = bitcast i8* %slot_3127 to i64*
-  store i64 %t_3168, i64* %t_3169
-  br label %for_3129
-end_3132:
-  %t_3170 = bitcast i8* %slot_2982 to i8**
-  %t_3171 = load i8*, i8** %t_3170
-  %t_3172 = bitcast i8* %t_3171 to %hkl_hklc.load.Link*
-  %t_3173 = getelementptr %hkl_hklc.load.Link, %hkl_hklc.load.Link* %t_3172, i32 0, i32 3
-  %t_3174 = bitcast %hkl_std.list.List__std.string.String* %t_3173 to i8*
-  %t_3175 = call i64 @hkl_m_std.list.List__std.string.String_len(i8* %t_3174)
-  %t_3178 = bitcast i8* %slot_3177 to i64*
-  store i64 %t_3175, i64* %t_3178
-  %t_3179 = bitcast i8* %slot_3177 to i64*
-  %t_3180 = load i64, i64* %t_3179
-  %t_3183 = bitcast i8* %slot_3182 to i64*
-  store i64 0, i64* %t_3183
-  br label %for_3184
-for_3184:
-  %t_3188 = bitcast i8* %slot_3182 to i64*
-  %t_3189 = load i64, i64* %t_3188
-  %t_3190 = icmp slt i64 %t_3189, %t_3180
-  br i1 %t_3190, label %body_3185, label %end_3187
-body_3185:
-  %t_3191 = bitcast i8* %slot_2954 to %hkl_hklc.load.Link*
-  %t_3192 = getelementptr %hkl_hklc.load.Link, %hkl_hklc.load.Link* %t_3191, i32 0, i32 3
-  %t_3193 = bitcast %hkl_std.list.List__std.string.String* %t_3192 to i8*
-  %t_3194 = bitcast i8* %slot_2982 to i8**
-  %t_3195 = load i8*, i8** %t_3194
-  %t_3196 = bitcast i8* %t_3195 to %hkl_hklc.load.Link*
-  %t_3197 = getelementptr %hkl_hklc.load.Link, %hkl_hklc.load.Link* %t_3196, i32 0, i32 3
-  %t_3198 = bitcast %hkl_std.list.List__std.string.String* %t_3197 to i8*
-  %t_3199 = bitcast i8* %slot_3182 to i64*
-  %t_3200 = load i64, i64* %t_3199
-  %t_3201 = call i8* @hkl_m_std.list.List__std.string.String_at(i8* %t_3198, i64 %t_3200)
-  %t_3202 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_3201)
-  %t_3205 = bitcast i8* %slot_3204 to { i8*, i64 }*
-  store { i8*, i64 } %t_3202, { i8*, i64 }* %t_3205
-  %t_3206 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_3204)
-  %t_3209 = bitcast i8* %slot_3208 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_3206, %hkl_std.string.String* %t_3209
-  %t_3212 = bitcast i8* %live_3211 to i1*
-  store i1 true, i1* %t_3212
-  %t_3213 = bitcast i8* %slot_3208 to %hkl_std.string.String*
-  %t_3214 = load %hkl_std.string.String, %hkl_std.string.String* %t_3213
-  %t_3215 = bitcast i8* %live_3211 to i1*
-  store i1 false, i1* %t_3215
-  call void @hkl_m_std.list.List__std.string.String_push(i8* %t_3193, %hkl_std.string.String %t_3214)
-  %t_3216 = bitcast i8* %live_3211 to i1*
-  %t_3217 = load i1, i1* %t_3216
-  br i1 %t_3217, label %then_3218, label %end_3219
-then_3218:
-  call void @hkl_drop_std.string.String(i8* %slot_3208)
-  %t_3220 = bitcast i8* %live_3211 to i1*
-  store i1 false, i1* %t_3220
-  br label %end_3219
-end_3219:
-  br label %step_3186
-step_3186:
-  %t_3221 = bitcast i8* %slot_3182 to i64*
-  %t_3222 = load i64, i64* %t_3221
-  %t_3223 = add i64 %t_3222, 1
-  %t_3224 = bitcast i8* %slot_3182 to i64*
-  store i64 %t_3223, i64* %t_3224
-  br label %for_3184
-end_3187:
-  br label %step_2970
-step_2970:
-  %t_3225 = bitcast i8* %slot_2966 to i64*
-  %t_3226 = load i64, i64* %t_3225
-  %t_3227 = add i64 %t_3226, 1
-  %t_3228 = bitcast i8* %slot_2966 to i64*
-  store i64 %t_3227, i64* %t_3228
-  br label %for_2968
-end_2971:
-  %t_3229 = sub i64 0, 1
-  %t_3232 = bitcast i8* %slot_3231 to i64*
-  store i64 %t_3229, i64* %t_3232
-  %t_3235 = bitcast i8* %slot_3234 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([8 x i8]* @.str.9b7a09e55861c007 to i8*), i64 7 }, { i8*, i64 }* %t_3235
-  %t_3236 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_3234)
-  %t_3239 = bitcast i8* %slot_3238 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_3236, %hkl_std.string.String* %t_3239
-  %t_3242 = bitcast i8* %live_3241 to i1*
-  store i1 true, i1* %t_3242
-  %t_3243 = bitcast i8* %live_3241 to i1*
-  store i1 false, i1* %t_3243
-  %t_3244 = bitcast i8* %slot_3238 to %hkl_std.string.String*
-  %t_3245 = load %hkl_std.string.String, %hkl_std.string.String* %t_3244
-  %t_3248 = bitcast i8* %slot_3247 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_3245, %hkl_std.string.String* %t_3248
-  %t_3251 = bitcast i8* %live_3250 to i1*
-  store i1 true, i1* %t_3251
-  %t_3252 = call i1 @hkl_m_std.map.Map__std.string.String__int64_contains(i8* %slot_938, i8* %slot_3247)
-  %t_3255 = bitcast i8* %slot_3254 to i1*
-  store i1 %t_3252, i1* %t_3255
-  %t_3256 = bitcast i8* %slot_3254 to i1*
-  %t_3257 = load i1, i1* %t_3256
-  br i1 %t_3257, label %then_3258, label %end_3260
-then_3258:
-  %t_3261 = call i8* @hkl_m_std.map.Map__std.string.String__int64_at(i8* %slot_938, i8* %slot_3247)
-  %t_3264 = bitcast i8* %slot_3263 to i8**
-  store i8* %t_3261, i8** %t_3264
-  %t_3265 = bitcast i8* %slot_3263 to i8**
-  %t_3266 = load i8*, i8** %t_3265
-  %t_3267 = bitcast i8* %t_3266 to i64*
-  %t_3268 = load i64, i64* %t_3267
-  %t_3269 = bitcast i8* %slot_3231 to i64*
-  store i64 %t_3268, i64* %t_3269
-  br label %end_3260
-end_3260:
-  %t_3270 = call %hkl_std.list.List__std.string.String @hkl_f_hklc.load.package_names(i8* %slot_888)
-  %t_3273 = bitcast i8* %slot_3272 to %hkl_std.list.List__std.string.String*
-  store %hkl_std.list.List__std.string.String %t_3270, %hkl_std.list.List__std.string.String* %t_3273
-  %t_3276 = bitcast i8* %live_3275 to i1*
-  store i1 true, i1* %t_3276
-  %t_3277 = bitcast i8* %live_3275 to i1*
-  store i1 false, i1* %t_3277
-  %t_3278 = bitcast i8* %slot_3272 to %hkl_std.list.List__std.string.String*
-  %t_3279 = load %hkl_std.list.List__std.string.String, %hkl_std.list.List__std.string.String* %t_3278
-  %t_3282 = bitcast i8* %slot_3281 to %hkl_std.list.List__std.string.String*
-  store %hkl_std.list.List__std.string.String %t_3279, %hkl_std.list.List__std.string.String* %t_3282
-  %t_3285 = bitcast i8* %live_3284 to i1*
-  store i1 true, i1* %t_3285
-  %t_3286 = call %hkl_std.list.List__std.string.String @hkl_m_std.list.List__std.string.String_new()
-  %t_3289 = bitcast i8* %slot_3288 to %hkl_std.list.List__std.string.String*
-  store %hkl_std.list.List__std.string.String %t_3286, %hkl_std.list.List__std.string.String* %t_3289
-  %t_3292 = bitcast i8* %live_3291 to i1*
-  store i1 true, i1* %t_3292
-  %t_3293 = bitcast i8* %live_3291 to i1*
-  store i1 false, i1* %t_3293
-  %t_3294 = bitcast i8* %slot_3288 to %hkl_std.list.List__std.string.String*
-  %t_3295 = load %hkl_std.list.List__std.string.String, %hkl_std.list.List__std.string.String* %t_3294
-  %t_3298 = bitcast i8* %slot_3297 to %hkl_std.list.List__std.string.String*
-  store %hkl_std.list.List__std.string.String %t_3295, %hkl_std.list.List__std.string.String* %t_3298
-  %t_3301 = bitcast i8* %live_3300 to i1*
-  store i1 true, i1* %t_3301
-  %t_3302 = call %hkl_std.list.List__hklc.token.Span @hkl_m_std.list.List__hklc.token.Span_new()
-  %t_3305 = bitcast i8* %slot_3304 to %hkl_std.list.List__hklc.token.Span*
-  store %hkl_std.list.List__hklc.token.Span %t_3302, %hkl_std.list.List__hklc.token.Span* %t_3305
-  %t_3308 = bitcast i8* %live_3307 to i1*
-  store i1 true, i1* %t_3308
-  %t_3309 = bitcast i8* %live_3307 to i1*
-  store i1 false, i1* %t_3309
-  %t_3310 = bitcast i8* %slot_3304 to %hkl_std.list.List__hklc.token.Span*
-  %t_3311 = load %hkl_std.list.List__hklc.token.Span, %hkl_std.list.List__hklc.token.Span* %t_3310
-  %t_3314 = bitcast i8* %slot_3313 to %hkl_std.list.List__hklc.token.Span*
-  store %hkl_std.list.List__hklc.token.Span %t_3311, %hkl_std.list.List__hklc.token.Span* %t_3314
-  %t_3317 = bitcast i8* %live_3316 to i1*
-  store i1 true, i1* %t_3317
-  %t_3318 = call i64 @hkl_m_std.list.List__hklc.load.Pending_len(i8* %slot_1101)
-  %t_3321 = bitcast i8* %slot_3320 to i64*
-  store i64 %t_3318, i64* %t_3321
-  %t_3322 = bitcast i8* %slot_3320 to i64*
-  %t_3323 = load i64, i64* %t_3322
-  %t_3326 = bitcast i8* %slot_3325 to i64*
-  store i64 0, i64* %t_3326
-  br label %for_3327
-for_3327:
-  %t_3331 = bitcast i8* %slot_3325 to i64*
-  %t_3332 = load i64, i64* %t_3331
-  %t_3333 = icmp slt i64 %t_3332, %t_3323
-  br i1 %t_3333, label %body_3328, label %end_3330
-body_3328:
-  %t_3334 = bitcast i8* %slot_3325 to i64*
-  %t_3335 = load i64, i64* %t_3334
-  %t_3336 = call i8* @hkl_m_std.list.List__hklc.load.Pending_at(i8* %slot_1101, i64 %t_3335)
-  %t_3339 = bitcast i8* %slot_3338 to i8**
-  store i8* %t_3336, i8** %t_3339
-  %t_3340 = bitcast i8* %slot_3338 to i8**
-  %t_3341 = load i8*, i8** %t_3340
-  %t_3342 = bitcast i8* %t_3341 to %hkl_hklc.load.Pending*
-  %t_3343 = getelementptr %hkl_hklc.load.Pending, %hkl_hklc.load.Pending* %t_3342, i32 0, i32 0
-  %t_3344 = bitcast %hkl_std.string.String* %t_3343 to i8*
-  %t_3345 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_3344)
-  %t_3348 = bitcast i8* %slot_3347 to { i8*, i64 }*
-  store { i8*, i64 } %t_3345, { i8*, i64 }* %t_3348
-  %t_3349 = bitcast i8* %slot_3338 to i8**
-  %t_3350 = load i8*, i8** %t_3349
-  %t_3351 = bitcast i8* %t_3350 to %hkl_hklc.load.Pending*
-  %t_3352 = getelementptr %hkl_hklc.load.Pending, %hkl_hklc.load.Pending* %t_3351, i32 0, i32 2
-  %t_3353 = bitcast %hkl_std.string.String* %t_3352 to i8*
-  %t_3354 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_3353)
-  %t_3357 = bitcast i8* %slot_3356 to { i8*, i64 }*
-  store { i8*, i64 } %t_3354, { i8*, i64 }* %t_3357
-  %t_3358 = bitcast i8* %slot_3338 to i8**
-  %t_3359 = load i8*, i8** %t_3358
-  %t_3360 = bitcast i8* %t_3359 to %hkl_hklc.load.Pending*
-  %t_3361 = getelementptr %hkl_hklc.load.Pending, %hkl_hklc.load.Pending* %t_3360, i32 0, i32 4
-  %t_3362 = bitcast i64* %t_3361 to i8*
-  %t_3363 = bitcast i8* %t_3362 to i64*
-  %t_3364 = load i64, i64* %t_3363
-  %t_3365 = call %hkl_std.string.String @hkl_f_hklc.load.file_unit(i8* %slot_3347, i8* %slot_3356, i64 %t_3364, i8* %slot_888, i8* %slot_3281)
-  %t_3368 = bitcast i8* %slot_3367 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_3365, %hkl_std.string.String* %t_3368
-  %t_3371 = bitcast i8* %live_3370 to i1*
-  store i1 true, i1* %t_3371
-  %t_3372 = bitcast i8* %slot_3367 to %hkl_std.string.String*
-  %t_3373 = load %hkl_std.string.String, %hkl_std.string.String* %t_3372
-  %t_3374 = bitcast i8* %live_3370 to i1*
-  store i1 false, i1* %t_3374
-  call void @hkl_m_std.list.List__std.string.String_push(i8* %slot_3297, %hkl_std.string.String %t_3373)
-  %t_3375 = bitcast i8* %live_3370 to i1*
-  %t_3376 = load i1, i1* %t_3375
-  br i1 %t_3376, label %then_3377, label %end_3378
-then_3377:
-  call void @hkl_drop_std.string.String(i8* %slot_3367)
-  %t_3379 = bitcast i8* %live_3370 to i1*
-  store i1 false, i1* %t_3379
-  br label %end_3378
-end_3378:
-  %t_3380 = bitcast i8* %slot_3325 to i64*
-  %t_3381 = load i64, i64* %t_3380
-  %t_3382 = call i8* @hkl_m_std.list.List__hklc.load.SourceFile_at(i8* %slot_856, i64 %t_3381)
-  %t_3383 = bitcast i8* %t_3382 to %hkl_hklc.load.SourceFile*
-  %t_3384 = getelementptr %hkl_hklc.load.SourceFile, %hkl_hklc.load.SourceFile* %t_3383, i32 0, i32 1
-  %t_3385 = bitcast i64* %t_3384 to i8*
-  %t_3386 = bitcast i8* %t_3385 to i64*
-  %t_3387 = load i64, i64* %t_3386
-  %t_3390 = bitcast i8* %slot_3389 to i64*
-  store i64 %t_3387, i64* %t_3390
-  %t_3391 = bitcast i8* %slot_3389 to i64*
-  %t_3392 = load i64, i64* %t_3391
-  %t_3393 = bitcast i8* %slot_3389 to i64*
-  %t_3394 = load i64, i64* %t_3393
-  %t_3395 = bitcast i8* %slot_3325 to i64*
-  %t_3396 = load i64, i64* %t_3395
-  %t_3397 = call i8* @hkl_m_std.list.List__hklc.load.SourceFile_at(i8* %slot_856, i64 %t_3396)
-  %t_3398 = bitcast i8* %t_3397 to %hkl_hklc.load.SourceFile*
-  %t_3399 = getelementptr %hkl_hklc.load.SourceFile, %hkl_hklc.load.SourceFile* %t_3398, i32 0, i32 2
-  %t_3400 = bitcast %hkl_std.string.String* %t_3399 to i8*
-  %t_3401 = call i64 @hkl_m_std.string.String_len(i8* %t_3400)
-  %t_3404 = bitcast i8* %slot_3403 to i64*
-  store i64 %t_3401, i64* %t_3404
-  %t_3405 = bitcast i8* %slot_3403 to i64*
-  %t_3406 = load i64, i64* %t_3405
-  %t_3407 = call i64 @hkl_add_int64(i64 %t_3394, i64 %t_3406)
-  %t_3408 = call i64 @hkl_add_int64(i64 %t_3407, i64 1)
-  %t_3409 = insertvalue %hkl_hklc.token.Span zeroinitializer, i64 %t_3392, 0
-  %t_3410 = insertvalue %hkl_hklc.token.Span %t_3409, i64 %t_3408, 1
-  call void @hkl_m_std.list.List__hklc.token.Span_push(i8* %slot_3313, %hkl_hklc.token.Span %t_3410)
-  br label %step_3329
-step_3329:
-  %t_3411 = bitcast i8* %slot_3325 to i64*
-  %t_3412 = load i64, i64* %t_3411
-  %t_3413 = add i64 %t_3412, 1
-  %t_3414 = bitcast i8* %slot_3325 to i64*
-  store i64 %t_3413, i64* %t_3414
-  br label %for_3327
-end_3330:
-  %t_3415 = bitcast i8* %slot_3231 to i64*
-  %t_3416 = load i64, i64* %t_3415
-  %t_3417 = call %hkl_hklc.ast.CodeUnits @hkl_f_hklc.link.link_units(i8* %slot_954, i64 %t_3416, i8* %slot_970, i8* %slot_3297, i8* %slot_3313, i8* %slot_872)
-  %t_3420 = bitcast i8* %slot_3419 to %hkl_hklc.ast.CodeUnits*
-  store %hkl_hklc.ast.CodeUnits %t_3417, %hkl_hklc.ast.CodeUnits* %t_3420
-  %t_3423 = bitcast i8* %live_3422 to i1*
-  store i1 true, i1* %t_3423
-  %t_3424 = bitcast i8* %live_3422 to i1*
-  store i1 false, i1* %t_3424
-  %t_3425 = bitcast i8* %slot_3419 to %hkl_hklc.ast.CodeUnits*
-  %t_3426 = load %hkl_hklc.ast.CodeUnits, %hkl_hklc.ast.CodeUnits* %t_3425
-  %t_3429 = bitcast i8* %slot_3428 to %hkl_hklc.ast.CodeUnits*
-  store %hkl_hklc.ast.CodeUnits %t_3426, %hkl_hklc.ast.CodeUnits* %t_3429
-  %t_3432 = bitcast i8* %live_3431 to i1*
-  store i1 true, i1* %t_3432
-  %t_3433 = call i64 @hkl_m_std.list.List__hklc.ast.Diag_len(i8* %slot_872)
-  %t_3436 = bitcast i8* %slot_3435 to i64*
-  store i64 %t_3433, i64* %t_3436
-  %t_3437 = bitcast i8* %slot_3435 to i64*
-  %t_3438 = load i64, i64* %t_3437
-  %t_3439 = icmp sgt i64 %t_3438, 0
-  br i1 %t_3439, label %then_3440, label %end_3442
-then_3440:
-  %t_3443 = bitcast i8* %live_859 to i1*
-  store i1 false, i1* %t_3443
-  %t_3444 = bitcast i8* %slot_856 to %hkl_std.list.List__hklc.load.SourceFile*
-  %t_3445 = load %hkl_std.list.List__hklc.load.SourceFile, %hkl_std.list.List__hklc.load.SourceFile* %t_3444
-  %t_3446 = call %hkl_std.list.List__hklc.ast.Item @hkl_m_std.list.List__hklc.ast.Item_new()
-  %t_3449 = bitcast i8* %slot_3448 to %hkl_std.list.List__hklc.ast.Item*
-  store %hkl_std.list.List__hklc.ast.Item %t_3446, %hkl_std.list.List__hklc.ast.Item* %t_3449
-  %t_3452 = bitcast i8* %live_3451 to i1*
-  store i1 true, i1* %t_3452
-  %t_3453 = bitcast i8* %slot_3448 to %hkl_std.list.List__hklc.ast.Item*
-  %t_3454 = load %hkl_std.list.List__hklc.ast.Item, %hkl_std.list.List__hklc.ast.Item* %t_3453
-  %t_3455 = bitcast i8* %live_3451 to i1*
-  store i1 false, i1* %t_3455
-  %t_3456 = call %hkl_hklc.ast.Module @hkl_f_hklc.ast.module_of(%hkl_std.list.List__hklc.ast.Item %t_3454)
-  %t_3459 = bitcast i8* %slot_3458 to %hkl_hklc.ast.Module*
-  store %hkl_hklc.ast.Module %t_3456, %hkl_hklc.ast.Module* %t_3459
-  %t_3462 = bitcast i8* %live_3461 to i1*
-  store i1 true, i1* %t_3462
-  %t_3463 = bitcast i8* %slot_3458 to %hkl_hklc.ast.Module*
-  %t_3464 = load %hkl_hklc.ast.Module, %hkl_hklc.ast.Module* %t_3463
-  %t_3465 = bitcast i8* %live_875 to i1*
-  store i1 false, i1* %t_3465
-  %t_3466 = bitcast i8* %slot_872 to %hkl_std.list.List__hklc.ast.Diag*
-  %t_3467 = load %hkl_std.list.List__hklc.ast.Diag, %hkl_std.list.List__hklc.ast.Diag* %t_3466
-  %t_3468 = bitcast i8* %live_2957 to i1*
-  store i1 false, i1* %t_3468
-  %t_3469 = bitcast i8* %slot_2954 to %hkl_hklc.load.Link*
-  %t_3470 = load %hkl_hklc.load.Link, %hkl_hklc.load.Link* %t_3469
-  %t_3471 = bitcast i8* %live_2343 to i1*
-  store i1 false, i1* %t_3471
-  %t_3472 = bitcast i8* %slot_2340 to %hkl_std.string.String*
-  %t_3473 = load %hkl_std.string.String, %hkl_std.string.String* %t_3472
-  %t_3474 = call %hkl_hklc.ast.CodeUnits @hkl_f_hklc.ast.no_units()
-  %t_3477 = bitcast i8* %slot_3476 to %hkl_hklc.ast.CodeUnits*
-  store %hkl_hklc.ast.CodeUnits %t_3474, %hkl_hklc.ast.CodeUnits* %t_3477
-  %t_3480 = bitcast i8* %live_3479 to i1*
-  store i1 true, i1* %t_3480
-  %t_3481 = bitcast i8* %slot_3476 to %hkl_hklc.ast.CodeUnits*
-  %t_3482 = load %hkl_hklc.ast.CodeUnits, %hkl_hklc.ast.CodeUnits* %t_3481
-  %t_3485 = bitcast i8* %slot_3484 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_3485
-  %t_3486 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_3484)
-  %t_3489 = bitcast i8* %slot_3488 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_3486, %hkl_std.string.String* %t_3489
-  %t_3492 = bitcast i8* %live_3491 to i1*
-  store i1 true, i1* %t_3492
-  %t_3493 = bitcast i8* %slot_3488 to %hkl_std.string.String*
-  %t_3494 = load %hkl_std.string.String, %hkl_std.string.String* %t_3493
-  %t_3497 = bitcast i8* %slot_3496 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_3497
-  %t_3498 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_3496)
-  %t_3501 = bitcast i8* %slot_3500 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_3498, %hkl_std.string.String* %t_3501
-  %t_3504 = bitcast i8* %live_3503 to i1*
-  store i1 true, i1* %t_3504
-  %t_3505 = bitcast i8* %slot_3500 to %hkl_std.string.String*
-  %t_3506 = load %hkl_std.string.String, %hkl_std.string.String* %t_3505
-  %t_3507 = call %hkl_std.list.List__std.string.String @hkl_m_std.list.List__std.string.String_new()
-  %t_3510 = bitcast i8* %slot_3509 to %hkl_std.list.List__std.string.String*
-  store %hkl_std.list.List__std.string.String %t_3507, %hkl_std.list.List__std.string.String* %t_3510
-  %t_3513 = bitcast i8* %live_3512 to i1*
-  store i1 true, i1* %t_3513
-  %t_3514 = bitcast i8* %slot_3509 to %hkl_std.list.List__std.string.String*
-  %t_3515 = load %hkl_std.list.List__std.string.String, %hkl_std.list.List__std.string.String* %t_3514
-  %t_3516 = bitcast i8* %live_3461 to i1*
-  store i1 false, i1* %t_3516
-  %t_3517 = bitcast i8* %live_3479 to i1*
-  store i1 false, i1* %t_3517
-  %t_3518 = bitcast i8* %live_3491 to i1*
-  store i1 false, i1* %t_3518
-  %t_3519 = bitcast i8* %live_3503 to i1*
-  store i1 false, i1* %t_3519
-  %t_3520 = bitcast i8* %live_3512 to i1*
-  store i1 false, i1* %t_3520
-  %t_3521 = insertvalue %hkl_hklc.load.Loaded zeroinitializer, %hkl_std.list.List__hklc.load.SourceFile %t_3445, 0
-  %t_3522 = insertvalue %hkl_hklc.load.Loaded %t_3521, %hkl_hklc.ast.Module %t_3464, 1
-  %t_3523 = insertvalue %hkl_hklc.load.Loaded %t_3522, %hkl_std.list.List__hklc.ast.Diag %t_3467, 2
-  %t_3524 = insertvalue %hkl_hklc.load.Loaded %t_3523, %hkl_hklc.load.Link %t_3470, 3
-  %t_3525 = insertvalue %hkl_hklc.load.Loaded %t_3524, %hkl_std.string.String %t_3473, 4
-  %t_3526 = insertvalue %hkl_hklc.load.Loaded %t_3525, %hkl_hklc.ast.CodeUnits %t_3482, 5
-  %t_3527 = insertvalue %hkl_hklc.load.Loaded %t_3526, %hkl_std.string.String %t_3494, 6
-  %t_3528 = insertvalue %hkl_hklc.load.Loaded %t_3527, %hkl_std.string.String %t_3506, 7
-  %t_3529 = insertvalue %hkl_hklc.load.Loaded %t_3528, %hkl_std.list.List__std.string.String %t_3515, 8
-  %t_3530 = bitcast i8* %live_3512 to i1*
-  %t_3531 = load i1, i1* %t_3530
-  br i1 %t_3531, label %then_3532, label %end_3533
-then_3532:
-  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_3509)
-  %t_3534 = bitcast i8* %live_3512 to i1*
-  store i1 false, i1* %t_3534
-  br label %end_3533
-end_3533:
-  %t_3535 = bitcast i8* %live_3503 to i1*
-  %t_3536 = load i1, i1* %t_3535
-  br i1 %t_3536, label %then_3537, label %end_3538
-then_3537:
-  call void @hkl_drop_std.string.String(i8* %slot_3500)
-  %t_3539 = bitcast i8* %live_3503 to i1*
-  store i1 false, i1* %t_3539
-  br label %end_3538
-end_3538:
-  %t_3540 = bitcast i8* %live_3491 to i1*
-  %t_3541 = load i1, i1* %t_3540
-  br i1 %t_3541, label %then_3542, label %end_3543
-then_3542:
-  call void @hkl_drop_std.string.String(i8* %slot_3488)
-  %t_3544 = bitcast i8* %live_3491 to i1*
-  store i1 false, i1* %t_3544
-  br label %end_3543
-end_3543:
-  %t_3545 = bitcast i8* %live_3479 to i1*
-  %t_3546 = load i1, i1* %t_3545
-  br i1 %t_3546, label %then_3547, label %end_3548
-then_3547:
-  call void @hkl_drop_hklc.ast.CodeUnits(i8* %slot_3476)
-  %t_3549 = bitcast i8* %live_3479 to i1*
-  store i1 false, i1* %t_3549
-  br label %end_3548
-end_3548:
-  %t_3550 = bitcast i8* %live_3461 to i1*
-  %t_3551 = load i1, i1* %t_3550
-  br i1 %t_3551, label %then_3552, label %end_3553
-then_3552:
-  call void @hkl_drop_hklc.ast.Module(i8* %slot_3458)
-  %t_3554 = bitcast i8* %live_3461 to i1*
-  store i1 false, i1* %t_3554
-  br label %end_3553
-end_3553:
-  %t_3555 = bitcast i8* %live_3451 to i1*
-  %t_3556 = load i1, i1* %t_3555
-  br i1 %t_3556, label %then_3557, label %end_3558
-then_3557:
-  call void @hkl_drop_std.list.List__hklc.ast.Item(i8* %slot_3448)
-  %t_3559 = bitcast i8* %live_3451 to i1*
+  %t_3027 = bitcast i8* %live_935 to i1*
+  %t_3028 = load i1, i1* %t_3027
+  br i1 %t_3028, label %then_3029, label %end_3030
+then_3029:
+  call void @hkl_drop_std.list.List__hklc.load.SourceFile(i8* %slot_932)
+  %t_3031 = bitcast i8* %live_935 to i1*
+  store i1 false, i1* %t_3031
+  br label %end_3030
+end_3030:
+  %t_3032 = bitcast i8* %live_572 to i1*
+  %t_3033 = load i1, i1* %t_3032
+  br i1 %t_3033, label %then_3034, label %end_3035
+then_3034:
+  call void @hkl_drop_hklc.packages.PackageGraph(i8* %slot_569)
+  %t_3036 = bitcast i8* %live_572 to i1*
+  store i1 false, i1* %t_3036
+  br label %end_3035
+end_3035:
+  %t_3037 = bitcast i8* %live_563 to i1*
+  %t_3038 = load i1, i1* %t_3037
+  br i1 %t_3038, label %then_3039, label %end_3040
+then_3039:
+  call void @hkl_drop_hklc.packages.PackageGraph(i8* %slot_560)
+  %t_3041 = bitcast i8* %live_563 to i1*
+  store i1 false, i1* %t_3041
+  br label %end_3040
+end_3040:
+  %t_3042 = bitcast i8* %live_556 to i1*
+  %t_3043 = load i1, i1* %t_3042
+  br i1 %t_3043, label %then_3044, label %end_3045
+then_3044:
+  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_553)
+  %t_3046 = bitcast i8* %live_556 to i1*
+  store i1 false, i1* %t_3046
+  br label %end_3045
+end_3045:
+  %t_3047 = bitcast i8* %live_499 to i1*
+  %t_3048 = load i1, i1* %t_3047
+  br i1 %t_3048, label %then_3049, label %end_3050
+then_3049:
+  call void @hkl_drop_std.string.String(i8* %slot_496)
+  %t_3051 = bitcast i8* %live_499 to i1*
+  store i1 false, i1* %t_3051
+  br label %end_3050
+end_3050:
+  %t_3052 = bitcast i8* %live_490 to i1*
+  %t_3053 = load i1, i1* %t_3052
+  br i1 %t_3053, label %then_3054, label %end_3055
+then_3054:
+  call void @hkl_drop_std.string.String(i8* %slot_487)
+  %t_3056 = bitcast i8* %live_490 to i1*
+  store i1 false, i1* %t_3056
+  br label %end_3055
+end_3055:
+  %t_3057 = bitcast i8* %live_469 to i1*
+  %t_3058 = load i1, i1* %t_3057
+  br i1 %t_3058, label %then_3059, label %end_3060
+then_3059:
+  call void @hkl_drop_std.string.String(i8* %slot_466)
+  %t_3061 = bitcast i8* %live_469 to i1*
+  store i1 false, i1* %t_3061
+  br label %end_3060
+end_3060:
+  %t_3062 = bitcast i8* %live_460 to i1*
+  %t_3063 = load i1, i1* %t_3062
+  br i1 %t_3063, label %then_3064, label %end_3065
+then_3064:
+  call void @hkl_drop_std.string.String(i8* %slot_457)
+  %t_3066 = bitcast i8* %live_460 to i1*
+  store i1 false, i1* %t_3066
+  br label %end_3065
+end_3065:
+  %t_3067 = bitcast i8* %live_378 to i1*
+  %t_3068 = load i1, i1* %t_3067
+  br i1 %t_3068, label %then_3069, label %end_3070
+then_3069:
+  call void @hkl_drop_std.string.String(i8* %slot_375)
+  %t_3071 = bitcast i8* %live_378 to i1*
+  store i1 false, i1* %t_3071
+  br label %end_3070
+end_3070:
+  %t_3072 = bitcast i8* %live_369 to i1*
+  %t_3073 = load i1, i1* %t_3072
+  br i1 %t_3073, label %then_3074, label %end_3075
+then_3074:
+  call void @hkl_drop_std.string.String(i8* %slot_366)
+  %t_3076 = bitcast i8* %live_369 to i1*
+  store i1 false, i1* %t_3076
+  br label %end_3075
+end_3075:
+  %t_3077 = bitcast i8* %live_25 to i1*
+  %t_3078 = load i1, i1* %t_3077
+  br i1 %t_3078, label %then_3079, label %end_3080
+then_3079:
+  call void @hkl_drop_std.string.String(i8* %slot_22)
+  %t_3081 = bitcast i8* %live_25 to i1*
+  store i1 false, i1* %t_3081
+  br label %end_3080
+end_3080:
+  %t_3082 = bitcast i8* %live_16 to i1*
+  %t_3083 = load i1, i1* %t_3082
+  br i1 %t_3083, label %then_3084, label %end_3085
+then_3084:
+  call void @hkl_drop_std.string.String(i8* %slot_13)
+  %t_3086 = bitcast i8* %live_16 to i1*
+  store i1 false, i1* %t_3086
+  br label %end_3085
+end_3085:
+  ret %hkl_hklc.load.Loaded %t_2861
+dead_3088:
+  %t_3087 = bitcast i8* %live_2842 to i1*
+  %t_3089 = load i1, i1* %t_3087
+  br i1 %t_3089, label %then_3090, label %end_3091
+then_3090:
+  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_2839)
+  %t_3092 = bitcast i8* %live_2842 to i1*
+  store i1 false, i1* %t_3092
+  br label %end_3091
+end_3091:
+  %t_3093 = bitcast i8* %live_2833 to i1*
+  %t_3094 = load i1, i1* %t_3093
+  br i1 %t_3094, label %then_3095, label %end_3096
+then_3095:
+  call void @hkl_drop_std.string.String(i8* %slot_2830)
+  %t_3097 = bitcast i8* %live_2833 to i1*
+  store i1 false, i1* %t_3097
+  br label %end_3096
+end_3096:
+  %t_3098 = bitcast i8* %live_2821 to i1*
+  %t_3099 = load i1, i1* %t_3098
+  br i1 %t_3099, label %then_3100, label %end_3101
+then_3100:
+  call void @hkl_drop_std.string.String(i8* %slot_2818)
+  %t_3102 = bitcast i8* %live_2821 to i1*
+  store i1 false, i1* %t_3102
+  br label %end_3101
+end_3101:
+  %t_3103 = bitcast i8* %live_2809 to i1*
+  %t_3104 = load i1, i1* %t_3103
+  br i1 %t_3104, label %then_3105, label %end_3106
+then_3105:
+  call void @hkl_drop_hklc.ast.CodeUnits(i8* %slot_2806)
+  %t_3107 = bitcast i8* %live_2809 to i1*
+  store i1 false, i1* %t_3107
+  br label %end_3106
+end_3106:
+  %t_3108 = bitcast i8* %live_2800 to i1*
+  %t_3109 = load i1, i1* %t_3108
+  br i1 %t_3109, label %then_3110, label %end_3111
+then_3110:
+  call void @hkl_drop_std.string.String(i8* %slot_2797)
+  %t_3112 = bitcast i8* %live_2800 to i1*
+  store i1 false, i1* %t_3112
+  br label %end_3111
+end_3111:
+  %t_3113 = bitcast i8* %live_2788 to i1*
+  %t_3114 = load i1, i1* %t_3113
+  br i1 %t_3114, label %then_3115, label %end_3116
+then_3115:
+  call void @hkl_drop_hklc.load.Link(i8* %slot_2785)
+  %t_3117 = bitcast i8* %live_2788 to i1*
+  store i1 false, i1* %t_3117
+  br label %end_3116
+end_3116:
+  %t_3118 = bitcast i8* %live_2776 to i1*
+  %t_3119 = load i1, i1* %t_3118
+  br i1 %t_3119, label %then_3120, label %end_3121
+then_3120:
+  call void @hkl_drop_hklc.ast.Module(i8* %slot_2773)
+  %t_3122 = bitcast i8* %live_2776 to i1*
+  store i1 false, i1* %t_3122
+  br label %end_3121
+end_3121:
+  %t_3123 = bitcast i8* %live_2766 to i1*
+  %t_3124 = load i1, i1* %t_3123
+  br i1 %t_3124, label %then_3125, label %end_3126
+then_3125:
+  call void @hkl_drop_std.list.List__hklc.ast.Item(i8* %slot_2763)
+  %t_3127 = bitcast i8* %live_2766 to i1*
+  store i1 false, i1* %t_3127
+  br label %end_3126
+end_3126:
+  br label %end_2757
+end_2757:
+  %t_3128 = call %hkl_hklc.load.Link @hkl_f_hklc.load.no_link()
+  %t_3131 = bitcast i8* %slot_3130 to %hkl_hklc.load.Link*
+  store %hkl_hklc.load.Link %t_3128, %hkl_hklc.load.Link* %t_3131
+  %t_3134 = bitcast i8* %live_3133 to i1*
+  store i1 true, i1* %t_3134
+  %t_3135 = bitcast i8* %live_3133 to i1*
+  store i1 false, i1* %t_3135
+  %t_3136 = bitcast i8* %slot_3130 to %hkl_hklc.load.Link*
+  %t_3137 = load %hkl_hklc.load.Link, %hkl_hklc.load.Link* %t_3136
+  %t_3140 = bitcast i8* %slot_3139 to %hkl_hklc.load.Link*
+  store %hkl_hklc.load.Link %t_3137, %hkl_hklc.load.Link* %t_3140
+  %t_3143 = bitcast i8* %live_3142 to i1*
+  store i1 true, i1* %t_3143
+  %t_3144 = call i64 @hkl_m_std.list.List__hklc.load.Package_len(i8* %slot_973)
+  %t_3147 = bitcast i8* %slot_3146 to i64*
+  store i64 %t_3144, i64* %t_3147
+  %t_3148 = bitcast i8* %slot_3146 to i64*
+  %t_3149 = load i64, i64* %t_3148
+  %t_3152 = bitcast i8* %slot_3151 to i64*
+  store i64 0, i64* %t_3152
+  br label %for_3153
+for_3153:
+  %t_3157 = bitcast i8* %slot_3151 to i64*
+  %t_3158 = load i64, i64* %t_3157
+  %t_3159 = icmp slt i64 %t_3158, %t_3149
+  br i1 %t_3159, label %body_3154, label %end_3156
+body_3154:
+  %t_3160 = bitcast i8* %slot_3151 to i64*
+  %t_3161 = load i64, i64* %t_3160
+  %t_3162 = call i8* @hkl_m_std.list.List__hklc.load.Package_at(i8* %slot_973, i64 %t_3161)
+  %t_3163 = bitcast i8* %t_3162 to %hkl_hklc.load.Package*
+  %t_3164 = getelementptr %hkl_hklc.load.Package, %hkl_hklc.load.Package* %t_3163, i32 0, i32 3
+  %t_3165 = bitcast %hkl_hklc.load.Link* %t_3164 to i8*
+  %t_3168 = bitcast i8* %slot_3167 to i8**
+  store i8* %t_3165, i8** %t_3168
+  %t_3169 = bitcast i8* %slot_3167 to i8**
+  %t_3170 = load i8*, i8** %t_3169
+  %t_3171 = bitcast i8* %t_3170 to %hkl_hklc.load.Link*
+  %t_3172 = getelementptr %hkl_hklc.load.Link, %hkl_hklc.load.Link* %t_3171, i32 0, i32 0
+  %t_3173 = bitcast %hkl_std.list.List__std.string.String* %t_3172 to i8*
+  %t_3174 = call i64 @hkl_m_std.list.List__std.string.String_len(i8* %t_3173)
+  %t_3177 = bitcast i8* %slot_3176 to i64*
+  store i64 %t_3174, i64* %t_3177
+  %t_3178 = bitcast i8* %slot_3176 to i64*
+  %t_3179 = load i64, i64* %t_3178
+  %t_3182 = bitcast i8* %slot_3181 to i64*
+  store i64 0, i64* %t_3182
+  br label %for_3183
+for_3183:
+  %t_3187 = bitcast i8* %slot_3181 to i64*
+  %t_3188 = load i64, i64* %t_3187
+  %t_3189 = icmp slt i64 %t_3188, %t_3179
+  br i1 %t_3189, label %body_3184, label %end_3186
+body_3184:
+  %t_3190 = bitcast i8* %slot_3139 to %hkl_hklc.load.Link*
+  %t_3191 = getelementptr %hkl_hklc.load.Link, %hkl_hklc.load.Link* %t_3190, i32 0, i32 0
+  %t_3192 = bitcast %hkl_std.list.List__std.string.String* %t_3191 to i8*
+  %t_3193 = bitcast i8* %slot_3167 to i8**
+  %t_3194 = load i8*, i8** %t_3193
+  %t_3195 = bitcast i8* %t_3194 to %hkl_hklc.load.Link*
+  %t_3196 = getelementptr %hkl_hklc.load.Link, %hkl_hklc.load.Link* %t_3195, i32 0, i32 0
+  %t_3197 = bitcast %hkl_std.list.List__std.string.String* %t_3196 to i8*
+  %t_3198 = bitcast i8* %slot_3181 to i64*
+  %t_3199 = load i64, i64* %t_3198
+  %t_3200 = call i8* @hkl_m_std.list.List__std.string.String_at(i8* %t_3197, i64 %t_3199)
+  %t_3201 = call i1 @hkl_m_std.list.List__std.string.String_contains(i8* %t_3192, i8* %t_3200)
+  %t_3204 = bitcast i8* %slot_3203 to i1*
+  store i1 %t_3201, i1* %t_3204
+  %t_3205 = bitcast i8* %slot_3203 to i1*
+  %t_3206 = load i1, i1* %t_3205
+  %t_3207 = xor i1 %t_3206, true
+  br i1 %t_3207, label %then_3208, label %end_3210
+then_3208:
+  %t_3211 = bitcast i8* %slot_3139 to %hkl_hklc.load.Link*
+  %t_3212 = getelementptr %hkl_hklc.load.Link, %hkl_hklc.load.Link* %t_3211, i32 0, i32 0
+  %t_3213 = bitcast %hkl_std.list.List__std.string.String* %t_3212 to i8*
+  %t_3214 = bitcast i8* %slot_3167 to i8**
+  %t_3215 = load i8*, i8** %t_3214
+  %t_3216 = bitcast i8* %t_3215 to %hkl_hklc.load.Link*
+  %t_3217 = getelementptr %hkl_hklc.load.Link, %hkl_hklc.load.Link* %t_3216, i32 0, i32 0
+  %t_3218 = bitcast %hkl_std.list.List__std.string.String* %t_3217 to i8*
+  %t_3219 = bitcast i8* %slot_3181 to i64*
+  %t_3220 = load i64, i64* %t_3219
+  %t_3221 = call i8* @hkl_m_std.list.List__std.string.String_at(i8* %t_3218, i64 %t_3220)
+  %t_3222 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_3221)
+  %t_3225 = bitcast i8* %slot_3224 to { i8*, i64 }*
+  store { i8*, i64 } %t_3222, { i8*, i64 }* %t_3225
+  %t_3226 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_3224)
+  %t_3229 = bitcast i8* %slot_3228 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_3226, %hkl_std.string.String* %t_3229
+  %t_3232 = bitcast i8* %live_3231 to i1*
+  store i1 true, i1* %t_3232
+  %t_3233 = bitcast i8* %slot_3228 to %hkl_std.string.String*
+  %t_3234 = load %hkl_std.string.String, %hkl_std.string.String* %t_3233
+  %t_3235 = bitcast i8* %live_3231 to i1*
+  store i1 false, i1* %t_3235
+  call void @hkl_m_std.list.List__std.string.String_push(i8* %t_3213, %hkl_std.string.String %t_3234)
+  %t_3236 = bitcast i8* %live_3231 to i1*
+  %t_3237 = load i1, i1* %t_3236
+  br i1 %t_3237, label %then_3238, label %end_3239
+then_3238:
+  call void @hkl_drop_std.string.String(i8* %slot_3228)
+  %t_3240 = bitcast i8* %live_3231 to i1*
+  store i1 false, i1* %t_3240
+  br label %end_3239
+end_3239:
+  br label %end_3210
+end_3210:
+  br label %step_3185
+step_3185:
+  %t_3241 = bitcast i8* %slot_3181 to i64*
+  %t_3242 = load i64, i64* %t_3241
+  %t_3243 = add i64 %t_3242, 1
+  %t_3244 = bitcast i8* %slot_3181 to i64*
+  store i64 %t_3243, i64* %t_3244
+  br label %for_3183
+end_3186:
+  %t_3245 = bitcast i8* %slot_3167 to i8**
+  %t_3246 = load i8*, i8** %t_3245
+  %t_3247 = bitcast i8* %t_3246 to %hkl_hklc.load.Link*
+  %t_3248 = getelementptr %hkl_hklc.load.Link, %hkl_hklc.load.Link* %t_3247, i32 0, i32 1
+  %t_3249 = bitcast %hkl_std.list.List__std.string.String* %t_3248 to i8*
+  %t_3250 = call i64 @hkl_m_std.list.List__std.string.String_len(i8* %t_3249)
+  %t_3253 = bitcast i8* %slot_3252 to i64*
+  store i64 %t_3250, i64* %t_3253
+  %t_3254 = bitcast i8* %slot_3252 to i64*
+  %t_3255 = load i64, i64* %t_3254
+  %t_3258 = bitcast i8* %slot_3257 to i64*
+  store i64 0, i64* %t_3258
+  br label %for_3259
+for_3259:
+  %t_3263 = bitcast i8* %slot_3257 to i64*
+  %t_3264 = load i64, i64* %t_3263
+  %t_3265 = icmp slt i64 %t_3264, %t_3255
+  br i1 %t_3265, label %body_3260, label %end_3262
+body_3260:
+  %t_3266 = bitcast i8* %slot_3139 to %hkl_hklc.load.Link*
+  %t_3267 = getelementptr %hkl_hklc.load.Link, %hkl_hklc.load.Link* %t_3266, i32 0, i32 1
+  %t_3268 = bitcast %hkl_std.list.List__std.string.String* %t_3267 to i8*
+  %t_3269 = bitcast i8* %slot_3167 to i8**
+  %t_3270 = load i8*, i8** %t_3269
+  %t_3271 = bitcast i8* %t_3270 to %hkl_hklc.load.Link*
+  %t_3272 = getelementptr %hkl_hklc.load.Link, %hkl_hklc.load.Link* %t_3271, i32 0, i32 1
+  %t_3273 = bitcast %hkl_std.list.List__std.string.String* %t_3272 to i8*
+  %t_3274 = bitcast i8* %slot_3257 to i64*
+  %t_3275 = load i64, i64* %t_3274
+  %t_3276 = call i8* @hkl_m_std.list.List__std.string.String_at(i8* %t_3273, i64 %t_3275)
+  %t_3277 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_3276)
+  %t_3280 = bitcast i8* %slot_3279 to { i8*, i64 }*
+  store { i8*, i64 } %t_3277, { i8*, i64 }* %t_3280
+  %t_3281 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_3279)
+  %t_3284 = bitcast i8* %slot_3283 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_3281, %hkl_std.string.String* %t_3284
+  %t_3287 = bitcast i8* %live_3286 to i1*
+  store i1 true, i1* %t_3287
+  %t_3288 = bitcast i8* %slot_3283 to %hkl_std.string.String*
+  %t_3289 = load %hkl_std.string.String, %hkl_std.string.String* %t_3288
+  %t_3290 = bitcast i8* %live_3286 to i1*
+  store i1 false, i1* %t_3290
+  call void @hkl_m_std.list.List__std.string.String_push(i8* %t_3268, %hkl_std.string.String %t_3289)
+  %t_3291 = bitcast i8* %live_3286 to i1*
+  %t_3292 = load i1, i1* %t_3291
+  br i1 %t_3292, label %then_3293, label %end_3294
+then_3293:
+  call void @hkl_drop_std.string.String(i8* %slot_3283)
+  %t_3295 = bitcast i8* %live_3286 to i1*
+  store i1 false, i1* %t_3295
+  br label %end_3294
+end_3294:
+  br label %step_3261
+step_3261:
+  %t_3296 = bitcast i8* %slot_3257 to i64*
+  %t_3297 = load i64, i64* %t_3296
+  %t_3298 = add i64 %t_3297, 1
+  %t_3299 = bitcast i8* %slot_3257 to i64*
+  store i64 %t_3298, i64* %t_3299
+  br label %for_3259
+end_3262:
+  %t_3300 = bitcast i8* %slot_3167 to i8**
+  %t_3301 = load i8*, i8** %t_3300
+  %t_3302 = bitcast i8* %t_3301 to %hkl_hklc.load.Link*
+  %t_3303 = getelementptr %hkl_hklc.load.Link, %hkl_hklc.load.Link* %t_3302, i32 0, i32 2
+  %t_3304 = bitcast %hkl_std.list.List__std.string.String* %t_3303 to i8*
+  %t_3305 = call i64 @hkl_m_std.list.List__std.string.String_len(i8* %t_3304)
+  %t_3308 = bitcast i8* %slot_3307 to i64*
+  store i64 %t_3305, i64* %t_3308
+  %t_3309 = bitcast i8* %slot_3307 to i64*
+  %t_3310 = load i64, i64* %t_3309
+  %t_3313 = bitcast i8* %slot_3312 to i64*
+  store i64 0, i64* %t_3313
+  br label %for_3314
+for_3314:
+  %t_3318 = bitcast i8* %slot_3312 to i64*
+  %t_3319 = load i64, i64* %t_3318
+  %t_3320 = icmp slt i64 %t_3319, %t_3310
+  br i1 %t_3320, label %body_3315, label %end_3317
+body_3315:
+  %t_3321 = bitcast i8* %slot_3139 to %hkl_hklc.load.Link*
+  %t_3322 = getelementptr %hkl_hklc.load.Link, %hkl_hklc.load.Link* %t_3321, i32 0, i32 2
+  %t_3323 = bitcast %hkl_std.list.List__std.string.String* %t_3322 to i8*
+  %t_3324 = bitcast i8* %slot_3167 to i8**
+  %t_3325 = load i8*, i8** %t_3324
+  %t_3326 = bitcast i8* %t_3325 to %hkl_hklc.load.Link*
+  %t_3327 = getelementptr %hkl_hklc.load.Link, %hkl_hklc.load.Link* %t_3326, i32 0, i32 2
+  %t_3328 = bitcast %hkl_std.list.List__std.string.String* %t_3327 to i8*
+  %t_3329 = bitcast i8* %slot_3312 to i64*
+  %t_3330 = load i64, i64* %t_3329
+  %t_3331 = call i8* @hkl_m_std.list.List__std.string.String_at(i8* %t_3328, i64 %t_3330)
+  %t_3332 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_3331)
+  %t_3335 = bitcast i8* %slot_3334 to { i8*, i64 }*
+  store { i8*, i64 } %t_3332, { i8*, i64 }* %t_3335
+  %t_3336 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_3334)
+  %t_3339 = bitcast i8* %slot_3338 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_3336, %hkl_std.string.String* %t_3339
+  %t_3342 = bitcast i8* %live_3341 to i1*
+  store i1 true, i1* %t_3342
+  %t_3343 = bitcast i8* %slot_3338 to %hkl_std.string.String*
+  %t_3344 = load %hkl_std.string.String, %hkl_std.string.String* %t_3343
+  %t_3345 = bitcast i8* %live_3341 to i1*
+  store i1 false, i1* %t_3345
+  call void @hkl_m_std.list.List__std.string.String_push(i8* %t_3323, %hkl_std.string.String %t_3344)
+  %t_3346 = bitcast i8* %live_3341 to i1*
+  %t_3347 = load i1, i1* %t_3346
+  br i1 %t_3347, label %then_3348, label %end_3349
+then_3348:
+  call void @hkl_drop_std.string.String(i8* %slot_3338)
+  %t_3350 = bitcast i8* %live_3341 to i1*
+  store i1 false, i1* %t_3350
+  br label %end_3349
+end_3349:
+  br label %step_3316
+step_3316:
+  %t_3351 = bitcast i8* %slot_3312 to i64*
+  %t_3352 = load i64, i64* %t_3351
+  %t_3353 = add i64 %t_3352, 1
+  %t_3354 = bitcast i8* %slot_3312 to i64*
+  store i64 %t_3353, i64* %t_3354
+  br label %for_3314
+end_3317:
+  %t_3355 = bitcast i8* %slot_3167 to i8**
+  %t_3356 = load i8*, i8** %t_3355
+  %t_3357 = bitcast i8* %t_3356 to %hkl_hklc.load.Link*
+  %t_3358 = getelementptr %hkl_hklc.load.Link, %hkl_hklc.load.Link* %t_3357, i32 0, i32 3
+  %t_3359 = bitcast %hkl_std.list.List__std.string.String* %t_3358 to i8*
+  %t_3360 = call i64 @hkl_m_std.list.List__std.string.String_len(i8* %t_3359)
+  %t_3363 = bitcast i8* %slot_3362 to i64*
+  store i64 %t_3360, i64* %t_3363
+  %t_3364 = bitcast i8* %slot_3362 to i64*
+  %t_3365 = load i64, i64* %t_3364
+  %t_3368 = bitcast i8* %slot_3367 to i64*
+  store i64 0, i64* %t_3368
+  br label %for_3369
+for_3369:
+  %t_3373 = bitcast i8* %slot_3367 to i64*
+  %t_3374 = load i64, i64* %t_3373
+  %t_3375 = icmp slt i64 %t_3374, %t_3365
+  br i1 %t_3375, label %body_3370, label %end_3372
+body_3370:
+  %t_3376 = bitcast i8* %slot_3139 to %hkl_hklc.load.Link*
+  %t_3377 = getelementptr %hkl_hklc.load.Link, %hkl_hklc.load.Link* %t_3376, i32 0, i32 3
+  %t_3378 = bitcast %hkl_std.list.List__std.string.String* %t_3377 to i8*
+  %t_3379 = bitcast i8* %slot_3167 to i8**
+  %t_3380 = load i8*, i8** %t_3379
+  %t_3381 = bitcast i8* %t_3380 to %hkl_hklc.load.Link*
+  %t_3382 = getelementptr %hkl_hklc.load.Link, %hkl_hklc.load.Link* %t_3381, i32 0, i32 3
+  %t_3383 = bitcast %hkl_std.list.List__std.string.String* %t_3382 to i8*
+  %t_3384 = bitcast i8* %slot_3367 to i64*
+  %t_3385 = load i64, i64* %t_3384
+  %t_3386 = call i8* @hkl_m_std.list.List__std.string.String_at(i8* %t_3383, i64 %t_3385)
+  %t_3387 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_3386)
+  %t_3390 = bitcast i8* %slot_3389 to { i8*, i64 }*
+  store { i8*, i64 } %t_3387, { i8*, i64 }* %t_3390
+  %t_3391 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_3389)
+  %t_3394 = bitcast i8* %slot_3393 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_3391, %hkl_std.string.String* %t_3394
+  %t_3397 = bitcast i8* %live_3396 to i1*
+  store i1 true, i1* %t_3397
+  %t_3398 = bitcast i8* %slot_3393 to %hkl_std.string.String*
+  %t_3399 = load %hkl_std.string.String, %hkl_std.string.String* %t_3398
+  %t_3400 = bitcast i8* %live_3396 to i1*
+  store i1 false, i1* %t_3400
+  call void @hkl_m_std.list.List__std.string.String_push(i8* %t_3378, %hkl_std.string.String %t_3399)
+  %t_3401 = bitcast i8* %live_3396 to i1*
+  %t_3402 = load i1, i1* %t_3401
+  br i1 %t_3402, label %then_3403, label %end_3404
+then_3403:
+  call void @hkl_drop_std.string.String(i8* %slot_3393)
+  %t_3405 = bitcast i8* %live_3396 to i1*
+  store i1 false, i1* %t_3405
+  br label %end_3404
+end_3404:
+  br label %step_3371
+step_3371:
+  %t_3406 = bitcast i8* %slot_3367 to i64*
+  %t_3407 = load i64, i64* %t_3406
+  %t_3408 = add i64 %t_3407, 1
+  %t_3409 = bitcast i8* %slot_3367 to i64*
+  store i64 %t_3408, i64* %t_3409
+  br label %for_3369
+end_3372:
+  br label %step_3155
+step_3155:
+  %t_3410 = bitcast i8* %slot_3151 to i64*
+  %t_3411 = load i64, i64* %t_3410
+  %t_3412 = add i64 %t_3411, 1
+  %t_3413 = bitcast i8* %slot_3151 to i64*
+  store i64 %t_3412, i64* %t_3413
+  br label %for_3153
+end_3156:
+  %t_3414 = sub i64 0, 1
+  %t_3417 = bitcast i8* %slot_3416 to i64*
+  store i64 %t_3414, i64* %t_3417
+  %t_3420 = bitcast i8* %slot_3419 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([8 x i8]* @.str.9b7a09e55861c007 to i8*), i64 7 }, { i8*, i64 }* %t_3420
+  %t_3421 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_3419)
+  %t_3424 = bitcast i8* %slot_3423 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_3421, %hkl_std.string.String* %t_3424
+  %t_3427 = bitcast i8* %live_3426 to i1*
+  store i1 true, i1* %t_3427
+  %t_3428 = bitcast i8* %live_3426 to i1*
+  store i1 false, i1* %t_3428
+  %t_3429 = bitcast i8* %slot_3423 to %hkl_std.string.String*
+  %t_3430 = load %hkl_std.string.String, %hkl_std.string.String* %t_3429
+  %t_3433 = bitcast i8* %slot_3432 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_3430, %hkl_std.string.String* %t_3433
+  %t_3436 = bitcast i8* %live_3435 to i1*
+  store i1 true, i1* %t_3436
+  %t_3437 = call i1 @hkl_m_std.map.Map__std.string.String__int64_contains(i8* %slot_1023, i8* %slot_3432)
+  %t_3440 = bitcast i8* %slot_3439 to i1*
+  store i1 %t_3437, i1* %t_3440
+  %t_3441 = bitcast i8* %slot_3439 to i1*
+  %t_3442 = load i1, i1* %t_3441
+  br i1 %t_3442, label %then_3443, label %end_3445
+then_3443:
+  %t_3446 = call i8* @hkl_m_std.map.Map__std.string.String__int64_at(i8* %slot_1023, i8* %slot_3432)
+  %t_3449 = bitcast i8* %slot_3448 to i8**
+  store i8* %t_3446, i8** %t_3449
+  %t_3450 = bitcast i8* %slot_3448 to i8**
+  %t_3451 = load i8*, i8** %t_3450
+  %t_3452 = bitcast i8* %t_3451 to i64*
+  %t_3453 = load i64, i64* %t_3452
+  %t_3454 = bitcast i8* %slot_3416 to i64*
+  store i64 %t_3453, i64* %t_3454
+  br label %end_3445
+end_3445:
+  %t_3455 = call %hkl_std.list.List__std.string.String @hkl_f_hklc.load.package_names(i8* %slot_973)
+  %t_3458 = bitcast i8* %slot_3457 to %hkl_std.list.List__std.string.String*
+  store %hkl_std.list.List__std.string.String %t_3455, %hkl_std.list.List__std.string.String* %t_3458
+  %t_3461 = bitcast i8* %live_3460 to i1*
+  store i1 true, i1* %t_3461
+  %t_3462 = bitcast i8* %live_3460 to i1*
+  store i1 false, i1* %t_3462
+  %t_3463 = bitcast i8* %slot_3457 to %hkl_std.list.List__std.string.String*
+  %t_3464 = load %hkl_std.list.List__std.string.String, %hkl_std.list.List__std.string.String* %t_3463
+  %t_3467 = bitcast i8* %slot_3466 to %hkl_std.list.List__std.string.String*
+  store %hkl_std.list.List__std.string.String %t_3464, %hkl_std.list.List__std.string.String* %t_3467
+  %t_3470 = bitcast i8* %live_3469 to i1*
+  store i1 true, i1* %t_3470
+  %t_3471 = call %hkl_std.list.List__std.string.String @hkl_m_std.list.List__std.string.String_new()
+  %t_3474 = bitcast i8* %slot_3473 to %hkl_std.list.List__std.string.String*
+  store %hkl_std.list.List__std.string.String %t_3471, %hkl_std.list.List__std.string.String* %t_3474
+  %t_3477 = bitcast i8* %live_3476 to i1*
+  store i1 true, i1* %t_3477
+  %t_3478 = bitcast i8* %live_3476 to i1*
+  store i1 false, i1* %t_3478
+  %t_3479 = bitcast i8* %slot_3473 to %hkl_std.list.List__std.string.String*
+  %t_3480 = load %hkl_std.list.List__std.string.String, %hkl_std.list.List__std.string.String* %t_3479
+  %t_3483 = bitcast i8* %slot_3482 to %hkl_std.list.List__std.string.String*
+  store %hkl_std.list.List__std.string.String %t_3480, %hkl_std.list.List__std.string.String* %t_3483
+  %t_3486 = bitcast i8* %live_3485 to i1*
+  store i1 true, i1* %t_3486
+  %t_3487 = call %hkl_std.list.List__hklc.token.Span @hkl_m_std.list.List__hklc.token.Span_new()
+  %t_3490 = bitcast i8* %slot_3489 to %hkl_std.list.List__hklc.token.Span*
+  store %hkl_std.list.List__hklc.token.Span %t_3487, %hkl_std.list.List__hklc.token.Span* %t_3490
+  %t_3493 = bitcast i8* %live_3492 to i1*
+  store i1 true, i1* %t_3493
+  %t_3494 = bitcast i8* %live_3492 to i1*
+  store i1 false, i1* %t_3494
+  %t_3495 = bitcast i8* %slot_3489 to %hkl_std.list.List__hklc.token.Span*
+  %t_3496 = load %hkl_std.list.List__hklc.token.Span, %hkl_std.list.List__hklc.token.Span* %t_3495
+  %t_3499 = bitcast i8* %slot_3498 to %hkl_std.list.List__hklc.token.Span*
+  store %hkl_std.list.List__hklc.token.Span %t_3496, %hkl_std.list.List__hklc.token.Span* %t_3499
+  %t_3502 = bitcast i8* %live_3501 to i1*
+  store i1 true, i1* %t_3502
+  %t_3503 = call i64 @hkl_m_std.list.List__hklc.load.Pending_len(i8* %slot_1261)
+  %t_3506 = bitcast i8* %slot_3505 to i64*
+  store i64 %t_3503, i64* %t_3506
+  %t_3507 = bitcast i8* %slot_3505 to i64*
+  %t_3508 = load i64, i64* %t_3507
+  %t_3511 = bitcast i8* %slot_3510 to i64*
+  store i64 0, i64* %t_3511
+  br label %for_3512
+for_3512:
+  %t_3516 = bitcast i8* %slot_3510 to i64*
+  %t_3517 = load i64, i64* %t_3516
+  %t_3518 = icmp slt i64 %t_3517, %t_3508
+  br i1 %t_3518, label %body_3513, label %end_3515
+body_3513:
+  %t_3519 = bitcast i8* %slot_3510 to i64*
+  %t_3520 = load i64, i64* %t_3519
+  %t_3521 = call i8* @hkl_m_std.list.List__hklc.load.Pending_at(i8* %slot_1261, i64 %t_3520)
+  %t_3524 = bitcast i8* %slot_3523 to i8**
+  store i8* %t_3521, i8** %t_3524
+  %t_3525 = bitcast i8* %slot_3523 to i8**
+  %t_3526 = load i8*, i8** %t_3525
+  %t_3527 = bitcast i8* %t_3526 to %hkl_hklc.load.Pending*
+  %t_3528 = getelementptr %hkl_hklc.load.Pending, %hkl_hklc.load.Pending* %t_3527, i32 0, i32 0
+  %t_3529 = bitcast %hkl_std.string.String* %t_3528 to i8*
+  %t_3530 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_3529)
+  %t_3533 = bitcast i8* %slot_3532 to { i8*, i64 }*
+  store { i8*, i64 } %t_3530, { i8*, i64 }* %t_3533
+  %t_3534 = bitcast i8* %slot_3523 to i8**
+  %t_3535 = load i8*, i8** %t_3534
+  %t_3536 = bitcast i8* %t_3535 to %hkl_hklc.load.Pending*
+  %t_3537 = getelementptr %hkl_hklc.load.Pending, %hkl_hklc.load.Pending* %t_3536, i32 0, i32 2
+  %t_3538 = bitcast %hkl_std.string.String* %t_3537 to i8*
+  %t_3539 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_3538)
+  %t_3542 = bitcast i8* %slot_3541 to { i8*, i64 }*
+  store { i8*, i64 } %t_3539, { i8*, i64 }* %t_3542
+  %t_3543 = bitcast i8* %slot_3523 to i8**
+  %t_3544 = load i8*, i8** %t_3543
+  %t_3545 = bitcast i8* %t_3544 to %hkl_hklc.load.Pending*
+  %t_3546 = getelementptr %hkl_hklc.load.Pending, %hkl_hklc.load.Pending* %t_3545, i32 0, i32 4
+  %t_3547 = bitcast i64* %t_3546 to i8*
+  %t_3548 = bitcast i8* %t_3547 to i64*
+  %t_3549 = load i64, i64* %t_3548
+  %t_3550 = call %hkl_std.string.String @hkl_f_hklc.load.file_unit(i8* %slot_3532, i8* %slot_3541, i64 %t_3549, i8* %slot_973, i8* %slot_3466)
+  %t_3553 = bitcast i8* %slot_3552 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_3550, %hkl_std.string.String* %t_3553
+  %t_3556 = bitcast i8* %live_3555 to i1*
+  store i1 true, i1* %t_3556
+  %t_3557 = bitcast i8* %slot_3552 to %hkl_std.string.String*
+  %t_3558 = load %hkl_std.string.String, %hkl_std.string.String* %t_3557
+  %t_3559 = bitcast i8* %live_3555 to i1*
   store i1 false, i1* %t_3559
-  br label %end_3558
-end_3558:
-  %t_3560 = bitcast i8* %live_3431 to i1*
+  call void @hkl_m_std.list.List__std.string.String_push(i8* %slot_3482, %hkl_std.string.String %t_3558)
+  %t_3560 = bitcast i8* %live_3555 to i1*
   %t_3561 = load i1, i1* %t_3560
   br i1 %t_3561, label %then_3562, label %end_3563
 then_3562:
-  call void @hkl_drop_hklc.ast.CodeUnits(i8* %slot_3428)
-  %t_3564 = bitcast i8* %live_3431 to i1*
+  call void @hkl_drop_std.string.String(i8* %slot_3552)
+  %t_3564 = bitcast i8* %live_3555 to i1*
   store i1 false, i1* %t_3564
   br label %end_3563
 end_3563:
-  %t_3565 = bitcast i8* %live_3422 to i1*
-  %t_3566 = load i1, i1* %t_3565
-  br i1 %t_3566, label %then_3567, label %end_3568
-then_3567:
-  call void @hkl_drop_hklc.ast.CodeUnits(i8* %slot_3419)
-  %t_3569 = bitcast i8* %live_3422 to i1*
-  store i1 false, i1* %t_3569
-  br label %end_3568
-end_3568:
-  %t_3570 = bitcast i8* %live_3316 to i1*
-  %t_3571 = load i1, i1* %t_3570
-  br i1 %t_3571, label %then_3572, label %end_3573
-then_3572:
-  call void @hkl_drop_std.list.List__hklc.token.Span(i8* %slot_3313)
-  %t_3574 = bitcast i8* %live_3316 to i1*
-  store i1 false, i1* %t_3574
-  br label %end_3573
-end_3573:
-  %t_3575 = bitcast i8* %live_3307 to i1*
-  %t_3576 = load i1, i1* %t_3575
-  br i1 %t_3576, label %then_3577, label %end_3578
-then_3577:
-  call void @hkl_drop_std.list.List__hklc.token.Span(i8* %slot_3304)
-  %t_3579 = bitcast i8* %live_3307 to i1*
-  store i1 false, i1* %t_3579
-  br label %end_3578
-end_3578:
-  %t_3580 = bitcast i8* %live_3300 to i1*
-  %t_3581 = load i1, i1* %t_3580
-  br i1 %t_3581, label %then_3582, label %end_3583
-then_3582:
-  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_3297)
-  %t_3584 = bitcast i8* %live_3300 to i1*
-  store i1 false, i1* %t_3584
-  br label %end_3583
-end_3583:
-  %t_3585 = bitcast i8* %live_3291 to i1*
-  %t_3586 = load i1, i1* %t_3585
-  br i1 %t_3586, label %then_3587, label %end_3588
-then_3587:
-  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_3288)
-  %t_3589 = bitcast i8* %live_3291 to i1*
-  store i1 false, i1* %t_3589
-  br label %end_3588
-end_3588:
-  %t_3590 = bitcast i8* %live_3284 to i1*
-  %t_3591 = load i1, i1* %t_3590
-  br i1 %t_3591, label %then_3592, label %end_3593
-then_3592:
-  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_3281)
-  %t_3594 = bitcast i8* %live_3284 to i1*
-  store i1 false, i1* %t_3594
-  br label %end_3593
-end_3593:
-  %t_3595 = bitcast i8* %live_3275 to i1*
-  %t_3596 = load i1, i1* %t_3595
-  br i1 %t_3596, label %then_3597, label %end_3598
-then_3597:
-  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_3272)
-  %t_3599 = bitcast i8* %live_3275 to i1*
-  store i1 false, i1* %t_3599
-  br label %end_3598
-end_3598:
-  %t_3600 = bitcast i8* %live_3250 to i1*
-  %t_3601 = load i1, i1* %t_3600
-  br i1 %t_3601, label %then_3602, label %end_3603
-then_3602:
-  call void @hkl_drop_std.string.String(i8* %slot_3247)
-  %t_3604 = bitcast i8* %live_3250 to i1*
-  store i1 false, i1* %t_3604
-  br label %end_3603
-end_3603:
-  %t_3605 = bitcast i8* %live_3241 to i1*
-  %t_3606 = load i1, i1* %t_3605
-  br i1 %t_3606, label %then_3607, label %end_3608
-then_3607:
-  call void @hkl_drop_std.string.String(i8* %slot_3238)
-  %t_3609 = bitcast i8* %live_3241 to i1*
+  %t_3565 = bitcast i8* %slot_3510 to i64*
+  %t_3566 = load i64, i64* %t_3565
+  %t_3567 = call i8* @hkl_m_std.list.List__hklc.load.SourceFile_at(i8* %slot_941, i64 %t_3566)
+  %t_3568 = bitcast i8* %t_3567 to %hkl_hklc.load.SourceFile*
+  %t_3569 = getelementptr %hkl_hklc.load.SourceFile, %hkl_hklc.load.SourceFile* %t_3568, i32 0, i32 1
+  %t_3570 = bitcast i64* %t_3569 to i8*
+  %t_3571 = bitcast i8* %t_3570 to i64*
+  %t_3572 = load i64, i64* %t_3571
+  %t_3575 = bitcast i8* %slot_3574 to i64*
+  store i64 %t_3572, i64* %t_3575
+  %t_3576 = bitcast i8* %slot_3574 to i64*
+  %t_3577 = load i64, i64* %t_3576
+  %t_3578 = bitcast i8* %slot_3574 to i64*
+  %t_3579 = load i64, i64* %t_3578
+  %t_3580 = bitcast i8* %slot_3510 to i64*
+  %t_3581 = load i64, i64* %t_3580
+  %t_3582 = call i8* @hkl_m_std.list.List__hklc.load.SourceFile_at(i8* %slot_941, i64 %t_3581)
+  %t_3583 = bitcast i8* %t_3582 to %hkl_hklc.load.SourceFile*
+  %t_3584 = getelementptr %hkl_hklc.load.SourceFile, %hkl_hklc.load.SourceFile* %t_3583, i32 0, i32 2
+  %t_3585 = bitcast %hkl_std.string.String* %t_3584 to i8*
+  %t_3586 = call i64 @hkl_m_std.string.String_len(i8* %t_3585)
+  %t_3589 = bitcast i8* %slot_3588 to i64*
+  store i64 %t_3586, i64* %t_3589
+  %t_3590 = bitcast i8* %slot_3588 to i64*
+  %t_3591 = load i64, i64* %t_3590
+  %t_3592 = call i64 @hkl_add_int64(i64 %t_3579, i64 %t_3591)
+  %t_3593 = call i64 @hkl_add_int64(i64 %t_3592, i64 1)
+  %t_3594 = insertvalue %hkl_hklc.token.Span zeroinitializer, i64 %t_3577, 0
+  %t_3595 = insertvalue %hkl_hklc.token.Span %t_3594, i64 %t_3593, 1
+  call void @hkl_m_std.list.List__hklc.token.Span_push(i8* %slot_3498, %hkl_hklc.token.Span %t_3595)
+  br label %step_3514
+step_3514:
+  %t_3596 = bitcast i8* %slot_3510 to i64*
+  %t_3597 = load i64, i64* %t_3596
+  %t_3598 = add i64 %t_3597, 1
+  %t_3599 = bitcast i8* %slot_3510 to i64*
+  store i64 %t_3598, i64* %t_3599
+  br label %for_3512
+end_3515:
+  %t_3600 = bitcast i8* %slot_3416 to i64*
+  %t_3601 = load i64, i64* %t_3600
+  %t_3602 = call %hkl_hklc.ast.CodeUnits @hkl_f_hklc.link.link_units(i8* %slot_1039, i64 %t_3601, i8* %slot_1055, i8* %slot_3482, i8* %slot_3498, i8* %slot_957)
+  %t_3605 = bitcast i8* %slot_3604 to %hkl_hklc.ast.CodeUnits*
+  store %hkl_hklc.ast.CodeUnits %t_3602, %hkl_hklc.ast.CodeUnits* %t_3605
+  %t_3608 = bitcast i8* %live_3607 to i1*
+  store i1 true, i1* %t_3608
+  %t_3609 = bitcast i8* %live_3607 to i1*
   store i1 false, i1* %t_3609
-  br label %end_3608
-end_3608:
-  %t_3610 = bitcast i8* %live_2957 to i1*
-  %t_3611 = load i1, i1* %t_3610
-  br i1 %t_3611, label %then_3612, label %end_3613
-then_3612:
-  call void @hkl_drop_hklc.load.Link(i8* %slot_2954)
-  %t_3614 = bitcast i8* %live_2957 to i1*
-  store i1 false, i1* %t_3614
-  br label %end_3613
-end_3613:
-  %t_3615 = bitcast i8* %live_2948 to i1*
-  %t_3616 = load i1, i1* %t_3615
-  br i1 %t_3616, label %then_3617, label %end_3618
-then_3617:
-  call void @hkl_drop_hklc.load.Link(i8* %slot_2945)
-  %t_3619 = bitcast i8* %live_2948 to i1*
-  store i1 false, i1* %t_3619
-  br label %end_3618
-end_3618:
-  %t_3620 = bitcast i8* %live_2426 to i1*
-  %t_3621 = load i1, i1* %t_3620
-  br i1 %t_3621, label %then_3622, label %end_3623
-then_3622:
-  call void @hkl_drop_std.string.String(i8* %slot_2423)
-  %t_3624 = bitcast i8* %live_2426 to i1*
-  store i1 false, i1* %t_3624
-  br label %end_3623
-end_3623:
-  %t_3625 = bitcast i8* %live_2417 to i1*
-  %t_3626 = load i1, i1* %t_3625
-  br i1 %t_3626, label %then_3627, label %end_3628
-then_3627:
-  call void @hkl_drop_std.string.String(i8* %slot_2414)
-  %t_3629 = bitcast i8* %live_2417 to i1*
-  store i1 false, i1* %t_3629
-  br label %end_3628
-end_3628:
-  %t_3630 = bitcast i8* %live_2371 to i1*
-  %t_3631 = load i1, i1* %t_3630
-  br i1 %t_3631, label %then_3632, label %end_3633
-then_3632:
-  call void @hkl_drop_std.string.String(i8* %slot_2368)
-  %t_3634 = bitcast i8* %live_2371 to i1*
-  store i1 false, i1* %t_3634
-  br label %end_3633
-end_3633:
-  %t_3635 = bitcast i8* %live_2362 to i1*
-  %t_3636 = load i1, i1* %t_3635
-  br i1 %t_3636, label %then_3637, label %end_3638
-then_3637:
-  call void @hkl_drop_std.string.String(i8* %slot_2359)
-  %t_3639 = bitcast i8* %live_2362 to i1*
-  store i1 false, i1* %t_3639
-  br label %end_3638
-end_3638:
-  %t_3640 = bitcast i8* %live_2343 to i1*
-  %t_3641 = load i1, i1* %t_3640
-  br i1 %t_3641, label %then_3642, label %end_3643
-then_3642:
-  call void @hkl_drop_std.string.String(i8* %slot_2340)
-  %t_3644 = bitcast i8* %live_2343 to i1*
-  store i1 false, i1* %t_3644
-  br label %end_3643
-end_3643:
-  %t_3645 = bitcast i8* %live_2334 to i1*
-  %t_3646 = load i1, i1* %t_3645
-  br i1 %t_3646, label %then_3647, label %end_3648
-then_3647:
-  call void @hkl_drop_std.string.String(i8* %slot_2331)
-  %t_3649 = bitcast i8* %live_2334 to i1*
-  store i1 false, i1* %t_3649
-  br label %end_3648
-end_3648:
-  %t_3650 = bitcast i8* %live_1104 to i1*
-  %t_3651 = load i1, i1* %t_3650
-  br i1 %t_3651, label %then_3652, label %end_3653
-then_3652:
-  call void @hkl_drop_std.list.List__hklc.load.Pending(i8* %slot_1101)
-  %t_3654 = bitcast i8* %live_1104 to i1*
-  store i1 false, i1* %t_3654
-  br label %end_3653
-end_3653:
-  %t_3655 = bitcast i8* %live_1095 to i1*
-  %t_3656 = load i1, i1* %t_3655
-  br i1 %t_3656, label %then_3657, label %end_3658
-then_3657:
-  call void @hkl_drop_std.list.List__hklc.load.Pending(i8* %slot_1092)
-  %t_3659 = bitcast i8* %live_1095 to i1*
-  store i1 false, i1* %t_3659
-  br label %end_3658
-end_3658:
-  %t_3660 = bitcast i8* %live_1005 to i1*
-  %t_3661 = load i1, i1* %t_3660
-  br i1 %t_3661, label %then_3662, label %end_3663
-then_3662:
-  call void @hkl_drop_std.list.List__hklc.load.Pending(i8* %slot_1002)
-  %t_3664 = bitcast i8* %live_1005 to i1*
-  store i1 false, i1* %t_3664
-  br label %end_3663
-end_3663:
-  %t_3665 = bitcast i8* %live_996 to i1*
-  %t_3666 = load i1, i1* %t_3665
-  br i1 %t_3666, label %then_3667, label %end_3668
-then_3667:
-  call void @hkl_drop_std.list.List__hklc.load.Pending(i8* %slot_993)
-  %t_3669 = bitcast i8* %live_996 to i1*
-  store i1 false, i1* %t_3669
-  br label %end_3668
-end_3668:
-  %t_3670 = bitcast i8* %live_989 to i1*
-  %t_3671 = load i1, i1* %t_3670
-  br i1 %t_3671, label %then_3672, label %end_3673
-then_3672:
-  call void @hkl_drop_std.list.List__std.list.List__hklc.load.Wanted(i8* %slot_986)
-  %t_3674 = bitcast i8* %live_989 to i1*
-  store i1 false, i1* %t_3674
-  br label %end_3673
-end_3673:
-  %t_3675 = bitcast i8* %live_980 to i1*
-  %t_3676 = load i1, i1* %t_3675
-  br i1 %t_3676, label %then_3677, label %end_3678
-then_3677:
-  call void @hkl_drop_std.list.List__std.list.List__hklc.load.Wanted(i8* %slot_977)
-  %t_3679 = bitcast i8* %live_980 to i1*
-  store i1 false, i1* %t_3679
-  br label %end_3678
-end_3678:
-  %t_3680 = bitcast i8* %live_973 to i1*
-  %t_3681 = load i1, i1* %t_3680
-  br i1 %t_3681, label %then_3682, label %end_3683
-then_3682:
-  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_970)
-  %t_3684 = bitcast i8* %live_973 to i1*
-  store i1 false, i1* %t_3684
-  br label %end_3683
-end_3683:
-  %t_3685 = bitcast i8* %live_964 to i1*
-  %t_3686 = load i1, i1* %t_3685
-  br i1 %t_3686, label %then_3687, label %end_3688
-then_3687:
-  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_961)
-  %t_3689 = bitcast i8* %live_964 to i1*
-  store i1 false, i1* %t_3689
-  br label %end_3688
-end_3688:
-  %t_3690 = bitcast i8* %live_957 to i1*
-  %t_3691 = load i1, i1* %t_3690
-  br i1 %t_3691, label %then_3692, label %end_3693
-then_3692:
-  call void @hkl_drop_std.list.List__hklc.link.LinkFile(i8* %slot_954)
-  %t_3694 = bitcast i8* %live_957 to i1*
-  store i1 false, i1* %t_3694
-  br label %end_3693
-end_3693:
-  %t_3695 = bitcast i8* %live_948 to i1*
-  %t_3696 = load i1, i1* %t_3695
-  br i1 %t_3696, label %then_3697, label %end_3698
-then_3697:
-  call void @hkl_drop_std.list.List__hklc.link.LinkFile(i8* %slot_945)
-  %t_3699 = bitcast i8* %live_948 to i1*
-  store i1 false, i1* %t_3699
-  br label %end_3698
-end_3698:
-  %t_3700 = bitcast i8* %live_941 to i1*
-  %t_3701 = load i1, i1* %t_3700
-  br i1 %t_3701, label %then_3702, label %end_3703
-then_3702:
-  call void @hkl_drop_std.map.Map__std.string.String__int64(i8* %slot_938)
-  %t_3704 = bitcast i8* %live_941 to i1*
+  %t_3610 = bitcast i8* %slot_3604 to %hkl_hklc.ast.CodeUnits*
+  %t_3611 = load %hkl_hklc.ast.CodeUnits, %hkl_hklc.ast.CodeUnits* %t_3610
+  %t_3614 = bitcast i8* %slot_3613 to %hkl_hklc.ast.CodeUnits*
+  store %hkl_hklc.ast.CodeUnits %t_3611, %hkl_hklc.ast.CodeUnits* %t_3614
+  %t_3617 = bitcast i8* %live_3616 to i1*
+  store i1 true, i1* %t_3617
+  %t_3618 = call i64 @hkl_m_std.list.List__hklc.ast.Diag_len(i8* %slot_957)
+  %t_3621 = bitcast i8* %slot_3620 to i64*
+  store i64 %t_3618, i64* %t_3621
+  %t_3622 = bitcast i8* %slot_3620 to i64*
+  %t_3623 = load i64, i64* %t_3622
+  %t_3624 = icmp sgt i64 %t_3623, 0
+  br i1 %t_3624, label %then_3625, label %end_3627
+then_3625:
+  %t_3628 = bitcast i8* %live_944 to i1*
+  store i1 false, i1* %t_3628
+  %t_3629 = bitcast i8* %slot_941 to %hkl_std.list.List__hklc.load.SourceFile*
+  %t_3630 = load %hkl_std.list.List__hklc.load.SourceFile, %hkl_std.list.List__hklc.load.SourceFile* %t_3629
+  %t_3631 = call %hkl_std.list.List__hklc.ast.Item @hkl_m_std.list.List__hklc.ast.Item_new()
+  %t_3634 = bitcast i8* %slot_3633 to %hkl_std.list.List__hklc.ast.Item*
+  store %hkl_std.list.List__hklc.ast.Item %t_3631, %hkl_std.list.List__hklc.ast.Item* %t_3634
+  %t_3637 = bitcast i8* %live_3636 to i1*
+  store i1 true, i1* %t_3637
+  %t_3638 = bitcast i8* %slot_3633 to %hkl_std.list.List__hklc.ast.Item*
+  %t_3639 = load %hkl_std.list.List__hklc.ast.Item, %hkl_std.list.List__hklc.ast.Item* %t_3638
+  %t_3640 = bitcast i8* %live_3636 to i1*
+  store i1 false, i1* %t_3640
+  %t_3641 = call %hkl_hklc.ast.Module @hkl_f_hklc.ast.module_of(%hkl_std.list.List__hklc.ast.Item %t_3639)
+  %t_3644 = bitcast i8* %slot_3643 to %hkl_hklc.ast.Module*
+  store %hkl_hklc.ast.Module %t_3641, %hkl_hklc.ast.Module* %t_3644
+  %t_3647 = bitcast i8* %live_3646 to i1*
+  store i1 true, i1* %t_3647
+  %t_3648 = bitcast i8* %slot_3643 to %hkl_hklc.ast.Module*
+  %t_3649 = load %hkl_hklc.ast.Module, %hkl_hklc.ast.Module* %t_3648
+  %t_3650 = bitcast i8* %live_960 to i1*
+  store i1 false, i1* %t_3650
+  %t_3651 = bitcast i8* %slot_957 to %hkl_std.list.List__hklc.ast.Diag*
+  %t_3652 = load %hkl_std.list.List__hklc.ast.Diag, %hkl_std.list.List__hklc.ast.Diag* %t_3651
+  %t_3653 = bitcast i8* %live_3142 to i1*
+  store i1 false, i1* %t_3653
+  %t_3654 = bitcast i8* %slot_3139 to %hkl_hklc.load.Link*
+  %t_3655 = load %hkl_hklc.load.Link, %hkl_hklc.load.Link* %t_3654
+  %t_3656 = bitcast i8* %live_2508 to i1*
+  store i1 false, i1* %t_3656
+  %t_3657 = bitcast i8* %slot_2505 to %hkl_std.string.String*
+  %t_3658 = load %hkl_std.string.String, %hkl_std.string.String* %t_3657
+  %t_3659 = call %hkl_hklc.ast.CodeUnits @hkl_f_hklc.ast.no_units()
+  %t_3662 = bitcast i8* %slot_3661 to %hkl_hklc.ast.CodeUnits*
+  store %hkl_hklc.ast.CodeUnits %t_3659, %hkl_hklc.ast.CodeUnits* %t_3662
+  %t_3665 = bitcast i8* %live_3664 to i1*
+  store i1 true, i1* %t_3665
+  %t_3666 = bitcast i8* %slot_3661 to %hkl_hklc.ast.CodeUnits*
+  %t_3667 = load %hkl_hklc.ast.CodeUnits, %hkl_hklc.ast.CodeUnits* %t_3666
+  %t_3670 = bitcast i8* %slot_3669 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_3670
+  %t_3671 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_3669)
+  %t_3674 = bitcast i8* %slot_3673 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_3671, %hkl_std.string.String* %t_3674
+  %t_3677 = bitcast i8* %live_3676 to i1*
+  store i1 true, i1* %t_3677
+  %t_3678 = bitcast i8* %slot_3673 to %hkl_std.string.String*
+  %t_3679 = load %hkl_std.string.String, %hkl_std.string.String* %t_3678
+  %t_3682 = bitcast i8* %slot_3681 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_3682
+  %t_3683 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_3681)
+  %t_3686 = bitcast i8* %slot_3685 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_3683, %hkl_std.string.String* %t_3686
+  %t_3689 = bitcast i8* %live_3688 to i1*
+  store i1 true, i1* %t_3689
+  %t_3690 = bitcast i8* %slot_3685 to %hkl_std.string.String*
+  %t_3691 = load %hkl_std.string.String, %hkl_std.string.String* %t_3690
+  %t_3692 = call %hkl_std.list.List__std.string.String @hkl_m_std.list.List__std.string.String_new()
+  %t_3695 = bitcast i8* %slot_3694 to %hkl_std.list.List__std.string.String*
+  store %hkl_std.list.List__std.string.String %t_3692, %hkl_std.list.List__std.string.String* %t_3695
+  %t_3698 = bitcast i8* %live_3697 to i1*
+  store i1 true, i1* %t_3698
+  %t_3699 = bitcast i8* %slot_3694 to %hkl_std.list.List__std.string.String*
+  %t_3700 = load %hkl_std.list.List__std.string.String, %hkl_std.list.List__std.string.String* %t_3699
+  %t_3701 = bitcast i8* %live_3646 to i1*
+  store i1 false, i1* %t_3701
+  %t_3702 = bitcast i8* %live_3664 to i1*
+  store i1 false, i1* %t_3702
+  %t_3703 = bitcast i8* %live_3676 to i1*
+  store i1 false, i1* %t_3703
+  %t_3704 = bitcast i8* %live_3688 to i1*
   store i1 false, i1* %t_3704
-  br label %end_3703
-end_3703:
-  %t_3705 = bitcast i8* %live_932 to i1*
-  %t_3706 = load i1, i1* %t_3705
-  br i1 %t_3706, label %then_3707, label %end_3708
-then_3707:
-  call void @hkl_drop_std.map.Map__std.string.String__int64(i8* %slot_929)
-  %t_3709 = bitcast i8* %live_932 to i1*
-  store i1 false, i1* %t_3709
-  br label %end_3708
-end_3708:
-  %t_3710 = bitcast i8* %live_891 to i1*
-  %t_3711 = load i1, i1* %t_3710
-  br i1 %t_3711, label %then_3712, label %end_3713
-then_3712:
-  call void @hkl_drop_std.list.List__hklc.load.Package(i8* %slot_888)
-  %t_3714 = bitcast i8* %live_891 to i1*
-  store i1 false, i1* %t_3714
-  br label %end_3713
-end_3713:
-  %t_3715 = bitcast i8* %live_882 to i1*
+  %t_3705 = bitcast i8* %live_3697 to i1*
+  store i1 false, i1* %t_3705
+  %t_3706 = insertvalue %hkl_hklc.load.Loaded zeroinitializer, %hkl_std.list.List__hklc.load.SourceFile %t_3630, 0
+  %t_3707 = insertvalue %hkl_hklc.load.Loaded %t_3706, %hkl_hklc.ast.Module %t_3649, 1
+  %t_3708 = insertvalue %hkl_hklc.load.Loaded %t_3707, %hkl_std.list.List__hklc.ast.Diag %t_3652, 2
+  %t_3709 = insertvalue %hkl_hklc.load.Loaded %t_3708, %hkl_hklc.load.Link %t_3655, 3
+  %t_3710 = insertvalue %hkl_hklc.load.Loaded %t_3709, %hkl_std.string.String %t_3658, 4
+  %t_3711 = insertvalue %hkl_hklc.load.Loaded %t_3710, %hkl_hklc.ast.CodeUnits %t_3667, 5
+  %t_3712 = insertvalue %hkl_hklc.load.Loaded %t_3711, %hkl_std.string.String %t_3679, 6
+  %t_3713 = insertvalue %hkl_hklc.load.Loaded %t_3712, %hkl_std.string.String %t_3691, 7
+  %t_3714 = insertvalue %hkl_hklc.load.Loaded %t_3713, %hkl_std.list.List__std.string.String %t_3700, 8
+  %t_3715 = bitcast i8* %live_3697 to i1*
   %t_3716 = load i1, i1* %t_3715
   br i1 %t_3716, label %then_3717, label %end_3718
 then_3717:
-  call void @hkl_drop_std.list.List__hklc.load.Package(i8* %slot_879)
-  %t_3719 = bitcast i8* %live_882 to i1*
+  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_3694)
+  %t_3719 = bitcast i8* %live_3697 to i1*
   store i1 false, i1* %t_3719
   br label %end_3718
 end_3718:
-  %t_3720 = bitcast i8* %live_875 to i1*
+  %t_3720 = bitcast i8* %live_3688 to i1*
   %t_3721 = load i1, i1* %t_3720
   br i1 %t_3721, label %then_3722, label %end_3723
 then_3722:
-  call void @hkl_drop_std.list.List__hklc.ast.Diag(i8* %slot_872)
-  %t_3724 = bitcast i8* %live_875 to i1*
+  call void @hkl_drop_std.string.String(i8* %slot_3685)
+  %t_3724 = bitcast i8* %live_3688 to i1*
   store i1 false, i1* %t_3724
   br label %end_3723
 end_3723:
-  %t_3725 = bitcast i8* %live_866 to i1*
+  %t_3725 = bitcast i8* %live_3676 to i1*
   %t_3726 = load i1, i1* %t_3725
   br i1 %t_3726, label %then_3727, label %end_3728
 then_3727:
-  call void @hkl_drop_std.list.List__hklc.ast.Diag(i8* %slot_863)
-  %t_3729 = bitcast i8* %live_866 to i1*
+  call void @hkl_drop_std.string.String(i8* %slot_3673)
+  %t_3729 = bitcast i8* %live_3676 to i1*
   store i1 false, i1* %t_3729
   br label %end_3728
 end_3728:
-  %t_3730 = bitcast i8* %live_859 to i1*
+  %t_3730 = bitcast i8* %live_3664 to i1*
   %t_3731 = load i1, i1* %t_3730
   br i1 %t_3731, label %then_3732, label %end_3733
 then_3732:
-  call void @hkl_drop_std.list.List__hklc.load.SourceFile(i8* %slot_856)
-  %t_3734 = bitcast i8* %live_859 to i1*
+  call void @hkl_drop_hklc.ast.CodeUnits(i8* %slot_3661)
+  %t_3734 = bitcast i8* %live_3664 to i1*
   store i1 false, i1* %t_3734
   br label %end_3733
 end_3733:
-  %t_3735 = bitcast i8* %live_850 to i1*
+  %t_3735 = bitcast i8* %live_3646 to i1*
   %t_3736 = load i1, i1* %t_3735
   br i1 %t_3736, label %then_3737, label %end_3738
 then_3737:
-  call void @hkl_drop_std.list.List__hklc.load.SourceFile(i8* %slot_847)
-  %t_3739 = bitcast i8* %live_850 to i1*
+  call void @hkl_drop_hklc.ast.Module(i8* %slot_3643)
+  %t_3739 = bitcast i8* %live_3646 to i1*
   store i1 false, i1* %t_3739
   br label %end_3738
 end_3738:
-  %t_3740 = bitcast i8* %live_497 to i1*
+  %t_3740 = bitcast i8* %live_3636 to i1*
   %t_3741 = load i1, i1* %t_3740
   br i1 %t_3741, label %then_3742, label %end_3743
 then_3742:
-  call void @hkl_drop_hklc.packages.PackageGraph(i8* %slot_494)
-  %t_3744 = bitcast i8* %live_497 to i1*
+  call void @hkl_drop_std.list.List__hklc.ast.Item(i8* %slot_3633)
+  %t_3744 = bitcast i8* %live_3636 to i1*
   store i1 false, i1* %t_3744
   br label %end_3743
 end_3743:
-  %t_3745 = bitcast i8* %live_488 to i1*
+  %t_3745 = bitcast i8* %live_3616 to i1*
   %t_3746 = load i1, i1* %t_3745
   br i1 %t_3746, label %then_3747, label %end_3748
 then_3747:
-  call void @hkl_drop_hklc.packages.PackageGraph(i8* %slot_485)
-  %t_3749 = bitcast i8* %live_488 to i1*
+  call void @hkl_drop_hklc.ast.CodeUnits(i8* %slot_3613)
+  %t_3749 = bitcast i8* %live_3616 to i1*
   store i1 false, i1* %t_3749
   br label %end_3748
 end_3748:
-  %t_3750 = bitcast i8* %live_481 to i1*
+  %t_3750 = bitcast i8* %live_3607 to i1*
   %t_3751 = load i1, i1* %t_3750
   br i1 %t_3751, label %then_3752, label %end_3753
 then_3752:
-  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_478)
-  %t_3754 = bitcast i8* %live_481 to i1*
+  call void @hkl_drop_hklc.ast.CodeUnits(i8* %slot_3604)
+  %t_3754 = bitcast i8* %live_3607 to i1*
   store i1 false, i1* %t_3754
   br label %end_3753
 end_3753:
-  %t_3755 = bitcast i8* %live_469 to i1*
+  %t_3755 = bitcast i8* %live_3501 to i1*
   %t_3756 = load i1, i1* %t_3755
   br i1 %t_3756, label %then_3757, label %end_3758
 then_3757:
-  call void @hkl_drop_std.string.String(i8* %slot_466)
-  %t_3759 = bitcast i8* %live_469 to i1*
+  call void @hkl_drop_std.list.List__hklc.token.Span(i8* %slot_3498)
+  %t_3759 = bitcast i8* %live_3501 to i1*
   store i1 false, i1* %t_3759
   br label %end_3758
 end_3758:
-  %t_3760 = bitcast i8* %live_460 to i1*
+  %t_3760 = bitcast i8* %live_3492 to i1*
   %t_3761 = load i1, i1* %t_3760
   br i1 %t_3761, label %then_3762, label %end_3763
 then_3762:
-  call void @hkl_drop_std.string.String(i8* %slot_457)
-  %t_3764 = bitcast i8* %live_460 to i1*
+  call void @hkl_drop_std.list.List__hklc.token.Span(i8* %slot_3489)
+  %t_3764 = bitcast i8* %live_3492 to i1*
   store i1 false, i1* %t_3764
   br label %end_3763
 end_3763:
-  %t_3765 = bitcast i8* %live_378 to i1*
+  %t_3765 = bitcast i8* %live_3485 to i1*
   %t_3766 = load i1, i1* %t_3765
   br i1 %t_3766, label %then_3767, label %end_3768
 then_3767:
-  call void @hkl_drop_std.string.String(i8* %slot_375)
-  %t_3769 = bitcast i8* %live_378 to i1*
+  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_3482)
+  %t_3769 = bitcast i8* %live_3485 to i1*
   store i1 false, i1* %t_3769
   br label %end_3768
 end_3768:
-  %t_3770 = bitcast i8* %live_369 to i1*
+  %t_3770 = bitcast i8* %live_3476 to i1*
   %t_3771 = load i1, i1* %t_3770
   br i1 %t_3771, label %then_3772, label %end_3773
 then_3772:
-  call void @hkl_drop_std.string.String(i8* %slot_366)
-  %t_3774 = bitcast i8* %live_369 to i1*
+  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_3473)
+  %t_3774 = bitcast i8* %live_3476 to i1*
   store i1 false, i1* %t_3774
   br label %end_3773
 end_3773:
-  %t_3775 = bitcast i8* %live_25 to i1*
+  %t_3775 = bitcast i8* %live_3469 to i1*
   %t_3776 = load i1, i1* %t_3775
   br i1 %t_3776, label %then_3777, label %end_3778
 then_3777:
-  call void @hkl_drop_std.string.String(i8* %slot_22)
-  %t_3779 = bitcast i8* %live_25 to i1*
+  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_3466)
+  %t_3779 = bitcast i8* %live_3469 to i1*
   store i1 false, i1* %t_3779
   br label %end_3778
 end_3778:
-  %t_3780 = bitcast i8* %live_16 to i1*
+  %t_3780 = bitcast i8* %live_3460 to i1*
   %t_3781 = load i1, i1* %t_3780
   br i1 %t_3781, label %then_3782, label %end_3783
 then_3782:
-  call void @hkl_drop_std.string.String(i8* %slot_13)
-  %t_3784 = bitcast i8* %live_16 to i1*
+  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_3457)
+  %t_3784 = bitcast i8* %live_3460 to i1*
   store i1 false, i1* %t_3784
   br label %end_3783
 end_3783:
-  ret %hkl_hklc.load.Loaded %t_3529
-dead_3786:
-  %t_3785 = bitcast i8* %live_3512 to i1*
-  %t_3787 = load i1, i1* %t_3785
-  br i1 %t_3787, label %then_3788, label %end_3789
-then_3788:
-  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_3509)
-  %t_3790 = bitcast i8* %live_3512 to i1*
-  store i1 false, i1* %t_3790
-  br label %end_3789
-end_3789:
-  %t_3791 = bitcast i8* %live_3503 to i1*
-  %t_3792 = load i1, i1* %t_3791
-  br i1 %t_3792, label %then_3793, label %end_3794
-then_3793:
-  call void @hkl_drop_std.string.String(i8* %slot_3500)
-  %t_3795 = bitcast i8* %live_3503 to i1*
-  store i1 false, i1* %t_3795
-  br label %end_3794
-end_3794:
-  %t_3796 = bitcast i8* %live_3491 to i1*
-  %t_3797 = load i1, i1* %t_3796
-  br i1 %t_3797, label %then_3798, label %end_3799
-then_3798:
-  call void @hkl_drop_std.string.String(i8* %slot_3488)
-  %t_3800 = bitcast i8* %live_3491 to i1*
-  store i1 false, i1* %t_3800
-  br label %end_3799
-end_3799:
-  %t_3801 = bitcast i8* %live_3479 to i1*
-  %t_3802 = load i1, i1* %t_3801
-  br i1 %t_3802, label %then_3803, label %end_3804
-then_3803:
-  call void @hkl_drop_hklc.ast.CodeUnits(i8* %slot_3476)
-  %t_3805 = bitcast i8* %live_3479 to i1*
-  store i1 false, i1* %t_3805
-  br label %end_3804
-end_3804:
-  %t_3806 = bitcast i8* %live_3461 to i1*
-  %t_3807 = load i1, i1* %t_3806
-  br i1 %t_3807, label %then_3808, label %end_3809
-then_3808:
-  call void @hkl_drop_hklc.ast.Module(i8* %slot_3458)
-  %t_3810 = bitcast i8* %live_3461 to i1*
-  store i1 false, i1* %t_3810
-  br label %end_3809
-end_3809:
-  %t_3811 = bitcast i8* %live_3451 to i1*
-  %t_3812 = load i1, i1* %t_3811
-  br i1 %t_3812, label %then_3813, label %end_3814
-then_3813:
-  call void @hkl_drop_std.list.List__hklc.ast.Item(i8* %slot_3448)
-  %t_3815 = bitcast i8* %live_3451 to i1*
-  store i1 false, i1* %t_3815
-  br label %end_3814
-end_3814:
-  br label %end_3442
-end_3442:
-  %t_3816 = call %hkl_std.list.List__hklc.ast.Item @hkl_m_std.list.List__hklc.ast.Item_new()
-  %t_3819 = bitcast i8* %slot_3818 to %hkl_std.list.List__hklc.ast.Item*
-  store %hkl_std.list.List__hklc.ast.Item %t_3816, %hkl_std.list.List__hklc.ast.Item* %t_3819
-  %t_3822 = bitcast i8* %live_3821 to i1*
-  store i1 true, i1* %t_3822
-  %t_3823 = bitcast i8* %live_3821 to i1*
-  store i1 false, i1* %t_3823
-  %t_3824 = bitcast i8* %slot_3818 to %hkl_std.list.List__hklc.ast.Item*
-  %t_3825 = load %hkl_std.list.List__hklc.ast.Item, %hkl_std.list.List__hklc.ast.Item* %t_3824
-  %t_3828 = bitcast i8* %slot_3827 to %hkl_std.list.List__hklc.ast.Item*
-  store %hkl_std.list.List__hklc.ast.Item %t_3825, %hkl_std.list.List__hklc.ast.Item* %t_3828
-  %t_3831 = bitcast i8* %live_3830 to i1*
-  store i1 true, i1* %t_3831
-  %t_3832 = call %hkl_std.list.List__int64 @hkl_m_std.list.List__int64_new()
-  %t_3835 = bitcast i8* %slot_3834 to %hkl_std.list.List__int64*
-  store %hkl_std.list.List__int64 %t_3832, %hkl_std.list.List__int64* %t_3835
-  %t_3838 = bitcast i8* %live_3837 to i1*
-  store i1 true, i1* %t_3838
-  %t_3839 = bitcast i8* %live_3837 to i1*
+  %t_3785 = bitcast i8* %live_3435 to i1*
+  %t_3786 = load i1, i1* %t_3785
+  br i1 %t_3786, label %then_3787, label %end_3788
+then_3787:
+  call void @hkl_drop_std.string.String(i8* %slot_3432)
+  %t_3789 = bitcast i8* %live_3435 to i1*
+  store i1 false, i1* %t_3789
+  br label %end_3788
+end_3788:
+  %t_3790 = bitcast i8* %live_3426 to i1*
+  %t_3791 = load i1, i1* %t_3790
+  br i1 %t_3791, label %then_3792, label %end_3793
+then_3792:
+  call void @hkl_drop_std.string.String(i8* %slot_3423)
+  %t_3794 = bitcast i8* %live_3426 to i1*
+  store i1 false, i1* %t_3794
+  br label %end_3793
+end_3793:
+  %t_3795 = bitcast i8* %live_3142 to i1*
+  %t_3796 = load i1, i1* %t_3795
+  br i1 %t_3796, label %then_3797, label %end_3798
+then_3797:
+  call void @hkl_drop_hklc.load.Link(i8* %slot_3139)
+  %t_3799 = bitcast i8* %live_3142 to i1*
+  store i1 false, i1* %t_3799
+  br label %end_3798
+end_3798:
+  %t_3800 = bitcast i8* %live_3133 to i1*
+  %t_3801 = load i1, i1* %t_3800
+  br i1 %t_3801, label %then_3802, label %end_3803
+then_3802:
+  call void @hkl_drop_hklc.load.Link(i8* %slot_3130)
+  %t_3804 = bitcast i8* %live_3133 to i1*
+  store i1 false, i1* %t_3804
+  br label %end_3803
+end_3803:
+  %t_3805 = bitcast i8* %live_2591 to i1*
+  %t_3806 = load i1, i1* %t_3805
+  br i1 %t_3806, label %then_3807, label %end_3808
+then_3807:
+  call void @hkl_drop_std.string.String(i8* %slot_2588)
+  %t_3809 = bitcast i8* %live_2591 to i1*
+  store i1 false, i1* %t_3809
+  br label %end_3808
+end_3808:
+  %t_3810 = bitcast i8* %live_2582 to i1*
+  %t_3811 = load i1, i1* %t_3810
+  br i1 %t_3811, label %then_3812, label %end_3813
+then_3812:
+  call void @hkl_drop_std.string.String(i8* %slot_2579)
+  %t_3814 = bitcast i8* %live_2582 to i1*
+  store i1 false, i1* %t_3814
+  br label %end_3813
+end_3813:
+  %t_3815 = bitcast i8* %live_2536 to i1*
+  %t_3816 = load i1, i1* %t_3815
+  br i1 %t_3816, label %then_3817, label %end_3818
+then_3817:
+  call void @hkl_drop_std.string.String(i8* %slot_2533)
+  %t_3819 = bitcast i8* %live_2536 to i1*
+  store i1 false, i1* %t_3819
+  br label %end_3818
+end_3818:
+  %t_3820 = bitcast i8* %live_2527 to i1*
+  %t_3821 = load i1, i1* %t_3820
+  br i1 %t_3821, label %then_3822, label %end_3823
+then_3822:
+  call void @hkl_drop_std.string.String(i8* %slot_2524)
+  %t_3824 = bitcast i8* %live_2527 to i1*
+  store i1 false, i1* %t_3824
+  br label %end_3823
+end_3823:
+  %t_3825 = bitcast i8* %live_2508 to i1*
+  %t_3826 = load i1, i1* %t_3825
+  br i1 %t_3826, label %then_3827, label %end_3828
+then_3827:
+  call void @hkl_drop_std.string.String(i8* %slot_2505)
+  %t_3829 = bitcast i8* %live_2508 to i1*
+  store i1 false, i1* %t_3829
+  br label %end_3828
+end_3828:
+  %t_3830 = bitcast i8* %live_2499 to i1*
+  %t_3831 = load i1, i1* %t_3830
+  br i1 %t_3831, label %then_3832, label %end_3833
+then_3832:
+  call void @hkl_drop_std.string.String(i8* %slot_2496)
+  %t_3834 = bitcast i8* %live_2499 to i1*
+  store i1 false, i1* %t_3834
+  br label %end_3833
+end_3833:
+  %t_3835 = bitcast i8* %live_1264 to i1*
+  %t_3836 = load i1, i1* %t_3835
+  br i1 %t_3836, label %then_3837, label %end_3838
+then_3837:
+  call void @hkl_drop_std.list.List__hklc.load.Pending(i8* %slot_1261)
+  %t_3839 = bitcast i8* %live_1264 to i1*
   store i1 false, i1* %t_3839
-  %t_3840 = bitcast i8* %slot_3834 to %hkl_std.list.List__int64*
-  %t_3841 = load %hkl_std.list.List__int64, %hkl_std.list.List__int64* %t_3840
-  %t_3844 = bitcast i8* %slot_3843 to %hkl_std.list.List__int64*
-  store %hkl_std.list.List__int64 %t_3841, %hkl_std.list.List__int64* %t_3844
-  %t_3847 = bitcast i8* %live_3846 to i1*
-  store i1 true, i1* %t_3847
-  %t_3848 = call %hkl_std.list.List__std.list.List__hklc.ast.FileImport @hkl_m_std.list.List__std.list.List__hklc.ast.FileImport_new()
-  %t_3851 = bitcast i8* %slot_3850 to %hkl_std.list.List__std.list.List__hklc.ast.FileImport*
-  store %hkl_std.list.List__std.list.List__hklc.ast.FileImport %t_3848, %hkl_std.list.List__std.list.List__hklc.ast.FileImport* %t_3851
-  %t_3854 = bitcast i8* %live_3853 to i1*
-  store i1 true, i1* %t_3854
-  %t_3855 = bitcast i8* %live_3853 to i1*
-  store i1 false, i1* %t_3855
-  %t_3856 = bitcast i8* %slot_3850 to %hkl_std.list.List__std.list.List__hklc.ast.FileImport*
-  %t_3857 = load %hkl_std.list.List__std.list.List__hklc.ast.FileImport, %hkl_std.list.List__std.list.List__hklc.ast.FileImport* %t_3856
-  %t_3860 = bitcast i8* %slot_3859 to %hkl_std.list.List__std.list.List__hklc.ast.FileImport*
-  store %hkl_std.list.List__std.list.List__hklc.ast.FileImport %t_3857, %hkl_std.list.List__std.list.List__hklc.ast.FileImport* %t_3860
-  %t_3863 = bitcast i8* %live_3862 to i1*
-  store i1 true, i1* %t_3863
-  %t_3864 = call %hkl_std.list.List__int64 @hkl_m_std.list.List__int64_new()
-  %t_3867 = bitcast i8* %slot_3866 to %hkl_std.list.List__int64*
-  store %hkl_std.list.List__int64 %t_3864, %hkl_std.list.List__int64* %t_3867
-  %t_3870 = bitcast i8* %live_3869 to i1*
-  store i1 true, i1* %t_3870
-  %t_3871 = bitcast i8* %live_3869 to i1*
-  store i1 false, i1* %t_3871
-  %t_3872 = bitcast i8* %slot_3866 to %hkl_std.list.List__int64*
-  %t_3873 = load %hkl_std.list.List__int64, %hkl_std.list.List__int64* %t_3872
-  %t_3876 = bitcast i8* %slot_3875 to %hkl_std.list.List__int64*
-  store %hkl_std.list.List__int64 %t_3873, %hkl_std.list.List__int64* %t_3876
-  %t_3879 = bitcast i8* %live_3878 to i1*
-  store i1 true, i1* %t_3879
-  %t_3880 = call i64 @hkl_m_std.list.List__hklc.link.LinkFile_len(i8* %slot_954)
-  %t_3883 = bitcast i8* %slot_3882 to i64*
-  store i64 %t_3880, i64* %t_3883
-  %t_3884 = bitcast i8* %slot_3882 to i64*
-  %t_3885 = load i64, i64* %t_3884
-  %t_3888 = bitcast i8* %slot_3887 to i64*
-  store i64 0, i64* %t_3888
-  br label %for_3889
-for_3889:
-  %t_3893 = bitcast i8* %slot_3887 to i64*
-  %t_3894 = load i64, i64* %t_3893
-  %t_3895 = icmp slt i64 %t_3894, %t_3885
-  br i1 %t_3895, label %body_3890, label %end_3892
-body_3890:
-  %t_3896 = bitcast i8* %slot_3887 to i64*
-  %t_3897 = load i64, i64* %t_3896
-  %t_3898 = call i8* @hkl_m_std.list.List__hklc.load.SourceFile_at(i8* %slot_856, i64 %t_3897)
-  %t_3899 = bitcast i8* %t_3898 to %hkl_hklc.load.SourceFile*
-  %t_3900 = getelementptr %hkl_hklc.load.SourceFile, %hkl_hklc.load.SourceFile* %t_3899, i32 0, i32 1
-  %t_3901 = bitcast i64* %t_3900 to i8*
-  %t_3902 = bitcast i8* %t_3901 to i64*
-  %t_3903 = load i64, i64* %t_3902
-  call void @hkl_m_std.list.List__int64_push(i8* %slot_3843, i64 %t_3903)
-  %t_3904 = bitcast i8* %slot_3887 to i64*
-  %t_3905 = load i64, i64* %t_3904
-  %t_3906 = call i8* @hkl_m_std.list.List__hklc.link.LinkFile_at(i8* %slot_954, i64 %t_3905)
-  %t_3907 = bitcast i8* %t_3906 to %hkl_hklc.link.LinkFile*
-  %t_3908 = getelementptr %hkl_hklc.link.LinkFile, %hkl_hklc.link.LinkFile* %t_3907, i32 0, i32 2
-  %t_3909 = bitcast i64* %t_3908 to i8*
-  %t_3910 = bitcast i8* %t_3909 to i64*
-  %t_3911 = load i64, i64* %t_3910
-  call void @hkl_m_std.list.List__int64_push(i8* %slot_3875, i64 %t_3911)
-  %t_3912 = call %hkl_std.list.List__hklc.ast.FileImport @hkl_m_std.list.List__hklc.ast.FileImport_new()
-  %t_3915 = bitcast i8* %slot_3914 to %hkl_std.list.List__hklc.ast.FileImport*
-  store %hkl_std.list.List__hklc.ast.FileImport %t_3912, %hkl_std.list.List__hklc.ast.FileImport* %t_3915
-  %t_3918 = bitcast i8* %live_3917 to i1*
-  store i1 true, i1* %t_3918
-  %t_3919 = bitcast i8* %live_3917 to i1*
+  br label %end_3838
+end_3838:
+  %t_3840 = bitcast i8* %live_1255 to i1*
+  %t_3841 = load i1, i1* %t_3840
+  br i1 %t_3841, label %then_3842, label %end_3843
+then_3842:
+  call void @hkl_drop_std.list.List__hklc.load.Pending(i8* %slot_1252)
+  %t_3844 = bitcast i8* %live_1255 to i1*
+  store i1 false, i1* %t_3844
+  br label %end_3843
+end_3843:
+  %t_3845 = bitcast i8* %live_1109 to i1*
+  %t_3846 = load i1, i1* %t_3845
+  br i1 %t_3846, label %then_3847, label %end_3848
+then_3847:
+  call void @hkl_drop_std.string.String(i8* %slot_1106)
+  %t_3849 = bitcast i8* %live_1109 to i1*
+  store i1 false, i1* %t_3849
+  br label %end_3848
+end_3848:
+  %t_3850 = bitcast i8* %live_1100 to i1*
+  %t_3851 = load i1, i1* %t_3850
+  br i1 %t_3851, label %then_3852, label %end_3853
+then_3852:
+  call void @hkl_drop_std.string.String(i8* %slot_1097)
+  %t_3854 = bitcast i8* %live_1100 to i1*
+  store i1 false, i1* %t_3854
+  br label %end_3853
+end_3853:
+  %t_3855 = bitcast i8* %live_1090 to i1*
+  %t_3856 = load i1, i1* %t_3855
+  br i1 %t_3856, label %then_3857, label %end_3858
+then_3857:
+  call void @hkl_drop_std.list.List__hklc.load.Pending(i8* %slot_1087)
+  %t_3859 = bitcast i8* %live_1090 to i1*
+  store i1 false, i1* %t_3859
+  br label %end_3858
+end_3858:
+  %t_3860 = bitcast i8* %live_1081 to i1*
+  %t_3861 = load i1, i1* %t_3860
+  br i1 %t_3861, label %then_3862, label %end_3863
+then_3862:
+  call void @hkl_drop_std.list.List__hklc.load.Pending(i8* %slot_1078)
+  %t_3864 = bitcast i8* %live_1081 to i1*
+  store i1 false, i1* %t_3864
+  br label %end_3863
+end_3863:
+  %t_3865 = bitcast i8* %live_1074 to i1*
+  %t_3866 = load i1, i1* %t_3865
+  br i1 %t_3866, label %then_3867, label %end_3868
+then_3867:
+  call void @hkl_drop_std.list.List__std.list.List__hklc.load.Wanted(i8* %slot_1071)
+  %t_3869 = bitcast i8* %live_1074 to i1*
+  store i1 false, i1* %t_3869
+  br label %end_3868
+end_3868:
+  %t_3870 = bitcast i8* %live_1065 to i1*
+  %t_3871 = load i1, i1* %t_3870
+  br i1 %t_3871, label %then_3872, label %end_3873
+then_3872:
+  call void @hkl_drop_std.list.List__std.list.List__hklc.load.Wanted(i8* %slot_1062)
+  %t_3874 = bitcast i8* %live_1065 to i1*
+  store i1 false, i1* %t_3874
+  br label %end_3873
+end_3873:
+  %t_3875 = bitcast i8* %live_1058 to i1*
+  %t_3876 = load i1, i1* %t_3875
+  br i1 %t_3876, label %then_3877, label %end_3878
+then_3877:
+  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_1055)
+  %t_3879 = bitcast i8* %live_1058 to i1*
+  store i1 false, i1* %t_3879
+  br label %end_3878
+end_3878:
+  %t_3880 = bitcast i8* %live_1049 to i1*
+  %t_3881 = load i1, i1* %t_3880
+  br i1 %t_3881, label %then_3882, label %end_3883
+then_3882:
+  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_1046)
+  %t_3884 = bitcast i8* %live_1049 to i1*
+  store i1 false, i1* %t_3884
+  br label %end_3883
+end_3883:
+  %t_3885 = bitcast i8* %live_1042 to i1*
+  %t_3886 = load i1, i1* %t_3885
+  br i1 %t_3886, label %then_3887, label %end_3888
+then_3887:
+  call void @hkl_drop_std.list.List__hklc.link.LinkFile(i8* %slot_1039)
+  %t_3889 = bitcast i8* %live_1042 to i1*
+  store i1 false, i1* %t_3889
+  br label %end_3888
+end_3888:
+  %t_3890 = bitcast i8* %live_1033 to i1*
+  %t_3891 = load i1, i1* %t_3890
+  br i1 %t_3891, label %then_3892, label %end_3893
+then_3892:
+  call void @hkl_drop_std.list.List__hklc.link.LinkFile(i8* %slot_1030)
+  %t_3894 = bitcast i8* %live_1033 to i1*
+  store i1 false, i1* %t_3894
+  br label %end_3893
+end_3893:
+  %t_3895 = bitcast i8* %live_1026 to i1*
+  %t_3896 = load i1, i1* %t_3895
+  br i1 %t_3896, label %then_3897, label %end_3898
+then_3897:
+  call void @hkl_drop_std.map.Map__std.string.String__int64(i8* %slot_1023)
+  %t_3899 = bitcast i8* %live_1026 to i1*
+  store i1 false, i1* %t_3899
+  br label %end_3898
+end_3898:
+  %t_3900 = bitcast i8* %live_1017 to i1*
+  %t_3901 = load i1, i1* %t_3900
+  br i1 %t_3901, label %then_3902, label %end_3903
+then_3902:
+  call void @hkl_drop_std.map.Map__std.string.String__int64(i8* %slot_1014)
+  %t_3904 = bitcast i8* %live_1017 to i1*
+  store i1 false, i1* %t_3904
+  br label %end_3903
+end_3903:
+  %t_3905 = bitcast i8* %live_976 to i1*
+  %t_3906 = load i1, i1* %t_3905
+  br i1 %t_3906, label %then_3907, label %end_3908
+then_3907:
+  call void @hkl_drop_std.list.List__hklc.load.Package(i8* %slot_973)
+  %t_3909 = bitcast i8* %live_976 to i1*
+  store i1 false, i1* %t_3909
+  br label %end_3908
+end_3908:
+  %t_3910 = bitcast i8* %live_967 to i1*
+  %t_3911 = load i1, i1* %t_3910
+  br i1 %t_3911, label %then_3912, label %end_3913
+then_3912:
+  call void @hkl_drop_std.list.List__hklc.load.Package(i8* %slot_964)
+  %t_3914 = bitcast i8* %live_967 to i1*
+  store i1 false, i1* %t_3914
+  br label %end_3913
+end_3913:
+  %t_3915 = bitcast i8* %live_960 to i1*
+  %t_3916 = load i1, i1* %t_3915
+  br i1 %t_3916, label %then_3917, label %end_3918
+then_3917:
+  call void @hkl_drop_std.list.List__hklc.ast.Diag(i8* %slot_957)
+  %t_3919 = bitcast i8* %live_960 to i1*
   store i1 false, i1* %t_3919
-  %t_3920 = bitcast i8* %slot_3914 to %hkl_std.list.List__hklc.ast.FileImport*
-  %t_3921 = load %hkl_std.list.List__hklc.ast.FileImport, %hkl_std.list.List__hklc.ast.FileImport* %t_3920
-  %t_3924 = bitcast i8* %slot_3923 to %hkl_std.list.List__hklc.ast.FileImport*
-  store %hkl_std.list.List__hklc.ast.FileImport %t_3921, %hkl_std.list.List__hklc.ast.FileImport* %t_3924
-  %t_3927 = bitcast i8* %live_3926 to i1*
-  store i1 true, i1* %t_3927
-  %t_3928 = bitcast i8* %slot_3887 to i64*
-  %t_3929 = load i64, i64* %t_3928
-  %t_3930 = call i8* @hkl_m_std.list.List__hklc.link.LinkFile_at(i8* %slot_954, i64 %t_3929)
-  %t_3931 = bitcast i8* %t_3930 to %hkl_hklc.link.LinkFile*
-  %t_3932 = getelementptr %hkl_hklc.link.LinkFile, %hkl_hklc.link.LinkFile* %t_3931, i32 0, i32 1
-  %t_3933 = bitcast %hkl_std.list.List__hklc.link.LinkImport* %t_3932 to i8*
-  %t_3934 = call i64 @hkl_m_std.list.List__hklc.link.LinkImport_len(i8* %t_3933)
-  %t_3937 = bitcast i8* %slot_3936 to i64*
-  store i64 %t_3934, i64* %t_3937
-  %t_3938 = bitcast i8* %slot_3936 to i64*
-  %t_3939 = load i64, i64* %t_3938
-  %t_3942 = bitcast i8* %slot_3941 to i64*
-  store i64 0, i64* %t_3942
-  br label %for_3943
-for_3943:
-  %t_3947 = bitcast i8* %slot_3941 to i64*
-  %t_3948 = load i64, i64* %t_3947
-  %t_3949 = icmp slt i64 %t_3948, %t_3939
-  br i1 %t_3949, label %body_3944, label %end_3946
-body_3944:
-  %t_3950 = bitcast i8* %slot_3887 to i64*
-  %t_3951 = load i64, i64* %t_3950
-  %t_3952 = call i8* @hkl_m_std.list.List__hklc.link.LinkFile_at(i8* %slot_954, i64 %t_3951)
-  %t_3953 = bitcast i8* %t_3952 to %hkl_hklc.link.LinkFile*
-  %t_3954 = getelementptr %hkl_hklc.link.LinkFile, %hkl_hklc.link.LinkFile* %t_3953, i32 0, i32 1
-  %t_3955 = bitcast %hkl_std.list.List__hklc.link.LinkImport* %t_3954 to i8*
-  %t_3956 = bitcast i8* %slot_3941 to i64*
-  %t_3957 = load i64, i64* %t_3956
-  %t_3958 = call i8* @hkl_m_std.list.List__hklc.link.LinkImport_at(i8* %t_3955, i64 %t_3957)
-  %t_3959 = bitcast i8* %t_3958 to %hkl_hklc.link.LinkImport*
-  %t_3960 = getelementptr %hkl_hklc.link.LinkImport, %hkl_hklc.link.LinkImport* %t_3959, i32 0, i32 1
-  %t_3961 = bitcast i64* %t_3960 to i8*
-  %t_3962 = bitcast i8* %t_3961 to i64*
-  %t_3963 = load i64, i64* %t_3962
-  %t_3964 = bitcast i8* %slot_3887 to i64*
-  %t_3965 = load i64, i64* %t_3964
-  %t_3966 = call i8* @hkl_m_std.list.List__hklc.link.LinkFile_at(i8* %slot_954, i64 %t_3965)
-  %t_3967 = bitcast i8* %t_3966 to %hkl_hklc.link.LinkFile*
-  %t_3968 = getelementptr %hkl_hklc.link.LinkFile, %hkl_hklc.link.LinkFile* %t_3967, i32 0, i32 1
-  %t_3969 = bitcast %hkl_std.list.List__hklc.link.LinkImport* %t_3968 to i8*
-  %t_3970 = bitcast i8* %slot_3941 to i64*
-  %t_3971 = load i64, i64* %t_3970
-  %t_3972 = call i8* @hkl_m_std.list.List__hklc.link.LinkImport_at(i8* %t_3969, i64 %t_3971)
-  %t_3973 = bitcast i8* %t_3972 to %hkl_hklc.link.LinkImport*
-  %t_3974 = getelementptr %hkl_hklc.link.LinkImport, %hkl_hklc.link.LinkImport* %t_3973, i32 0, i32 2
-  %t_3975 = bitcast { i1, %hkl_std.list.List__std.string.String }* %t_3974 to i8*
-  %t_3976 = call { i1, %hkl_std.list.List__std.string.String } @hkl_f_hklc.load.copy_listed(i8* %t_3975)
-  %t_3979 = bitcast i8* %slot_3978 to { i1, %hkl_std.list.List__std.string.String }*
-  store { i1, %hkl_std.list.List__std.string.String } %t_3976, { i1, %hkl_std.list.List__std.string.String }* %t_3979
-  %t_3982 = bitcast i8* %live_3981 to i1*
-  store i1 true, i1* %t_3982
-  %t_3983 = bitcast i8* %slot_3978 to { i1, %hkl_std.list.List__std.string.String }*
-  %t_3984 = load { i1, %hkl_std.list.List__std.string.String }, { i1, %hkl_std.list.List__std.string.String }* %t_3983
-  %t_3985 = bitcast i8* %live_3981 to i1*
-  store i1 false, i1* %t_3985
-  %t_3986 = insertvalue %hkl_hklc.ast.FileImport zeroinitializer, i64 %t_3963, 0
-  %t_3987 = insertvalue %hkl_hklc.ast.FileImport %t_3986, { i1, %hkl_std.list.List__std.string.String } %t_3984, 1
-  call void @hkl_m_std.list.List__hklc.ast.FileImport_push(i8* %slot_3923, %hkl_hklc.ast.FileImport %t_3987)
-  %t_3988 = bitcast i8* %live_3981 to i1*
-  %t_3989 = load i1, i1* %t_3988
-  br i1 %t_3989, label %then_3990, label %end_3991
-then_3990:
-  call void @hkl_drop_opt_std.list.List__std.string.String(i8* %slot_3978)
-  %t_3992 = bitcast i8* %live_3981 to i1*
-  store i1 false, i1* %t_3992
-  br label %end_3991
-end_3991:
-  br label %step_3945
-step_3945:
-  %t_3993 = bitcast i8* %slot_3941 to i64*
-  %t_3994 = load i64, i64* %t_3993
-  %t_3995 = add i64 %t_3994, 1
-  %t_3996 = bitcast i8* %slot_3941 to i64*
-  store i64 %t_3995, i64* %t_3996
-  br label %for_3943
-end_3946:
-  %t_3997 = bitcast i8* %live_3926 to i1*
-  store i1 false, i1* %t_3997
-  %t_3998 = bitcast i8* %slot_3923 to %hkl_std.list.List__hklc.ast.FileImport*
-  %t_3999 = load %hkl_std.list.List__hklc.ast.FileImport, %hkl_std.list.List__hklc.ast.FileImport* %t_3998
-  call void @hkl_m_std.list.List__std.list.List__hklc.ast.FileImport_push(i8* %slot_3859, %hkl_std.list.List__hklc.ast.FileImport %t_3999)
-  %t_4000 = bitcast i8* %slot_3887 to i64*
-  %t_4001 = load i64, i64* %t_4000
-  %t_4002 = call i8* @hkl_m_std.list.List__hklc.link.LinkFile_at(i8* %slot_954, i64 %t_4001)
-  %t_4003 = bitcast i8* %t_4002 to %hkl_hklc.link.LinkFile*
-  %t_4004 = getelementptr %hkl_hklc.link.LinkFile, %hkl_hklc.link.LinkFile* %t_4003, i32 0, i32 0
-  %t_4005 = bitcast %hkl_std.list.List__hklc.ast.Item* %t_4004 to i8*
-  call void @hkl_f_hklc.load.move_all(i8* %t_4005, i8* %slot_3827)
-  %t_4006 = bitcast i8* %live_3926 to i1*
+  br label %end_3918
+end_3918:
+  %t_3920 = bitcast i8* %live_951 to i1*
+  %t_3921 = load i1, i1* %t_3920
+  br i1 %t_3921, label %then_3922, label %end_3923
+then_3922:
+  call void @hkl_drop_std.list.List__hklc.ast.Diag(i8* %slot_948)
+  %t_3924 = bitcast i8* %live_951 to i1*
+  store i1 false, i1* %t_3924
+  br label %end_3923
+end_3923:
+  %t_3925 = bitcast i8* %live_944 to i1*
+  %t_3926 = load i1, i1* %t_3925
+  br i1 %t_3926, label %then_3927, label %end_3928
+then_3927:
+  call void @hkl_drop_std.list.List__hklc.load.SourceFile(i8* %slot_941)
+  %t_3929 = bitcast i8* %live_944 to i1*
+  store i1 false, i1* %t_3929
+  br label %end_3928
+end_3928:
+  %t_3930 = bitcast i8* %live_935 to i1*
+  %t_3931 = load i1, i1* %t_3930
+  br i1 %t_3931, label %then_3932, label %end_3933
+then_3932:
+  call void @hkl_drop_std.list.List__hklc.load.SourceFile(i8* %slot_932)
+  %t_3934 = bitcast i8* %live_935 to i1*
+  store i1 false, i1* %t_3934
+  br label %end_3933
+end_3933:
+  %t_3935 = bitcast i8* %live_572 to i1*
+  %t_3936 = load i1, i1* %t_3935
+  br i1 %t_3936, label %then_3937, label %end_3938
+then_3937:
+  call void @hkl_drop_hklc.packages.PackageGraph(i8* %slot_569)
+  %t_3939 = bitcast i8* %live_572 to i1*
+  store i1 false, i1* %t_3939
+  br label %end_3938
+end_3938:
+  %t_3940 = bitcast i8* %live_563 to i1*
+  %t_3941 = load i1, i1* %t_3940
+  br i1 %t_3941, label %then_3942, label %end_3943
+then_3942:
+  call void @hkl_drop_hklc.packages.PackageGraph(i8* %slot_560)
+  %t_3944 = bitcast i8* %live_563 to i1*
+  store i1 false, i1* %t_3944
+  br label %end_3943
+end_3943:
+  %t_3945 = bitcast i8* %live_556 to i1*
+  %t_3946 = load i1, i1* %t_3945
+  br i1 %t_3946, label %then_3947, label %end_3948
+then_3947:
+  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_553)
+  %t_3949 = bitcast i8* %live_556 to i1*
+  store i1 false, i1* %t_3949
+  br label %end_3948
+end_3948:
+  %t_3950 = bitcast i8* %live_499 to i1*
+  %t_3951 = load i1, i1* %t_3950
+  br i1 %t_3951, label %then_3952, label %end_3953
+then_3952:
+  call void @hkl_drop_std.string.String(i8* %slot_496)
+  %t_3954 = bitcast i8* %live_499 to i1*
+  store i1 false, i1* %t_3954
+  br label %end_3953
+end_3953:
+  %t_3955 = bitcast i8* %live_490 to i1*
+  %t_3956 = load i1, i1* %t_3955
+  br i1 %t_3956, label %then_3957, label %end_3958
+then_3957:
+  call void @hkl_drop_std.string.String(i8* %slot_487)
+  %t_3959 = bitcast i8* %live_490 to i1*
+  store i1 false, i1* %t_3959
+  br label %end_3958
+end_3958:
+  %t_3960 = bitcast i8* %live_469 to i1*
+  %t_3961 = load i1, i1* %t_3960
+  br i1 %t_3961, label %then_3962, label %end_3963
+then_3962:
+  call void @hkl_drop_std.string.String(i8* %slot_466)
+  %t_3964 = bitcast i8* %live_469 to i1*
+  store i1 false, i1* %t_3964
+  br label %end_3963
+end_3963:
+  %t_3965 = bitcast i8* %live_460 to i1*
+  %t_3966 = load i1, i1* %t_3965
+  br i1 %t_3966, label %then_3967, label %end_3968
+then_3967:
+  call void @hkl_drop_std.string.String(i8* %slot_457)
+  %t_3969 = bitcast i8* %live_460 to i1*
+  store i1 false, i1* %t_3969
+  br label %end_3968
+end_3968:
+  %t_3970 = bitcast i8* %live_378 to i1*
+  %t_3971 = load i1, i1* %t_3970
+  br i1 %t_3971, label %then_3972, label %end_3973
+then_3972:
+  call void @hkl_drop_std.string.String(i8* %slot_375)
+  %t_3974 = bitcast i8* %live_378 to i1*
+  store i1 false, i1* %t_3974
+  br label %end_3973
+end_3973:
+  %t_3975 = bitcast i8* %live_369 to i1*
+  %t_3976 = load i1, i1* %t_3975
+  br i1 %t_3976, label %then_3977, label %end_3978
+then_3977:
+  call void @hkl_drop_std.string.String(i8* %slot_366)
+  %t_3979 = bitcast i8* %live_369 to i1*
+  store i1 false, i1* %t_3979
+  br label %end_3978
+end_3978:
+  %t_3980 = bitcast i8* %live_25 to i1*
+  %t_3981 = load i1, i1* %t_3980
+  br i1 %t_3981, label %then_3982, label %end_3983
+then_3982:
+  call void @hkl_drop_std.string.String(i8* %slot_22)
+  %t_3984 = bitcast i8* %live_25 to i1*
+  store i1 false, i1* %t_3984
+  br label %end_3983
+end_3983:
+  %t_3985 = bitcast i8* %live_16 to i1*
+  %t_3986 = load i1, i1* %t_3985
+  br i1 %t_3986, label %then_3987, label %end_3988
+then_3987:
+  call void @hkl_drop_std.string.String(i8* %slot_13)
+  %t_3989 = bitcast i8* %live_16 to i1*
+  store i1 false, i1* %t_3989
+  br label %end_3988
+end_3988:
+  ret %hkl_hklc.load.Loaded %t_3714
+dead_3991:
+  %t_3990 = bitcast i8* %live_3697 to i1*
+  %t_3992 = load i1, i1* %t_3990
+  br i1 %t_3992, label %then_3993, label %end_3994
+then_3993:
+  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_3694)
+  %t_3995 = bitcast i8* %live_3697 to i1*
+  store i1 false, i1* %t_3995
+  br label %end_3994
+end_3994:
+  %t_3996 = bitcast i8* %live_3688 to i1*
+  %t_3997 = load i1, i1* %t_3996
+  br i1 %t_3997, label %then_3998, label %end_3999
+then_3998:
+  call void @hkl_drop_std.string.String(i8* %slot_3685)
+  %t_4000 = bitcast i8* %live_3688 to i1*
+  store i1 false, i1* %t_4000
+  br label %end_3999
+end_3999:
+  %t_4001 = bitcast i8* %live_3676 to i1*
+  %t_4002 = load i1, i1* %t_4001
+  br i1 %t_4002, label %then_4003, label %end_4004
+then_4003:
+  call void @hkl_drop_std.string.String(i8* %slot_3673)
+  %t_4005 = bitcast i8* %live_3676 to i1*
+  store i1 false, i1* %t_4005
+  br label %end_4004
+end_4004:
+  %t_4006 = bitcast i8* %live_3664 to i1*
   %t_4007 = load i1, i1* %t_4006
   br i1 %t_4007, label %then_4008, label %end_4009
 then_4008:
-  call void @hkl_drop_std.list.List__hklc.ast.FileImport(i8* %slot_3923)
-  %t_4010 = bitcast i8* %live_3926 to i1*
+  call void @hkl_drop_hklc.ast.CodeUnits(i8* %slot_3661)
+  %t_4010 = bitcast i8* %live_3664 to i1*
   store i1 false, i1* %t_4010
   br label %end_4009
 end_4009:
-  %t_4011 = bitcast i8* %live_3917 to i1*
+  %t_4011 = bitcast i8* %live_3646 to i1*
   %t_4012 = load i1, i1* %t_4011
   br i1 %t_4012, label %then_4013, label %end_4014
 then_4013:
-  call void @hkl_drop_std.list.List__hklc.ast.FileImport(i8* %slot_3914)
-  %t_4015 = bitcast i8* %live_3917 to i1*
+  call void @hkl_drop_hklc.ast.Module(i8* %slot_3643)
+  %t_4015 = bitcast i8* %live_3646 to i1*
   store i1 false, i1* %t_4015
   br label %end_4014
 end_4014:
-  br label %step_3891
-step_3891:
-  %t_4016 = bitcast i8* %slot_3887 to i64*
-  %t_4017 = load i64, i64* %t_4016
-  %t_4018 = add i64 %t_4017, 1
-  %t_4019 = bitcast i8* %slot_3887 to i64*
-  store i64 %t_4018, i64* %t_4019
-  br label %for_3889
-end_3892:
-  %t_4020 = call %hkl_std.list.List__std.list.List__std.string.String @hkl_m_std.list.List__std.list.List__std.string.String_new()
-  %t_4023 = bitcast i8* %slot_4022 to %hkl_std.list.List__std.list.List__std.string.String*
-  store %hkl_std.list.List__std.list.List__std.string.String %t_4020, %hkl_std.list.List__std.list.List__std.string.String* %t_4023
-  %t_4026 = bitcast i8* %live_4025 to i1*
-  store i1 true, i1* %t_4026
-  %t_4027 = bitcast i8* %live_4025 to i1*
-  store i1 false, i1* %t_4027
-  %t_4028 = bitcast i8* %slot_4022 to %hkl_std.list.List__std.list.List__std.string.String*
-  %t_4029 = load %hkl_std.list.List__std.list.List__std.string.String, %hkl_std.list.List__std.list.List__std.string.String* %t_4028
-  %t_4032 = bitcast i8* %slot_4031 to %hkl_std.list.List__std.list.List__std.string.String*
-  store %hkl_std.list.List__std.list.List__std.string.String %t_4029, %hkl_std.list.List__std.list.List__std.string.String* %t_4032
-  %t_4035 = bitcast i8* %live_4034 to i1*
-  store i1 true, i1* %t_4035
-  %t_4036 = call i64 @hkl_m_std.list.List__hklc.load.Pending_len(i8* %slot_1101)
-  %t_4039 = bitcast i8* %slot_4038 to i64*
-  store i64 %t_4036, i64* %t_4039
-  %t_4040 = bitcast i8* %slot_4038 to i64*
-  %t_4041 = load i64, i64* %t_4040
-  %t_4044 = bitcast i8* %slot_4043 to i64*
-  store i64 0, i64* %t_4044
-  br label %for_4045
-for_4045:
-  %t_4049 = bitcast i8* %slot_4043 to i64*
-  %t_4050 = load i64, i64* %t_4049
-  %t_4051 = icmp slt i64 %t_4050, %t_4041
-  br i1 %t_4051, label %body_4046, label %end_4048
-body_4046:
-  %t_4052 = bitcast i8* %slot_4043 to i64*
-  %t_4053 = load i64, i64* %t_4052
-  %t_4054 = call i8* @hkl_m_std.list.List__hklc.load.Pending_at(i8* %slot_1101, i64 %t_4053)
-  %t_4055 = call %hkl_std.list.List__std.string.String @hkl_f_hklc.load.import_paths_of(i8* %t_4054, i8* %slot_888)
-  %t_4058 = bitcast i8* %slot_4057 to %hkl_std.list.List__std.string.String*
-  store %hkl_std.list.List__std.string.String %t_4055, %hkl_std.list.List__std.string.String* %t_4058
-  %t_4061 = bitcast i8* %live_4060 to i1*
-  store i1 true, i1* %t_4061
-  %t_4062 = bitcast i8* %slot_4057 to %hkl_std.list.List__std.string.String*
-  %t_4063 = load %hkl_std.list.List__std.string.String, %hkl_std.list.List__std.string.String* %t_4062
-  %t_4064 = bitcast i8* %live_4060 to i1*
-  store i1 false, i1* %t_4064
-  call void @hkl_m_std.list.List__std.list.List__std.string.String_push(i8* %slot_4031, %hkl_std.list.List__std.string.String %t_4063)
-  %t_4065 = bitcast i8* %live_4060 to i1*
-  %t_4066 = load i1, i1* %t_4065
-  br i1 %t_4066, label %then_4067, label %end_4068
-then_4067:
-  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_4057)
-  %t_4069 = bitcast i8* %live_4060 to i1*
-  store i1 false, i1* %t_4069
-  br label %end_4068
-end_4068:
-  br label %step_4047
-step_4047:
-  %t_4070 = bitcast i8* %slot_4043 to i64*
-  %t_4071 = load i64, i64* %t_4070
-  %t_4072 = add i64 %t_4071, 1
-  %t_4073 = bitcast i8* %slot_4043 to i64*
-  store i64 %t_4072, i64* %t_4073
-  br label %for_4045
-end_4048:
-  %t_4074 = bitcast i8* %live_3830 to i1*
-  store i1 false, i1* %t_4074
-  %t_4075 = bitcast i8* %slot_3827 to %hkl_std.list.List__hklc.ast.Item*
-  %t_4076 = load %hkl_std.list.List__hklc.ast.Item, %hkl_std.list.List__hklc.ast.Item* %t_4075
-  %t_4077 = bitcast i8* %live_3846 to i1*
-  store i1 false, i1* %t_4077
-  %t_4078 = bitcast i8* %slot_3843 to %hkl_std.list.List__int64*
-  %t_4079 = load %hkl_std.list.List__int64, %hkl_std.list.List__int64* %t_4078
-  %t_4080 = bitcast i8* %live_3862 to i1*
-  store i1 false, i1* %t_4080
-  %t_4081 = bitcast i8* %slot_3859 to %hkl_std.list.List__std.list.List__hklc.ast.FileImport*
-  %t_4082 = load %hkl_std.list.List__std.list.List__hklc.ast.FileImport, %hkl_std.list.List__std.list.List__hklc.ast.FileImport* %t_4081
-  %t_4083 = bitcast i8* %live_973 to i1*
-  store i1 false, i1* %t_4083
-  %t_4084 = bitcast i8* %slot_970 to %hkl_std.list.List__std.string.String*
-  %t_4085 = load %hkl_std.list.List__std.string.String, %hkl_std.list.List__std.string.String* %t_4084
-  %t_4086 = bitcast i8* %live_3878 to i1*
-  store i1 false, i1* %t_4086
-  %t_4087 = bitcast i8* %slot_3875 to %hkl_std.list.List__int64*
-  %t_4088 = load %hkl_std.list.List__int64, %hkl_std.list.List__int64* %t_4087
-  %t_4089 = bitcast i8* %slot_3231 to i64*
+  %t_4016 = bitcast i8* %live_3636 to i1*
+  %t_4017 = load i1, i1* %t_4016
+  br i1 %t_4017, label %then_4018, label %end_4019
+then_4018:
+  call void @hkl_drop_std.list.List__hklc.ast.Item(i8* %slot_3633)
+  %t_4020 = bitcast i8* %live_3636 to i1*
+  store i1 false, i1* %t_4020
+  br label %end_4019
+end_4019:
+  br label %end_3627
+end_3627:
+  %t_4021 = call %hkl_std.list.List__hklc.ast.Item @hkl_m_std.list.List__hklc.ast.Item_new()
+  %t_4024 = bitcast i8* %slot_4023 to %hkl_std.list.List__hklc.ast.Item*
+  store %hkl_std.list.List__hklc.ast.Item %t_4021, %hkl_std.list.List__hklc.ast.Item* %t_4024
+  %t_4027 = bitcast i8* %live_4026 to i1*
+  store i1 true, i1* %t_4027
+  %t_4028 = bitcast i8* %live_4026 to i1*
+  store i1 false, i1* %t_4028
+  %t_4029 = bitcast i8* %slot_4023 to %hkl_std.list.List__hklc.ast.Item*
+  %t_4030 = load %hkl_std.list.List__hklc.ast.Item, %hkl_std.list.List__hklc.ast.Item* %t_4029
+  %t_4033 = bitcast i8* %slot_4032 to %hkl_std.list.List__hklc.ast.Item*
+  store %hkl_std.list.List__hklc.ast.Item %t_4030, %hkl_std.list.List__hklc.ast.Item* %t_4033
+  %t_4036 = bitcast i8* %live_4035 to i1*
+  store i1 true, i1* %t_4036
+  %t_4037 = call %hkl_std.list.List__int64 @hkl_m_std.list.List__int64_new()
+  %t_4040 = bitcast i8* %slot_4039 to %hkl_std.list.List__int64*
+  store %hkl_std.list.List__int64 %t_4037, %hkl_std.list.List__int64* %t_4040
+  %t_4043 = bitcast i8* %live_4042 to i1*
+  store i1 true, i1* %t_4043
+  %t_4044 = bitcast i8* %live_4042 to i1*
+  store i1 false, i1* %t_4044
+  %t_4045 = bitcast i8* %slot_4039 to %hkl_std.list.List__int64*
+  %t_4046 = load %hkl_std.list.List__int64, %hkl_std.list.List__int64* %t_4045
+  %t_4049 = bitcast i8* %slot_4048 to %hkl_std.list.List__int64*
+  store %hkl_std.list.List__int64 %t_4046, %hkl_std.list.List__int64* %t_4049
+  %t_4052 = bitcast i8* %live_4051 to i1*
+  store i1 true, i1* %t_4052
+  %t_4053 = call %hkl_std.list.List__std.list.List__hklc.ast.FileImport @hkl_m_std.list.List__std.list.List__hklc.ast.FileImport_new()
+  %t_4056 = bitcast i8* %slot_4055 to %hkl_std.list.List__std.list.List__hklc.ast.FileImport*
+  store %hkl_std.list.List__std.list.List__hklc.ast.FileImport %t_4053, %hkl_std.list.List__std.list.List__hklc.ast.FileImport* %t_4056
+  %t_4059 = bitcast i8* %live_4058 to i1*
+  store i1 true, i1* %t_4059
+  %t_4060 = bitcast i8* %live_4058 to i1*
+  store i1 false, i1* %t_4060
+  %t_4061 = bitcast i8* %slot_4055 to %hkl_std.list.List__std.list.List__hklc.ast.FileImport*
+  %t_4062 = load %hkl_std.list.List__std.list.List__hklc.ast.FileImport, %hkl_std.list.List__std.list.List__hklc.ast.FileImport* %t_4061
+  %t_4065 = bitcast i8* %slot_4064 to %hkl_std.list.List__std.list.List__hklc.ast.FileImport*
+  store %hkl_std.list.List__std.list.List__hklc.ast.FileImport %t_4062, %hkl_std.list.List__std.list.List__hklc.ast.FileImport* %t_4065
+  %t_4068 = bitcast i8* %live_4067 to i1*
+  store i1 true, i1* %t_4068
+  %t_4069 = call %hkl_std.list.List__int64 @hkl_m_std.list.List__int64_new()
+  %t_4072 = bitcast i8* %slot_4071 to %hkl_std.list.List__int64*
+  store %hkl_std.list.List__int64 %t_4069, %hkl_std.list.List__int64* %t_4072
+  %t_4075 = bitcast i8* %live_4074 to i1*
+  store i1 true, i1* %t_4075
+  %t_4076 = bitcast i8* %live_4074 to i1*
+  store i1 false, i1* %t_4076
+  %t_4077 = bitcast i8* %slot_4071 to %hkl_std.list.List__int64*
+  %t_4078 = load %hkl_std.list.List__int64, %hkl_std.list.List__int64* %t_4077
+  %t_4081 = bitcast i8* %slot_4080 to %hkl_std.list.List__int64*
+  store %hkl_std.list.List__int64 %t_4078, %hkl_std.list.List__int64* %t_4081
+  %t_4084 = bitcast i8* %live_4083 to i1*
+  store i1 true, i1* %t_4084
+  %t_4085 = call i64 @hkl_m_std.list.List__hklc.link.LinkFile_len(i8* %slot_1039)
+  %t_4088 = bitcast i8* %slot_4087 to i64*
+  store i64 %t_4085, i64* %t_4088
+  %t_4089 = bitcast i8* %slot_4087 to i64*
   %t_4090 = load i64, i64* %t_4089
-  %t_4091 = call %hkl_std.list.List__hklc.ast.Written @hkl_m_std.list.List__hklc.ast.Written_new()
-  %t_4094 = bitcast i8* %slot_4093 to %hkl_std.list.List__hklc.ast.Written*
-  store %hkl_std.list.List__hklc.ast.Written %t_4091, %hkl_std.list.List__hklc.ast.Written* %t_4094
-  %t_4097 = bitcast i8* %live_4096 to i1*
-  store i1 true, i1* %t_4097
-  %t_4098 = bitcast i8* %slot_4093 to %hkl_std.list.List__hklc.ast.Written*
-  %t_4099 = load %hkl_std.list.List__hklc.ast.Written, %hkl_std.list.List__hklc.ast.Written* %t_4098
-  %t_4100 = bitcast i8* %live_4034 to i1*
-  store i1 false, i1* %t_4100
-  %t_4101 = bitcast i8* %slot_4031 to %hkl_std.list.List__std.list.List__std.string.String*
-  %t_4102 = load %hkl_std.list.List__std.list.List__std.string.String, %hkl_std.list.List__std.list.List__std.string.String* %t_4101
-  %t_4103 = bitcast i8* %live_4096 to i1*
-  store i1 false, i1* %t_4103
-  %t_4104 = insertvalue %hkl_hklc.ast.Module zeroinitializer, %hkl_std.list.List__hklc.ast.Item %t_4076, 0
-  %t_4105 = insertvalue %hkl_hklc.ast.Module %t_4104, %hkl_std.list.List__int64 %t_4079, 1
-  %t_4106 = insertvalue %hkl_hklc.ast.Module %t_4105, %hkl_std.list.List__std.list.List__hklc.ast.FileImport %t_4082, 2
-  %t_4107 = insertvalue %hkl_hklc.ast.Module %t_4106, %hkl_std.list.List__std.string.String %t_4085, 3
-  %t_4108 = insertvalue %hkl_hklc.ast.Module %t_4107, %hkl_std.list.List__int64 %t_4088, 4
-  %t_4109 = insertvalue %hkl_hklc.ast.Module %t_4108, i64 %t_4090, 5
-  %t_4110 = insertvalue %hkl_hklc.ast.Module %t_4109, %hkl_std.list.List__hklc.ast.Written %t_4099, 6
-  %t_4111 = insertvalue %hkl_hklc.ast.Module %t_4110, %hkl_std.list.List__std.list.List__std.string.String %t_4102, 7
-  %t_4114 = bitcast i8* %slot_4113 to %hkl_hklc.ast.Module*
-  store %hkl_hklc.ast.Module %t_4111, %hkl_hklc.ast.Module* %t_4114
-  %t_4117 = bitcast i8* %live_4116 to i1*
-  store i1 true, i1* %t_4117
-  %t_4118 = call i8* @hkl_m_std.list.List__std.string.String_at(i8* %slot_3281, i64 0)
-  %t_4119 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_4118)
-  %t_4122 = bitcast i8* %slot_4121 to { i8*, i64 }*
-  store { i8*, i64 } %t_4119, { i8*, i64 }* %t_4122
-  %t_4123 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_4121)
-  %t_4126 = bitcast i8* %slot_4125 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_4123, %hkl_std.string.String* %t_4126
-  %t_4129 = bitcast i8* %live_4128 to i1*
-  store i1 true, i1* %t_4129
-  %t_4130 = bitcast i8* %live_4128 to i1*
-  store i1 false, i1* %t_4130
-  %t_4131 = bitcast i8* %slot_4125 to %hkl_std.string.String*
-  %t_4132 = load %hkl_std.string.String, %hkl_std.string.String* %t_4131
-  %t_4135 = bitcast i8* %slot_4134 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_4132, %hkl_std.string.String* %t_4135
-  %t_4138 = bitcast i8* %live_4137 to i1*
-  store i1 true, i1* %t_4138
-  %t_4139 = call %hkl_std.list.List__std.string.String @hkl_m_std.list.List__std.string.String_new()
-  %t_4142 = bitcast i8* %slot_4141 to %hkl_std.list.List__std.string.String*
-  store %hkl_std.list.List__std.string.String %t_4139, %hkl_std.list.List__std.string.String* %t_4142
-  %t_4145 = bitcast i8* %live_4144 to i1*
-  store i1 true, i1* %t_4145
-  %t_4146 = bitcast i8* %live_4144 to i1*
-  store i1 false, i1* %t_4146
-  %t_4147 = bitcast i8* %slot_4141 to %hkl_std.list.List__std.string.String*
-  %t_4148 = load %hkl_std.list.List__std.string.String, %hkl_std.list.List__std.string.String* %t_4147
-  %t_4151 = bitcast i8* %slot_4150 to %hkl_std.list.List__std.string.String*
-  store %hkl_std.list.List__std.string.String %t_4148, %hkl_std.list.List__std.string.String* %t_4151
-  %t_4154 = bitcast i8* %live_4153 to i1*
-  store i1 true, i1* %t_4154
-  %t_4155 = bitcast i8* %slot_494 to %hkl_hklc.packages.PackageGraph*
-  %t_4156 = getelementptr %hkl_hklc.packages.PackageGraph, %hkl_hklc.packages.PackageGraph* %t_4155, i32 0, i32 2
-  %t_4157 = bitcast %hkl_std.list.List__std.string.String* %t_4156 to i8*
-  %t_4158 = call i64 @hkl_m_std.list.List__std.string.String_len(i8* %t_4157)
-  %t_4161 = bitcast i8* %slot_4160 to i64*
-  store i64 %t_4158, i64* %t_4161
-  %t_4162 = bitcast i8* %slot_4160 to i64*
-  %t_4163 = load i64, i64* %t_4162
-  %t_4166 = bitcast i8* %slot_4165 to i64*
-  store i64 0, i64* %t_4166
-  br label %for_4167
-for_4167:
-  %t_4171 = bitcast i8* %slot_4165 to i64*
-  %t_4172 = load i64, i64* %t_4171
-  %t_4173 = icmp slt i64 %t_4172, %t_4163
-  br i1 %t_4173, label %body_4168, label %end_4170
-body_4168:
-  %t_4174 = bitcast i8* %slot_494 to %hkl_hklc.packages.PackageGraph*
-  %t_4175 = getelementptr %hkl_hklc.packages.PackageGraph, %hkl_hklc.packages.PackageGraph* %t_4174, i32 0, i32 2
-  %t_4176 = bitcast %hkl_std.list.List__std.string.String* %t_4175 to i8*
-  %t_4177 = bitcast i8* %slot_4165 to i64*
-  %t_4178 = load i64, i64* %t_4177
-  %t_4179 = call i8* @hkl_m_std.list.List__std.string.String_at(i8* %t_4176, i64 %t_4178)
-  %t_4180 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_4179)
-  %t_4183 = bitcast i8* %slot_4182 to { i8*, i64 }*
-  store { i8*, i64 } %t_4180, { i8*, i64 }* %t_4183
-  %t_4184 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_4182)
-  %t_4187 = bitcast i8* %slot_4186 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_4184, %hkl_std.string.String* %t_4187
-  %t_4190 = bitcast i8* %live_4189 to i1*
-  store i1 true, i1* %t_4190
-  %t_4191 = bitcast i8* %slot_4186 to %hkl_std.string.String*
-  %t_4192 = load %hkl_std.string.String, %hkl_std.string.String* %t_4191
-  %t_4193 = bitcast i8* %live_4189 to i1*
-  store i1 false, i1* %t_4193
-  call void @hkl_m_std.list.List__std.string.String_push(i8* %slot_4150, %hkl_std.string.String %t_4192)
-  %t_4194 = bitcast i8* %live_4189 to i1*
-  %t_4195 = load i1, i1* %t_4194
-  br i1 %t_4195, label %then_4196, label %end_4197
-then_4196:
-  call void @hkl_drop_std.string.String(i8* %slot_4186)
-  %t_4198 = bitcast i8* %live_4189 to i1*
-  store i1 false, i1* %t_4198
-  br label %end_4197
-end_4197:
-  br label %step_4169
-step_4169:
-  %t_4199 = bitcast i8* %slot_4165 to i64*
-  %t_4200 = load i64, i64* %t_4199
-  %t_4201 = add i64 %t_4200, 1
-  %t_4202 = bitcast i8* %slot_4165 to i64*
-  store i64 %t_4201, i64* %t_4202
-  br label %for_4167
-end_4170:
-  %t_4203 = bitcast i8* %live_859 to i1*
-  store i1 false, i1* %t_4203
-  %t_4204 = bitcast i8* %slot_856 to %hkl_std.list.List__hklc.load.SourceFile*
-  %t_4205 = load %hkl_std.list.List__hklc.load.SourceFile, %hkl_std.list.List__hklc.load.SourceFile* %t_4204
-  %t_4206 = bitcast i8* %live_4116 to i1*
-  store i1 false, i1* %t_4206
-  %t_4207 = bitcast i8* %slot_4113 to %hkl_hklc.ast.Module*
-  %t_4208 = load %hkl_hklc.ast.Module, %hkl_hklc.ast.Module* %t_4207
-  %t_4209 = bitcast i8* %live_875 to i1*
-  store i1 false, i1* %t_4209
-  %t_4210 = bitcast i8* %slot_872 to %hkl_std.list.List__hklc.ast.Diag*
-  %t_4211 = load %hkl_std.list.List__hklc.ast.Diag, %hkl_std.list.List__hklc.ast.Diag* %t_4210
-  %t_4212 = bitcast i8* %live_2957 to i1*
-  store i1 false, i1* %t_4212
-  %t_4213 = bitcast i8* %slot_2954 to %hkl_hklc.load.Link*
-  %t_4214 = load %hkl_hklc.load.Link, %hkl_hklc.load.Link* %t_4213
-  %t_4215 = bitcast i8* %live_2343 to i1*
+  %t_4093 = bitcast i8* %slot_4092 to i64*
+  store i64 0, i64* %t_4093
+  br label %for_4094
+for_4094:
+  %t_4098 = bitcast i8* %slot_4092 to i64*
+  %t_4099 = load i64, i64* %t_4098
+  %t_4100 = icmp slt i64 %t_4099, %t_4090
+  br i1 %t_4100, label %body_4095, label %end_4097
+body_4095:
+  %t_4101 = bitcast i8* %slot_4092 to i64*
+  %t_4102 = load i64, i64* %t_4101
+  %t_4103 = call i8* @hkl_m_std.list.List__hklc.load.SourceFile_at(i8* %slot_941, i64 %t_4102)
+  %t_4104 = bitcast i8* %t_4103 to %hkl_hklc.load.SourceFile*
+  %t_4105 = getelementptr %hkl_hklc.load.SourceFile, %hkl_hklc.load.SourceFile* %t_4104, i32 0, i32 1
+  %t_4106 = bitcast i64* %t_4105 to i8*
+  %t_4107 = bitcast i8* %t_4106 to i64*
+  %t_4108 = load i64, i64* %t_4107
+  call void @hkl_m_std.list.List__int64_push(i8* %slot_4048, i64 %t_4108)
+  %t_4109 = bitcast i8* %slot_4092 to i64*
+  %t_4110 = load i64, i64* %t_4109
+  %t_4111 = call i8* @hkl_m_std.list.List__hklc.link.LinkFile_at(i8* %slot_1039, i64 %t_4110)
+  %t_4112 = bitcast i8* %t_4111 to %hkl_hklc.link.LinkFile*
+  %t_4113 = getelementptr %hkl_hklc.link.LinkFile, %hkl_hklc.link.LinkFile* %t_4112, i32 0, i32 2
+  %t_4114 = bitcast i64* %t_4113 to i8*
+  %t_4115 = bitcast i8* %t_4114 to i64*
+  %t_4116 = load i64, i64* %t_4115
+  call void @hkl_m_std.list.List__int64_push(i8* %slot_4080, i64 %t_4116)
+  %t_4117 = call %hkl_std.list.List__hklc.ast.FileImport @hkl_m_std.list.List__hklc.ast.FileImport_new()
+  %t_4120 = bitcast i8* %slot_4119 to %hkl_std.list.List__hklc.ast.FileImport*
+  store %hkl_std.list.List__hklc.ast.FileImport %t_4117, %hkl_std.list.List__hklc.ast.FileImport* %t_4120
+  %t_4123 = bitcast i8* %live_4122 to i1*
+  store i1 true, i1* %t_4123
+  %t_4124 = bitcast i8* %live_4122 to i1*
+  store i1 false, i1* %t_4124
+  %t_4125 = bitcast i8* %slot_4119 to %hkl_std.list.List__hklc.ast.FileImport*
+  %t_4126 = load %hkl_std.list.List__hklc.ast.FileImport, %hkl_std.list.List__hklc.ast.FileImport* %t_4125
+  %t_4129 = bitcast i8* %slot_4128 to %hkl_std.list.List__hklc.ast.FileImport*
+  store %hkl_std.list.List__hklc.ast.FileImport %t_4126, %hkl_std.list.List__hklc.ast.FileImport* %t_4129
+  %t_4132 = bitcast i8* %live_4131 to i1*
+  store i1 true, i1* %t_4132
+  %t_4133 = bitcast i8* %slot_4092 to i64*
+  %t_4134 = load i64, i64* %t_4133
+  %t_4135 = call i8* @hkl_m_std.list.List__hklc.link.LinkFile_at(i8* %slot_1039, i64 %t_4134)
+  %t_4136 = bitcast i8* %t_4135 to %hkl_hklc.link.LinkFile*
+  %t_4137 = getelementptr %hkl_hklc.link.LinkFile, %hkl_hklc.link.LinkFile* %t_4136, i32 0, i32 1
+  %t_4138 = bitcast %hkl_std.list.List__hklc.link.LinkImport* %t_4137 to i8*
+  %t_4139 = call i64 @hkl_m_std.list.List__hklc.link.LinkImport_len(i8* %t_4138)
+  %t_4142 = bitcast i8* %slot_4141 to i64*
+  store i64 %t_4139, i64* %t_4142
+  %t_4143 = bitcast i8* %slot_4141 to i64*
+  %t_4144 = load i64, i64* %t_4143
+  %t_4147 = bitcast i8* %slot_4146 to i64*
+  store i64 0, i64* %t_4147
+  br label %for_4148
+for_4148:
+  %t_4152 = bitcast i8* %slot_4146 to i64*
+  %t_4153 = load i64, i64* %t_4152
+  %t_4154 = icmp slt i64 %t_4153, %t_4144
+  br i1 %t_4154, label %body_4149, label %end_4151
+body_4149:
+  %t_4155 = bitcast i8* %slot_4092 to i64*
+  %t_4156 = load i64, i64* %t_4155
+  %t_4157 = call i8* @hkl_m_std.list.List__hklc.link.LinkFile_at(i8* %slot_1039, i64 %t_4156)
+  %t_4158 = bitcast i8* %t_4157 to %hkl_hklc.link.LinkFile*
+  %t_4159 = getelementptr %hkl_hklc.link.LinkFile, %hkl_hklc.link.LinkFile* %t_4158, i32 0, i32 1
+  %t_4160 = bitcast %hkl_std.list.List__hklc.link.LinkImport* %t_4159 to i8*
+  %t_4161 = bitcast i8* %slot_4146 to i64*
+  %t_4162 = load i64, i64* %t_4161
+  %t_4163 = call i8* @hkl_m_std.list.List__hklc.link.LinkImport_at(i8* %t_4160, i64 %t_4162)
+  %t_4164 = bitcast i8* %t_4163 to %hkl_hklc.link.LinkImport*
+  %t_4165 = getelementptr %hkl_hklc.link.LinkImport, %hkl_hklc.link.LinkImport* %t_4164, i32 0, i32 1
+  %t_4166 = bitcast i64* %t_4165 to i8*
+  %t_4167 = bitcast i8* %t_4166 to i64*
+  %t_4168 = load i64, i64* %t_4167
+  %t_4169 = bitcast i8* %slot_4092 to i64*
+  %t_4170 = load i64, i64* %t_4169
+  %t_4171 = call i8* @hkl_m_std.list.List__hklc.link.LinkFile_at(i8* %slot_1039, i64 %t_4170)
+  %t_4172 = bitcast i8* %t_4171 to %hkl_hklc.link.LinkFile*
+  %t_4173 = getelementptr %hkl_hklc.link.LinkFile, %hkl_hklc.link.LinkFile* %t_4172, i32 0, i32 1
+  %t_4174 = bitcast %hkl_std.list.List__hklc.link.LinkImport* %t_4173 to i8*
+  %t_4175 = bitcast i8* %slot_4146 to i64*
+  %t_4176 = load i64, i64* %t_4175
+  %t_4177 = call i8* @hkl_m_std.list.List__hklc.link.LinkImport_at(i8* %t_4174, i64 %t_4176)
+  %t_4178 = bitcast i8* %t_4177 to %hkl_hklc.link.LinkImport*
+  %t_4179 = getelementptr %hkl_hklc.link.LinkImport, %hkl_hklc.link.LinkImport* %t_4178, i32 0, i32 2
+  %t_4180 = bitcast { i1, %hkl_std.list.List__std.string.String }* %t_4179 to i8*
+  %t_4181 = call { i1, %hkl_std.list.List__std.string.String } @hkl_f_hklc.load.copy_listed(i8* %t_4180)
+  %t_4184 = bitcast i8* %slot_4183 to { i1, %hkl_std.list.List__std.string.String }*
+  store { i1, %hkl_std.list.List__std.string.String } %t_4181, { i1, %hkl_std.list.List__std.string.String }* %t_4184
+  %t_4187 = bitcast i8* %live_4186 to i1*
+  store i1 true, i1* %t_4187
+  %t_4188 = bitcast i8* %slot_4183 to { i1, %hkl_std.list.List__std.string.String }*
+  %t_4189 = load { i1, %hkl_std.list.List__std.string.String }, { i1, %hkl_std.list.List__std.string.String }* %t_4188
+  %t_4190 = bitcast i8* %live_4186 to i1*
+  store i1 false, i1* %t_4190
+  %t_4191 = insertvalue %hkl_hklc.ast.FileImport zeroinitializer, i64 %t_4168, 0
+  %t_4192 = insertvalue %hkl_hklc.ast.FileImport %t_4191, { i1, %hkl_std.list.List__std.string.String } %t_4189, 1
+  call void @hkl_m_std.list.List__hklc.ast.FileImport_push(i8* %slot_4128, %hkl_hklc.ast.FileImport %t_4192)
+  %t_4193 = bitcast i8* %live_4186 to i1*
+  %t_4194 = load i1, i1* %t_4193
+  br i1 %t_4194, label %then_4195, label %end_4196
+then_4195:
+  call void @hkl_drop_opt_std.list.List__std.string.String(i8* %slot_4183)
+  %t_4197 = bitcast i8* %live_4186 to i1*
+  store i1 false, i1* %t_4197
+  br label %end_4196
+end_4196:
+  br label %step_4150
+step_4150:
+  %t_4198 = bitcast i8* %slot_4146 to i64*
+  %t_4199 = load i64, i64* %t_4198
+  %t_4200 = add i64 %t_4199, 1
+  %t_4201 = bitcast i8* %slot_4146 to i64*
+  store i64 %t_4200, i64* %t_4201
+  br label %for_4148
+end_4151:
+  %t_4202 = bitcast i8* %live_4131 to i1*
+  store i1 false, i1* %t_4202
+  %t_4203 = bitcast i8* %slot_4128 to %hkl_std.list.List__hklc.ast.FileImport*
+  %t_4204 = load %hkl_std.list.List__hklc.ast.FileImport, %hkl_std.list.List__hklc.ast.FileImport* %t_4203
+  call void @hkl_m_std.list.List__std.list.List__hklc.ast.FileImport_push(i8* %slot_4064, %hkl_std.list.List__hklc.ast.FileImport %t_4204)
+  %t_4205 = bitcast i8* %slot_4092 to i64*
+  %t_4206 = load i64, i64* %t_4205
+  %t_4207 = call i8* @hkl_m_std.list.List__hklc.link.LinkFile_at(i8* %slot_1039, i64 %t_4206)
+  %t_4208 = bitcast i8* %t_4207 to %hkl_hklc.link.LinkFile*
+  %t_4209 = getelementptr %hkl_hklc.link.LinkFile, %hkl_hklc.link.LinkFile* %t_4208, i32 0, i32 0
+  %t_4210 = bitcast %hkl_std.list.List__hklc.ast.Item* %t_4209 to i8*
+  call void @hkl_f_hklc.load.move_all(i8* %t_4210, i8* %slot_4032)
+  %t_4211 = bitcast i8* %live_4131 to i1*
+  %t_4212 = load i1, i1* %t_4211
+  br i1 %t_4212, label %then_4213, label %end_4214
+then_4213:
+  call void @hkl_drop_std.list.List__hklc.ast.FileImport(i8* %slot_4128)
+  %t_4215 = bitcast i8* %live_4131 to i1*
   store i1 false, i1* %t_4215
-  %t_4216 = bitcast i8* %slot_2340 to %hkl_std.string.String*
-  %t_4217 = load %hkl_std.string.String, %hkl_std.string.String* %t_4216
-  %t_4218 = bitcast i8* %live_3431 to i1*
-  store i1 false, i1* %t_4218
-  %t_4219 = bitcast i8* %slot_3428 to %hkl_hklc.ast.CodeUnits*
-  %t_4220 = load %hkl_hklc.ast.CodeUnits, %hkl_hklc.ast.CodeUnits* %t_4219
-  %t_4221 = bitcast i8* %live_2426 to i1*
-  store i1 false, i1* %t_4221
-  %t_4222 = bitcast i8* %slot_2423 to %hkl_std.string.String*
-  %t_4223 = load %hkl_std.string.String, %hkl_std.string.String* %t_4222
-  %t_4224 = bitcast i8* %live_4137 to i1*
-  store i1 false, i1* %t_4224
-  %t_4225 = bitcast i8* %slot_4134 to %hkl_std.string.String*
-  %t_4226 = load %hkl_std.string.String, %hkl_std.string.String* %t_4225
-  %t_4227 = bitcast i8* %live_4153 to i1*
-  store i1 false, i1* %t_4227
-  %t_4228 = bitcast i8* %slot_4150 to %hkl_std.list.List__std.string.String*
-  %t_4229 = load %hkl_std.list.List__std.string.String, %hkl_std.list.List__std.string.String* %t_4228
-  %t_4230 = insertvalue %hkl_hklc.load.Loaded zeroinitializer, %hkl_std.list.List__hklc.load.SourceFile %t_4205, 0
-  %t_4231 = insertvalue %hkl_hklc.load.Loaded %t_4230, %hkl_hklc.ast.Module %t_4208, 1
-  %t_4232 = insertvalue %hkl_hklc.load.Loaded %t_4231, %hkl_std.list.List__hklc.ast.Diag %t_4211, 2
-  %t_4233 = insertvalue %hkl_hklc.load.Loaded %t_4232, %hkl_hklc.load.Link %t_4214, 3
-  %t_4234 = insertvalue %hkl_hklc.load.Loaded %t_4233, %hkl_std.string.String %t_4217, 4
-  %t_4235 = insertvalue %hkl_hklc.load.Loaded %t_4234, %hkl_hklc.ast.CodeUnits %t_4220, 5
-  %t_4236 = insertvalue %hkl_hklc.load.Loaded %t_4235, %hkl_std.string.String %t_4223, 6
-  %t_4237 = insertvalue %hkl_hklc.load.Loaded %t_4236, %hkl_std.string.String %t_4226, 7
-  %t_4238 = insertvalue %hkl_hklc.load.Loaded %t_4237, %hkl_std.list.List__std.string.String %t_4229, 8
-  %t_4239 = bitcast i8* %live_4153 to i1*
-  %t_4240 = load i1, i1* %t_4239
-  br i1 %t_4240, label %then_4241, label %end_4242
-then_4241:
-  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_4150)
-  %t_4243 = bitcast i8* %live_4153 to i1*
-  store i1 false, i1* %t_4243
-  br label %end_4242
-end_4242:
-  %t_4244 = bitcast i8* %live_4144 to i1*
-  %t_4245 = load i1, i1* %t_4244
-  br i1 %t_4245, label %then_4246, label %end_4247
-then_4246:
-  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_4141)
-  %t_4248 = bitcast i8* %live_4144 to i1*
-  store i1 false, i1* %t_4248
-  br label %end_4247
-end_4247:
-  %t_4249 = bitcast i8* %live_4137 to i1*
-  %t_4250 = load i1, i1* %t_4249
-  br i1 %t_4250, label %then_4251, label %end_4252
-then_4251:
-  call void @hkl_drop_std.string.String(i8* %slot_4134)
-  %t_4253 = bitcast i8* %live_4137 to i1*
-  store i1 false, i1* %t_4253
-  br label %end_4252
-end_4252:
-  %t_4254 = bitcast i8* %live_4128 to i1*
-  %t_4255 = load i1, i1* %t_4254
-  br i1 %t_4255, label %then_4256, label %end_4257
-then_4256:
-  call void @hkl_drop_std.string.String(i8* %slot_4125)
-  %t_4258 = bitcast i8* %live_4128 to i1*
-  store i1 false, i1* %t_4258
-  br label %end_4257
-end_4257:
-  %t_4259 = bitcast i8* %live_4116 to i1*
-  %t_4260 = load i1, i1* %t_4259
-  br i1 %t_4260, label %then_4261, label %end_4262
-then_4261:
-  call void @hkl_drop_hklc.ast.Module(i8* %slot_4113)
-  %t_4263 = bitcast i8* %live_4116 to i1*
-  store i1 false, i1* %t_4263
-  br label %end_4262
-end_4262:
-  %t_4264 = bitcast i8* %live_4096 to i1*
-  %t_4265 = load i1, i1* %t_4264
-  br i1 %t_4265, label %then_4266, label %end_4267
-then_4266:
-  call void @hkl_drop_std.list.List__hklc.ast.Written(i8* %slot_4093)
-  %t_4268 = bitcast i8* %live_4096 to i1*
-  store i1 false, i1* %t_4268
-  br label %end_4267
-end_4267:
-  %t_4269 = bitcast i8* %live_4034 to i1*
-  %t_4270 = load i1, i1* %t_4269
-  br i1 %t_4270, label %then_4271, label %end_4272
-then_4271:
-  call void @hkl_drop_std.list.List__std.list.List__std.string.String(i8* %slot_4031)
-  %t_4273 = bitcast i8* %live_4034 to i1*
-  store i1 false, i1* %t_4273
-  br label %end_4272
-end_4272:
-  %t_4274 = bitcast i8* %live_4025 to i1*
-  %t_4275 = load i1, i1* %t_4274
-  br i1 %t_4275, label %then_4276, label %end_4277
-then_4276:
-  call void @hkl_drop_std.list.List__std.list.List__std.string.String(i8* %slot_4022)
-  %t_4278 = bitcast i8* %live_4025 to i1*
-  store i1 false, i1* %t_4278
-  br label %end_4277
-end_4277:
-  %t_4279 = bitcast i8* %live_3878 to i1*
-  %t_4280 = load i1, i1* %t_4279
-  br i1 %t_4280, label %then_4281, label %end_4282
-then_4281:
-  call void @hkl_drop_std.list.List__int64(i8* %slot_3875)
-  %t_4283 = bitcast i8* %live_3878 to i1*
-  store i1 false, i1* %t_4283
-  br label %end_4282
-end_4282:
-  %t_4284 = bitcast i8* %live_3869 to i1*
-  %t_4285 = load i1, i1* %t_4284
-  br i1 %t_4285, label %then_4286, label %end_4287
-then_4286:
-  call void @hkl_drop_std.list.List__int64(i8* %slot_3866)
-  %t_4288 = bitcast i8* %live_3869 to i1*
+  br label %end_4214
+end_4214:
+  %t_4216 = bitcast i8* %live_4122 to i1*
+  %t_4217 = load i1, i1* %t_4216
+  br i1 %t_4217, label %then_4218, label %end_4219
+then_4218:
+  call void @hkl_drop_std.list.List__hklc.ast.FileImport(i8* %slot_4119)
+  %t_4220 = bitcast i8* %live_4122 to i1*
+  store i1 false, i1* %t_4220
+  br label %end_4219
+end_4219:
+  br label %step_4096
+step_4096:
+  %t_4221 = bitcast i8* %slot_4092 to i64*
+  %t_4222 = load i64, i64* %t_4221
+  %t_4223 = add i64 %t_4222, 1
+  %t_4224 = bitcast i8* %slot_4092 to i64*
+  store i64 %t_4223, i64* %t_4224
+  br label %for_4094
+end_4097:
+  %t_4225 = call %hkl_std.list.List__std.list.List__std.string.String @hkl_m_std.list.List__std.list.List__std.string.String_new()
+  %t_4228 = bitcast i8* %slot_4227 to %hkl_std.list.List__std.list.List__std.string.String*
+  store %hkl_std.list.List__std.list.List__std.string.String %t_4225, %hkl_std.list.List__std.list.List__std.string.String* %t_4228
+  %t_4231 = bitcast i8* %live_4230 to i1*
+  store i1 true, i1* %t_4231
+  %t_4232 = bitcast i8* %live_4230 to i1*
+  store i1 false, i1* %t_4232
+  %t_4233 = bitcast i8* %slot_4227 to %hkl_std.list.List__std.list.List__std.string.String*
+  %t_4234 = load %hkl_std.list.List__std.list.List__std.string.String, %hkl_std.list.List__std.list.List__std.string.String* %t_4233
+  %t_4237 = bitcast i8* %slot_4236 to %hkl_std.list.List__std.list.List__std.string.String*
+  store %hkl_std.list.List__std.list.List__std.string.String %t_4234, %hkl_std.list.List__std.list.List__std.string.String* %t_4237
+  %t_4240 = bitcast i8* %live_4239 to i1*
+  store i1 true, i1* %t_4240
+  %t_4241 = call i64 @hkl_m_std.list.List__hklc.load.Pending_len(i8* %slot_1261)
+  %t_4244 = bitcast i8* %slot_4243 to i64*
+  store i64 %t_4241, i64* %t_4244
+  %t_4245 = bitcast i8* %slot_4243 to i64*
+  %t_4246 = load i64, i64* %t_4245
+  %t_4249 = bitcast i8* %slot_4248 to i64*
+  store i64 0, i64* %t_4249
+  br label %for_4250
+for_4250:
+  %t_4254 = bitcast i8* %slot_4248 to i64*
+  %t_4255 = load i64, i64* %t_4254
+  %t_4256 = icmp slt i64 %t_4255, %t_4246
+  br i1 %t_4256, label %body_4251, label %end_4253
+body_4251:
+  %t_4257 = bitcast i8* %slot_4248 to i64*
+  %t_4258 = load i64, i64* %t_4257
+  %t_4259 = call i8* @hkl_m_std.list.List__hklc.load.Pending_at(i8* %slot_1261, i64 %t_4258)
+  %t_4260 = call %hkl_std.list.List__std.string.String @hkl_f_hklc.load.import_paths_of(i8* %t_4259, i8* %slot_973)
+  %t_4263 = bitcast i8* %slot_4262 to %hkl_std.list.List__std.string.String*
+  store %hkl_std.list.List__std.string.String %t_4260, %hkl_std.list.List__std.string.String* %t_4263
+  %t_4266 = bitcast i8* %live_4265 to i1*
+  store i1 true, i1* %t_4266
+  %t_4267 = bitcast i8* %slot_4262 to %hkl_std.list.List__std.string.String*
+  %t_4268 = load %hkl_std.list.List__std.string.String, %hkl_std.list.List__std.string.String* %t_4267
+  %t_4269 = bitcast i8* %live_4265 to i1*
+  store i1 false, i1* %t_4269
+  call void @hkl_m_std.list.List__std.list.List__std.string.String_push(i8* %slot_4236, %hkl_std.list.List__std.string.String %t_4268)
+  %t_4270 = bitcast i8* %live_4265 to i1*
+  %t_4271 = load i1, i1* %t_4270
+  br i1 %t_4271, label %then_4272, label %end_4273
+then_4272:
+  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_4262)
+  %t_4274 = bitcast i8* %live_4265 to i1*
+  store i1 false, i1* %t_4274
+  br label %end_4273
+end_4273:
+  br label %step_4252
+step_4252:
+  %t_4275 = bitcast i8* %slot_4248 to i64*
+  %t_4276 = load i64, i64* %t_4275
+  %t_4277 = add i64 %t_4276, 1
+  %t_4278 = bitcast i8* %slot_4248 to i64*
+  store i64 %t_4277, i64* %t_4278
+  br label %for_4250
+end_4253:
+  %t_4279 = bitcast i8* %live_4035 to i1*
+  store i1 false, i1* %t_4279
+  %t_4280 = bitcast i8* %slot_4032 to %hkl_std.list.List__hklc.ast.Item*
+  %t_4281 = load %hkl_std.list.List__hklc.ast.Item, %hkl_std.list.List__hklc.ast.Item* %t_4280
+  %t_4282 = bitcast i8* %live_4051 to i1*
+  store i1 false, i1* %t_4282
+  %t_4283 = bitcast i8* %slot_4048 to %hkl_std.list.List__int64*
+  %t_4284 = load %hkl_std.list.List__int64, %hkl_std.list.List__int64* %t_4283
+  %t_4285 = bitcast i8* %live_4067 to i1*
+  store i1 false, i1* %t_4285
+  %t_4286 = bitcast i8* %slot_4064 to %hkl_std.list.List__std.list.List__hklc.ast.FileImport*
+  %t_4287 = load %hkl_std.list.List__std.list.List__hklc.ast.FileImport, %hkl_std.list.List__std.list.List__hklc.ast.FileImport* %t_4286
+  %t_4288 = bitcast i8* %live_1058 to i1*
   store i1 false, i1* %t_4288
-  br label %end_4287
-end_4287:
-  %t_4289 = bitcast i8* %live_3862 to i1*
-  %t_4290 = load i1, i1* %t_4289
-  br i1 %t_4290, label %then_4291, label %end_4292
-then_4291:
-  call void @hkl_drop_std.list.List__std.list.List__hklc.ast.FileImport(i8* %slot_3859)
-  %t_4293 = bitcast i8* %live_3862 to i1*
-  store i1 false, i1* %t_4293
-  br label %end_4292
-end_4292:
-  %t_4294 = bitcast i8* %live_3853 to i1*
-  %t_4295 = load i1, i1* %t_4294
-  br i1 %t_4295, label %then_4296, label %end_4297
-then_4296:
-  call void @hkl_drop_std.list.List__std.list.List__hklc.ast.FileImport(i8* %slot_3850)
-  %t_4298 = bitcast i8* %live_3853 to i1*
-  store i1 false, i1* %t_4298
-  br label %end_4297
-end_4297:
-  %t_4299 = bitcast i8* %live_3846 to i1*
-  %t_4300 = load i1, i1* %t_4299
-  br i1 %t_4300, label %then_4301, label %end_4302
-then_4301:
-  call void @hkl_drop_std.list.List__int64(i8* %slot_3843)
-  %t_4303 = bitcast i8* %live_3846 to i1*
-  store i1 false, i1* %t_4303
-  br label %end_4302
-end_4302:
-  %t_4304 = bitcast i8* %live_3837 to i1*
-  %t_4305 = load i1, i1* %t_4304
-  br i1 %t_4305, label %then_4306, label %end_4307
-then_4306:
-  call void @hkl_drop_std.list.List__int64(i8* %slot_3834)
-  %t_4308 = bitcast i8* %live_3837 to i1*
+  %t_4289 = bitcast i8* %slot_1055 to %hkl_std.list.List__std.string.String*
+  %t_4290 = load %hkl_std.list.List__std.string.String, %hkl_std.list.List__std.string.String* %t_4289
+  %t_4291 = bitcast i8* %live_4083 to i1*
+  store i1 false, i1* %t_4291
+  %t_4292 = bitcast i8* %slot_4080 to %hkl_std.list.List__int64*
+  %t_4293 = load %hkl_std.list.List__int64, %hkl_std.list.List__int64* %t_4292
+  %t_4294 = bitcast i8* %slot_3416 to i64*
+  %t_4295 = load i64, i64* %t_4294
+  %t_4296 = call %hkl_std.list.List__hklc.ast.Written @hkl_m_std.list.List__hklc.ast.Written_new()
+  %t_4299 = bitcast i8* %slot_4298 to %hkl_std.list.List__hklc.ast.Written*
+  store %hkl_std.list.List__hklc.ast.Written %t_4296, %hkl_std.list.List__hklc.ast.Written* %t_4299
+  %t_4302 = bitcast i8* %live_4301 to i1*
+  store i1 true, i1* %t_4302
+  %t_4303 = bitcast i8* %slot_4298 to %hkl_std.list.List__hklc.ast.Written*
+  %t_4304 = load %hkl_std.list.List__hklc.ast.Written, %hkl_std.list.List__hklc.ast.Written* %t_4303
+  %t_4305 = bitcast i8* %live_4239 to i1*
+  store i1 false, i1* %t_4305
+  %t_4306 = bitcast i8* %slot_4236 to %hkl_std.list.List__std.list.List__std.string.String*
+  %t_4307 = load %hkl_std.list.List__std.list.List__std.string.String, %hkl_std.list.List__std.list.List__std.string.String* %t_4306
+  %t_4308 = bitcast i8* %live_4301 to i1*
   store i1 false, i1* %t_4308
-  br label %end_4307
-end_4307:
-  %t_4309 = bitcast i8* %live_3830 to i1*
-  %t_4310 = load i1, i1* %t_4309
-  br i1 %t_4310, label %then_4311, label %end_4312
-then_4311:
-  call void @hkl_drop_std.list.List__hklc.ast.Item(i8* %slot_3827)
-  %t_4313 = bitcast i8* %live_3830 to i1*
-  store i1 false, i1* %t_4313
-  br label %end_4312
-end_4312:
-  %t_4314 = bitcast i8* %live_3821 to i1*
-  %t_4315 = load i1, i1* %t_4314
-  br i1 %t_4315, label %then_4316, label %end_4317
-then_4316:
-  call void @hkl_drop_std.list.List__hklc.ast.Item(i8* %slot_3818)
-  %t_4318 = bitcast i8* %live_3821 to i1*
-  store i1 false, i1* %t_4318
-  br label %end_4317
-end_4317:
-  %t_4319 = bitcast i8* %live_3431 to i1*
-  %t_4320 = load i1, i1* %t_4319
-  br i1 %t_4320, label %then_4321, label %end_4322
-then_4321:
-  call void @hkl_drop_hklc.ast.CodeUnits(i8* %slot_3428)
-  %t_4323 = bitcast i8* %live_3431 to i1*
-  store i1 false, i1* %t_4323
-  br label %end_4322
-end_4322:
-  %t_4324 = bitcast i8* %live_3422 to i1*
-  %t_4325 = load i1, i1* %t_4324
-  br i1 %t_4325, label %then_4326, label %end_4327
-then_4326:
-  call void @hkl_drop_hklc.ast.CodeUnits(i8* %slot_3419)
-  %t_4328 = bitcast i8* %live_3422 to i1*
-  store i1 false, i1* %t_4328
-  br label %end_4327
-end_4327:
-  %t_4329 = bitcast i8* %live_3316 to i1*
-  %t_4330 = load i1, i1* %t_4329
-  br i1 %t_4330, label %then_4331, label %end_4332
-then_4331:
-  call void @hkl_drop_std.list.List__hklc.token.Span(i8* %slot_3313)
-  %t_4333 = bitcast i8* %live_3316 to i1*
-  store i1 false, i1* %t_4333
-  br label %end_4332
-end_4332:
-  %t_4334 = bitcast i8* %live_3307 to i1*
-  %t_4335 = load i1, i1* %t_4334
-  br i1 %t_4335, label %then_4336, label %end_4337
-then_4336:
-  call void @hkl_drop_std.list.List__hklc.token.Span(i8* %slot_3304)
-  %t_4338 = bitcast i8* %live_3307 to i1*
-  store i1 false, i1* %t_4338
-  br label %end_4337
-end_4337:
-  %t_4339 = bitcast i8* %live_3300 to i1*
-  %t_4340 = load i1, i1* %t_4339
-  br i1 %t_4340, label %then_4341, label %end_4342
-then_4341:
-  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_3297)
-  %t_4343 = bitcast i8* %live_3300 to i1*
-  store i1 false, i1* %t_4343
-  br label %end_4342
-end_4342:
-  %t_4344 = bitcast i8* %live_3291 to i1*
-  %t_4345 = load i1, i1* %t_4344
-  br i1 %t_4345, label %then_4346, label %end_4347
-then_4346:
-  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_3288)
-  %t_4348 = bitcast i8* %live_3291 to i1*
-  store i1 false, i1* %t_4348
-  br label %end_4347
-end_4347:
-  %t_4349 = bitcast i8* %live_3284 to i1*
-  %t_4350 = load i1, i1* %t_4349
-  br i1 %t_4350, label %then_4351, label %end_4352
-then_4351:
-  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_3281)
-  %t_4353 = bitcast i8* %live_3284 to i1*
-  store i1 false, i1* %t_4353
-  br label %end_4352
-end_4352:
-  %t_4354 = bitcast i8* %live_3275 to i1*
-  %t_4355 = load i1, i1* %t_4354
-  br i1 %t_4355, label %then_4356, label %end_4357
-then_4356:
-  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_3272)
-  %t_4358 = bitcast i8* %live_3275 to i1*
-  store i1 false, i1* %t_4358
-  br label %end_4357
-end_4357:
-  %t_4359 = bitcast i8* %live_3250 to i1*
-  %t_4360 = load i1, i1* %t_4359
-  br i1 %t_4360, label %then_4361, label %end_4362
-then_4361:
-  call void @hkl_drop_std.string.String(i8* %slot_3247)
-  %t_4363 = bitcast i8* %live_3250 to i1*
-  store i1 false, i1* %t_4363
-  br label %end_4362
-end_4362:
-  %t_4364 = bitcast i8* %live_3241 to i1*
-  %t_4365 = load i1, i1* %t_4364
-  br i1 %t_4365, label %then_4366, label %end_4367
-then_4366:
-  call void @hkl_drop_std.string.String(i8* %slot_3238)
-  %t_4368 = bitcast i8* %live_3241 to i1*
-  store i1 false, i1* %t_4368
-  br label %end_4367
-end_4367:
-  %t_4369 = bitcast i8* %live_2957 to i1*
-  %t_4370 = load i1, i1* %t_4369
-  br i1 %t_4370, label %then_4371, label %end_4372
-then_4371:
-  call void @hkl_drop_hklc.load.Link(i8* %slot_2954)
-  %t_4373 = bitcast i8* %live_2957 to i1*
-  store i1 false, i1* %t_4373
-  br label %end_4372
-end_4372:
-  %t_4374 = bitcast i8* %live_2948 to i1*
-  %t_4375 = load i1, i1* %t_4374
-  br i1 %t_4375, label %then_4376, label %end_4377
-then_4376:
-  call void @hkl_drop_hklc.load.Link(i8* %slot_2945)
-  %t_4378 = bitcast i8* %live_2948 to i1*
-  store i1 false, i1* %t_4378
-  br label %end_4377
-end_4377:
-  %t_4379 = bitcast i8* %live_2426 to i1*
-  %t_4380 = load i1, i1* %t_4379
-  br i1 %t_4380, label %then_4381, label %end_4382
-then_4381:
-  call void @hkl_drop_std.string.String(i8* %slot_2423)
-  %t_4383 = bitcast i8* %live_2426 to i1*
-  store i1 false, i1* %t_4383
-  br label %end_4382
-end_4382:
-  %t_4384 = bitcast i8* %live_2417 to i1*
-  %t_4385 = load i1, i1* %t_4384
-  br i1 %t_4385, label %then_4386, label %end_4387
-then_4386:
-  call void @hkl_drop_std.string.String(i8* %slot_2414)
-  %t_4388 = bitcast i8* %live_2417 to i1*
-  store i1 false, i1* %t_4388
-  br label %end_4387
-end_4387:
-  %t_4389 = bitcast i8* %live_2371 to i1*
-  %t_4390 = load i1, i1* %t_4389
-  br i1 %t_4390, label %then_4391, label %end_4392
-then_4391:
-  call void @hkl_drop_std.string.String(i8* %slot_2368)
-  %t_4393 = bitcast i8* %live_2371 to i1*
-  store i1 false, i1* %t_4393
-  br label %end_4392
-end_4392:
-  %t_4394 = bitcast i8* %live_2362 to i1*
-  %t_4395 = load i1, i1* %t_4394
-  br i1 %t_4395, label %then_4396, label %end_4397
-then_4396:
-  call void @hkl_drop_std.string.String(i8* %slot_2359)
-  %t_4398 = bitcast i8* %live_2362 to i1*
+  %t_4309 = insertvalue %hkl_hklc.ast.Module zeroinitializer, %hkl_std.list.List__hklc.ast.Item %t_4281, 0
+  %t_4310 = insertvalue %hkl_hklc.ast.Module %t_4309, %hkl_std.list.List__int64 %t_4284, 1
+  %t_4311 = insertvalue %hkl_hklc.ast.Module %t_4310, %hkl_std.list.List__std.list.List__hklc.ast.FileImport %t_4287, 2
+  %t_4312 = insertvalue %hkl_hklc.ast.Module %t_4311, %hkl_std.list.List__std.string.String %t_4290, 3
+  %t_4313 = insertvalue %hkl_hklc.ast.Module %t_4312, %hkl_std.list.List__int64 %t_4293, 4
+  %t_4314 = insertvalue %hkl_hklc.ast.Module %t_4313, i64 %t_4295, 5
+  %t_4315 = insertvalue %hkl_hklc.ast.Module %t_4314, %hkl_std.list.List__hklc.ast.Written %t_4304, 6
+  %t_4316 = insertvalue %hkl_hklc.ast.Module %t_4315, %hkl_std.list.List__std.list.List__std.string.String %t_4307, 7
+  %t_4319 = bitcast i8* %slot_4318 to %hkl_hklc.ast.Module*
+  store %hkl_hklc.ast.Module %t_4316, %hkl_hklc.ast.Module* %t_4319
+  %t_4322 = bitcast i8* %live_4321 to i1*
+  store i1 true, i1* %t_4322
+  %t_4323 = call i8* @hkl_m_std.list.List__std.string.String_at(i8* %slot_3466, i64 0)
+  %t_4324 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_4323)
+  %t_4327 = bitcast i8* %slot_4326 to { i8*, i64 }*
+  store { i8*, i64 } %t_4324, { i8*, i64 }* %t_4327
+  %t_4328 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_4326)
+  %t_4331 = bitcast i8* %slot_4330 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_4328, %hkl_std.string.String* %t_4331
+  %t_4334 = bitcast i8* %live_4333 to i1*
+  store i1 true, i1* %t_4334
+  %t_4335 = bitcast i8* %live_4333 to i1*
+  store i1 false, i1* %t_4335
+  %t_4336 = bitcast i8* %slot_4330 to %hkl_std.string.String*
+  %t_4337 = load %hkl_std.string.String, %hkl_std.string.String* %t_4336
+  %t_4340 = bitcast i8* %slot_4339 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_4337, %hkl_std.string.String* %t_4340
+  %t_4343 = bitcast i8* %live_4342 to i1*
+  store i1 true, i1* %t_4343
+  %t_4344 = call %hkl_std.list.List__std.string.String @hkl_m_std.list.List__std.string.String_new()
+  %t_4347 = bitcast i8* %slot_4346 to %hkl_std.list.List__std.string.String*
+  store %hkl_std.list.List__std.string.String %t_4344, %hkl_std.list.List__std.string.String* %t_4347
+  %t_4350 = bitcast i8* %live_4349 to i1*
+  store i1 true, i1* %t_4350
+  %t_4351 = bitcast i8* %live_4349 to i1*
+  store i1 false, i1* %t_4351
+  %t_4352 = bitcast i8* %slot_4346 to %hkl_std.list.List__std.string.String*
+  %t_4353 = load %hkl_std.list.List__std.string.String, %hkl_std.list.List__std.string.String* %t_4352
+  %t_4356 = bitcast i8* %slot_4355 to %hkl_std.list.List__std.string.String*
+  store %hkl_std.list.List__std.string.String %t_4353, %hkl_std.list.List__std.string.String* %t_4356
+  %t_4359 = bitcast i8* %live_4358 to i1*
+  store i1 true, i1* %t_4359
+  %t_4360 = bitcast i8* %slot_569 to %hkl_hklc.packages.PackageGraph*
+  %t_4361 = getelementptr %hkl_hklc.packages.PackageGraph, %hkl_hklc.packages.PackageGraph* %t_4360, i32 0, i32 2
+  %t_4362 = bitcast %hkl_std.list.List__std.string.String* %t_4361 to i8*
+  %t_4363 = call i64 @hkl_m_std.list.List__std.string.String_len(i8* %t_4362)
+  %t_4366 = bitcast i8* %slot_4365 to i64*
+  store i64 %t_4363, i64* %t_4366
+  %t_4367 = bitcast i8* %slot_4365 to i64*
+  %t_4368 = load i64, i64* %t_4367
+  %t_4371 = bitcast i8* %slot_4370 to i64*
+  store i64 0, i64* %t_4371
+  br label %for_4372
+for_4372:
+  %t_4376 = bitcast i8* %slot_4370 to i64*
+  %t_4377 = load i64, i64* %t_4376
+  %t_4378 = icmp slt i64 %t_4377, %t_4368
+  br i1 %t_4378, label %body_4373, label %end_4375
+body_4373:
+  %t_4379 = bitcast i8* %slot_569 to %hkl_hklc.packages.PackageGraph*
+  %t_4380 = getelementptr %hkl_hklc.packages.PackageGraph, %hkl_hklc.packages.PackageGraph* %t_4379, i32 0, i32 2
+  %t_4381 = bitcast %hkl_std.list.List__std.string.String* %t_4380 to i8*
+  %t_4382 = bitcast i8* %slot_4370 to i64*
+  %t_4383 = load i64, i64* %t_4382
+  %t_4384 = call i8* @hkl_m_std.list.List__std.string.String_at(i8* %t_4381, i64 %t_4383)
+  %t_4385 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %t_4384)
+  %t_4388 = bitcast i8* %slot_4387 to { i8*, i64 }*
+  store { i8*, i64 } %t_4385, { i8*, i64 }* %t_4388
+  %t_4389 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_4387)
+  %t_4392 = bitcast i8* %slot_4391 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_4389, %hkl_std.string.String* %t_4392
+  %t_4395 = bitcast i8* %live_4394 to i1*
+  store i1 true, i1* %t_4395
+  %t_4396 = bitcast i8* %slot_4391 to %hkl_std.string.String*
+  %t_4397 = load %hkl_std.string.String, %hkl_std.string.String* %t_4396
+  %t_4398 = bitcast i8* %live_4394 to i1*
   store i1 false, i1* %t_4398
-  br label %end_4397
-end_4397:
-  %t_4399 = bitcast i8* %live_2343 to i1*
+  call void @hkl_m_std.list.List__std.string.String_push(i8* %slot_4355, %hkl_std.string.String %t_4397)
+  %t_4399 = bitcast i8* %live_4394 to i1*
   %t_4400 = load i1, i1* %t_4399
   br i1 %t_4400, label %then_4401, label %end_4402
 then_4401:
-  call void @hkl_drop_std.string.String(i8* %slot_2340)
-  %t_4403 = bitcast i8* %live_2343 to i1*
+  call void @hkl_drop_std.string.String(i8* %slot_4391)
+  %t_4403 = bitcast i8* %live_4394 to i1*
   store i1 false, i1* %t_4403
   br label %end_4402
 end_4402:
-  %t_4404 = bitcast i8* %live_2334 to i1*
-  %t_4405 = load i1, i1* %t_4404
-  br i1 %t_4405, label %then_4406, label %end_4407
-then_4406:
-  call void @hkl_drop_std.string.String(i8* %slot_2331)
-  %t_4408 = bitcast i8* %live_2334 to i1*
+  br label %step_4374
+step_4374:
+  %t_4404 = bitcast i8* %slot_4370 to i64*
+  %t_4405 = load i64, i64* %t_4404
+  %t_4406 = add i64 %t_4405, 1
+  %t_4407 = bitcast i8* %slot_4370 to i64*
+  store i64 %t_4406, i64* %t_4407
+  br label %for_4372
+end_4375:
+  %t_4408 = bitcast i8* %live_944 to i1*
   store i1 false, i1* %t_4408
-  br label %end_4407
-end_4407:
-  %t_4409 = bitcast i8* %live_1104 to i1*
-  %t_4410 = load i1, i1* %t_4409
-  br i1 %t_4410, label %then_4411, label %end_4412
-then_4411:
-  call void @hkl_drop_std.list.List__hklc.load.Pending(i8* %slot_1101)
-  %t_4413 = bitcast i8* %live_1104 to i1*
-  store i1 false, i1* %t_4413
-  br label %end_4412
-end_4412:
-  %t_4414 = bitcast i8* %live_1095 to i1*
-  %t_4415 = load i1, i1* %t_4414
-  br i1 %t_4415, label %then_4416, label %end_4417
-then_4416:
-  call void @hkl_drop_std.list.List__hklc.load.Pending(i8* %slot_1092)
-  %t_4418 = bitcast i8* %live_1095 to i1*
-  store i1 false, i1* %t_4418
-  br label %end_4417
-end_4417:
-  %t_4419 = bitcast i8* %live_1005 to i1*
-  %t_4420 = load i1, i1* %t_4419
-  br i1 %t_4420, label %then_4421, label %end_4422
-then_4421:
-  call void @hkl_drop_std.list.List__hklc.load.Pending(i8* %slot_1002)
-  %t_4423 = bitcast i8* %live_1005 to i1*
+  %t_4409 = bitcast i8* %slot_941 to %hkl_std.list.List__hklc.load.SourceFile*
+  %t_4410 = load %hkl_std.list.List__hklc.load.SourceFile, %hkl_std.list.List__hklc.load.SourceFile* %t_4409
+  %t_4411 = bitcast i8* %live_4321 to i1*
+  store i1 false, i1* %t_4411
+  %t_4412 = bitcast i8* %slot_4318 to %hkl_hklc.ast.Module*
+  %t_4413 = load %hkl_hklc.ast.Module, %hkl_hklc.ast.Module* %t_4412
+  %t_4414 = bitcast i8* %live_960 to i1*
+  store i1 false, i1* %t_4414
+  %t_4415 = bitcast i8* %slot_957 to %hkl_std.list.List__hklc.ast.Diag*
+  %t_4416 = load %hkl_std.list.List__hklc.ast.Diag, %hkl_std.list.List__hklc.ast.Diag* %t_4415
+  %t_4417 = bitcast i8* %live_3142 to i1*
+  store i1 false, i1* %t_4417
+  %t_4418 = bitcast i8* %slot_3139 to %hkl_hklc.load.Link*
+  %t_4419 = load %hkl_hklc.load.Link, %hkl_hklc.load.Link* %t_4418
+  %t_4420 = bitcast i8* %live_2508 to i1*
+  store i1 false, i1* %t_4420
+  %t_4421 = bitcast i8* %slot_2505 to %hkl_std.string.String*
+  %t_4422 = load %hkl_std.string.String, %hkl_std.string.String* %t_4421
+  %t_4423 = bitcast i8* %live_3616 to i1*
   store i1 false, i1* %t_4423
-  br label %end_4422
-end_4422:
-  %t_4424 = bitcast i8* %live_996 to i1*
-  %t_4425 = load i1, i1* %t_4424
-  br i1 %t_4425, label %then_4426, label %end_4427
-then_4426:
-  call void @hkl_drop_std.list.List__hklc.load.Pending(i8* %slot_993)
-  %t_4428 = bitcast i8* %live_996 to i1*
-  store i1 false, i1* %t_4428
-  br label %end_4427
-end_4427:
-  %t_4429 = bitcast i8* %live_989 to i1*
-  %t_4430 = load i1, i1* %t_4429
-  br i1 %t_4430, label %then_4431, label %end_4432
-then_4431:
-  call void @hkl_drop_std.list.List__std.list.List__hklc.load.Wanted(i8* %slot_986)
-  %t_4433 = bitcast i8* %live_989 to i1*
-  store i1 false, i1* %t_4433
-  br label %end_4432
-end_4432:
-  %t_4434 = bitcast i8* %live_980 to i1*
-  %t_4435 = load i1, i1* %t_4434
-  br i1 %t_4435, label %then_4436, label %end_4437
-then_4436:
-  call void @hkl_drop_std.list.List__std.list.List__hklc.load.Wanted(i8* %slot_977)
-  %t_4438 = bitcast i8* %live_980 to i1*
-  store i1 false, i1* %t_4438
-  br label %end_4437
-end_4437:
-  %t_4439 = bitcast i8* %live_973 to i1*
-  %t_4440 = load i1, i1* %t_4439
-  br i1 %t_4440, label %then_4441, label %end_4442
-then_4441:
-  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_970)
-  %t_4443 = bitcast i8* %live_973 to i1*
-  store i1 false, i1* %t_4443
-  br label %end_4442
-end_4442:
-  %t_4444 = bitcast i8* %live_964 to i1*
+  %t_4424 = bitcast i8* %slot_3613 to %hkl_hklc.ast.CodeUnits*
+  %t_4425 = load %hkl_hklc.ast.CodeUnits, %hkl_hklc.ast.CodeUnits* %t_4424
+  %t_4426 = bitcast i8* %live_2591 to i1*
+  store i1 false, i1* %t_4426
+  %t_4427 = bitcast i8* %slot_2588 to %hkl_std.string.String*
+  %t_4428 = load %hkl_std.string.String, %hkl_std.string.String* %t_4427
+  %t_4429 = bitcast i8* %live_4342 to i1*
+  store i1 false, i1* %t_4429
+  %t_4430 = bitcast i8* %slot_4339 to %hkl_std.string.String*
+  %t_4431 = load %hkl_std.string.String, %hkl_std.string.String* %t_4430
+  %t_4432 = bitcast i8* %live_4358 to i1*
+  store i1 false, i1* %t_4432
+  %t_4433 = bitcast i8* %slot_4355 to %hkl_std.list.List__std.string.String*
+  %t_4434 = load %hkl_std.list.List__std.string.String, %hkl_std.list.List__std.string.String* %t_4433
+  %t_4435 = insertvalue %hkl_hklc.load.Loaded zeroinitializer, %hkl_std.list.List__hklc.load.SourceFile %t_4410, 0
+  %t_4436 = insertvalue %hkl_hklc.load.Loaded %t_4435, %hkl_hklc.ast.Module %t_4413, 1
+  %t_4437 = insertvalue %hkl_hklc.load.Loaded %t_4436, %hkl_std.list.List__hklc.ast.Diag %t_4416, 2
+  %t_4438 = insertvalue %hkl_hklc.load.Loaded %t_4437, %hkl_hklc.load.Link %t_4419, 3
+  %t_4439 = insertvalue %hkl_hklc.load.Loaded %t_4438, %hkl_std.string.String %t_4422, 4
+  %t_4440 = insertvalue %hkl_hklc.load.Loaded %t_4439, %hkl_hklc.ast.CodeUnits %t_4425, 5
+  %t_4441 = insertvalue %hkl_hklc.load.Loaded %t_4440, %hkl_std.string.String %t_4428, 6
+  %t_4442 = insertvalue %hkl_hklc.load.Loaded %t_4441, %hkl_std.string.String %t_4431, 7
+  %t_4443 = insertvalue %hkl_hklc.load.Loaded %t_4442, %hkl_std.list.List__std.string.String %t_4434, 8
+  %t_4444 = bitcast i8* %live_4358 to i1*
   %t_4445 = load i1, i1* %t_4444
   br i1 %t_4445, label %then_4446, label %end_4447
 then_4446:
-  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_961)
-  %t_4448 = bitcast i8* %live_964 to i1*
+  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_4355)
+  %t_4448 = bitcast i8* %live_4358 to i1*
   store i1 false, i1* %t_4448
   br label %end_4447
 end_4447:
-  %t_4449 = bitcast i8* %live_957 to i1*
+  %t_4449 = bitcast i8* %live_4349 to i1*
   %t_4450 = load i1, i1* %t_4449
   br i1 %t_4450, label %then_4451, label %end_4452
 then_4451:
-  call void @hkl_drop_std.list.List__hklc.link.LinkFile(i8* %slot_954)
-  %t_4453 = bitcast i8* %live_957 to i1*
+  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_4346)
+  %t_4453 = bitcast i8* %live_4349 to i1*
   store i1 false, i1* %t_4453
   br label %end_4452
 end_4452:
-  %t_4454 = bitcast i8* %live_948 to i1*
+  %t_4454 = bitcast i8* %live_4342 to i1*
   %t_4455 = load i1, i1* %t_4454
   br i1 %t_4455, label %then_4456, label %end_4457
 then_4456:
-  call void @hkl_drop_std.list.List__hklc.link.LinkFile(i8* %slot_945)
-  %t_4458 = bitcast i8* %live_948 to i1*
+  call void @hkl_drop_std.string.String(i8* %slot_4339)
+  %t_4458 = bitcast i8* %live_4342 to i1*
   store i1 false, i1* %t_4458
   br label %end_4457
 end_4457:
-  %t_4459 = bitcast i8* %live_941 to i1*
+  %t_4459 = bitcast i8* %live_4333 to i1*
   %t_4460 = load i1, i1* %t_4459
   br i1 %t_4460, label %then_4461, label %end_4462
 then_4461:
-  call void @hkl_drop_std.map.Map__std.string.String__int64(i8* %slot_938)
-  %t_4463 = bitcast i8* %live_941 to i1*
+  call void @hkl_drop_std.string.String(i8* %slot_4330)
+  %t_4463 = bitcast i8* %live_4333 to i1*
   store i1 false, i1* %t_4463
   br label %end_4462
 end_4462:
-  %t_4464 = bitcast i8* %live_932 to i1*
+  %t_4464 = bitcast i8* %live_4321 to i1*
   %t_4465 = load i1, i1* %t_4464
   br i1 %t_4465, label %then_4466, label %end_4467
 then_4466:
-  call void @hkl_drop_std.map.Map__std.string.String__int64(i8* %slot_929)
-  %t_4468 = bitcast i8* %live_932 to i1*
+  call void @hkl_drop_hklc.ast.Module(i8* %slot_4318)
+  %t_4468 = bitcast i8* %live_4321 to i1*
   store i1 false, i1* %t_4468
   br label %end_4467
 end_4467:
-  %t_4469 = bitcast i8* %live_891 to i1*
+  %t_4469 = bitcast i8* %live_4301 to i1*
   %t_4470 = load i1, i1* %t_4469
   br i1 %t_4470, label %then_4471, label %end_4472
 then_4471:
-  call void @hkl_drop_std.list.List__hklc.load.Package(i8* %slot_888)
-  %t_4473 = bitcast i8* %live_891 to i1*
+  call void @hkl_drop_std.list.List__hklc.ast.Written(i8* %slot_4298)
+  %t_4473 = bitcast i8* %live_4301 to i1*
   store i1 false, i1* %t_4473
   br label %end_4472
 end_4472:
-  %t_4474 = bitcast i8* %live_882 to i1*
+  %t_4474 = bitcast i8* %live_4239 to i1*
   %t_4475 = load i1, i1* %t_4474
   br i1 %t_4475, label %then_4476, label %end_4477
 then_4476:
-  call void @hkl_drop_std.list.List__hklc.load.Package(i8* %slot_879)
-  %t_4478 = bitcast i8* %live_882 to i1*
+  call void @hkl_drop_std.list.List__std.list.List__std.string.String(i8* %slot_4236)
+  %t_4478 = bitcast i8* %live_4239 to i1*
   store i1 false, i1* %t_4478
   br label %end_4477
 end_4477:
-  %t_4479 = bitcast i8* %live_875 to i1*
+  %t_4479 = bitcast i8* %live_4230 to i1*
   %t_4480 = load i1, i1* %t_4479
   br i1 %t_4480, label %then_4481, label %end_4482
 then_4481:
-  call void @hkl_drop_std.list.List__hklc.ast.Diag(i8* %slot_872)
-  %t_4483 = bitcast i8* %live_875 to i1*
+  call void @hkl_drop_std.list.List__std.list.List__std.string.String(i8* %slot_4227)
+  %t_4483 = bitcast i8* %live_4230 to i1*
   store i1 false, i1* %t_4483
   br label %end_4482
 end_4482:
-  %t_4484 = bitcast i8* %live_866 to i1*
+  %t_4484 = bitcast i8* %live_4083 to i1*
   %t_4485 = load i1, i1* %t_4484
   br i1 %t_4485, label %then_4486, label %end_4487
 then_4486:
-  call void @hkl_drop_std.list.List__hklc.ast.Diag(i8* %slot_863)
-  %t_4488 = bitcast i8* %live_866 to i1*
+  call void @hkl_drop_std.list.List__int64(i8* %slot_4080)
+  %t_4488 = bitcast i8* %live_4083 to i1*
   store i1 false, i1* %t_4488
   br label %end_4487
 end_4487:
-  %t_4489 = bitcast i8* %live_859 to i1*
+  %t_4489 = bitcast i8* %live_4074 to i1*
   %t_4490 = load i1, i1* %t_4489
   br i1 %t_4490, label %then_4491, label %end_4492
 then_4491:
-  call void @hkl_drop_std.list.List__hklc.load.SourceFile(i8* %slot_856)
-  %t_4493 = bitcast i8* %live_859 to i1*
+  call void @hkl_drop_std.list.List__int64(i8* %slot_4071)
+  %t_4493 = bitcast i8* %live_4074 to i1*
   store i1 false, i1* %t_4493
   br label %end_4492
 end_4492:
-  %t_4494 = bitcast i8* %live_850 to i1*
+  %t_4494 = bitcast i8* %live_4067 to i1*
   %t_4495 = load i1, i1* %t_4494
   br i1 %t_4495, label %then_4496, label %end_4497
 then_4496:
-  call void @hkl_drop_std.list.List__hklc.load.SourceFile(i8* %slot_847)
-  %t_4498 = bitcast i8* %live_850 to i1*
+  call void @hkl_drop_std.list.List__std.list.List__hklc.ast.FileImport(i8* %slot_4064)
+  %t_4498 = bitcast i8* %live_4067 to i1*
   store i1 false, i1* %t_4498
   br label %end_4497
 end_4497:
-  %t_4499 = bitcast i8* %live_497 to i1*
+  %t_4499 = bitcast i8* %live_4058 to i1*
   %t_4500 = load i1, i1* %t_4499
   br i1 %t_4500, label %then_4501, label %end_4502
 then_4501:
-  call void @hkl_drop_hklc.packages.PackageGraph(i8* %slot_494)
-  %t_4503 = bitcast i8* %live_497 to i1*
+  call void @hkl_drop_std.list.List__std.list.List__hklc.ast.FileImport(i8* %slot_4055)
+  %t_4503 = bitcast i8* %live_4058 to i1*
   store i1 false, i1* %t_4503
   br label %end_4502
 end_4502:
-  %t_4504 = bitcast i8* %live_488 to i1*
+  %t_4504 = bitcast i8* %live_4051 to i1*
   %t_4505 = load i1, i1* %t_4504
   br i1 %t_4505, label %then_4506, label %end_4507
 then_4506:
-  call void @hkl_drop_hklc.packages.PackageGraph(i8* %slot_485)
-  %t_4508 = bitcast i8* %live_488 to i1*
+  call void @hkl_drop_std.list.List__int64(i8* %slot_4048)
+  %t_4508 = bitcast i8* %live_4051 to i1*
   store i1 false, i1* %t_4508
   br label %end_4507
 end_4507:
-  %t_4509 = bitcast i8* %live_481 to i1*
+  %t_4509 = bitcast i8* %live_4042 to i1*
   %t_4510 = load i1, i1* %t_4509
   br i1 %t_4510, label %then_4511, label %end_4512
 then_4511:
-  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_478)
-  %t_4513 = bitcast i8* %live_481 to i1*
+  call void @hkl_drop_std.list.List__int64(i8* %slot_4039)
+  %t_4513 = bitcast i8* %live_4042 to i1*
   store i1 false, i1* %t_4513
   br label %end_4512
 end_4512:
-  %t_4514 = bitcast i8* %live_469 to i1*
+  %t_4514 = bitcast i8* %live_4035 to i1*
   %t_4515 = load i1, i1* %t_4514
   br i1 %t_4515, label %then_4516, label %end_4517
 then_4516:
-  call void @hkl_drop_std.string.String(i8* %slot_466)
-  %t_4518 = bitcast i8* %live_469 to i1*
+  call void @hkl_drop_std.list.List__hklc.ast.Item(i8* %slot_4032)
+  %t_4518 = bitcast i8* %live_4035 to i1*
   store i1 false, i1* %t_4518
   br label %end_4517
 end_4517:
-  %t_4519 = bitcast i8* %live_460 to i1*
+  %t_4519 = bitcast i8* %live_4026 to i1*
   %t_4520 = load i1, i1* %t_4519
   br i1 %t_4520, label %then_4521, label %end_4522
 then_4521:
-  call void @hkl_drop_std.string.String(i8* %slot_457)
-  %t_4523 = bitcast i8* %live_460 to i1*
+  call void @hkl_drop_std.list.List__hklc.ast.Item(i8* %slot_4023)
+  %t_4523 = bitcast i8* %live_4026 to i1*
   store i1 false, i1* %t_4523
   br label %end_4522
 end_4522:
-  %t_4524 = bitcast i8* %live_378 to i1*
+  %t_4524 = bitcast i8* %live_3616 to i1*
   %t_4525 = load i1, i1* %t_4524
   br i1 %t_4525, label %then_4526, label %end_4527
 then_4526:
-  call void @hkl_drop_std.string.String(i8* %slot_375)
-  %t_4528 = bitcast i8* %live_378 to i1*
+  call void @hkl_drop_hklc.ast.CodeUnits(i8* %slot_3613)
+  %t_4528 = bitcast i8* %live_3616 to i1*
   store i1 false, i1* %t_4528
   br label %end_4527
 end_4527:
-  %t_4529 = bitcast i8* %live_369 to i1*
+  %t_4529 = bitcast i8* %live_3607 to i1*
   %t_4530 = load i1, i1* %t_4529
   br i1 %t_4530, label %then_4531, label %end_4532
 then_4531:
-  call void @hkl_drop_std.string.String(i8* %slot_366)
-  %t_4533 = bitcast i8* %live_369 to i1*
+  call void @hkl_drop_hklc.ast.CodeUnits(i8* %slot_3604)
+  %t_4533 = bitcast i8* %live_3607 to i1*
   store i1 false, i1* %t_4533
   br label %end_4532
 end_4532:
-  %t_4534 = bitcast i8* %live_25 to i1*
+  %t_4534 = bitcast i8* %live_3501 to i1*
   %t_4535 = load i1, i1* %t_4534
   br i1 %t_4535, label %then_4536, label %end_4537
 then_4536:
-  call void @hkl_drop_std.string.String(i8* %slot_22)
-  %t_4538 = bitcast i8* %live_25 to i1*
+  call void @hkl_drop_std.list.List__hklc.token.Span(i8* %slot_3498)
+  %t_4538 = bitcast i8* %live_3501 to i1*
   store i1 false, i1* %t_4538
   br label %end_4537
 end_4537:
-  %t_4539 = bitcast i8* %live_16 to i1*
+  %t_4539 = bitcast i8* %live_3492 to i1*
   %t_4540 = load i1, i1* %t_4539
   br i1 %t_4540, label %then_4541, label %end_4542
 then_4541:
-  call void @hkl_drop_std.string.String(i8* %slot_13)
-  %t_4543 = bitcast i8* %live_16 to i1*
+  call void @hkl_drop_std.list.List__hklc.token.Span(i8* %slot_3489)
+  %t_4543 = bitcast i8* %live_3492 to i1*
   store i1 false, i1* %t_4543
   br label %end_4542
 end_4542:
-  ret %hkl_hklc.load.Loaded %t_4238
-dead_4545:
-  %t_4544 = bitcast i8* %live_4153 to i1*
-  %t_4546 = load i1, i1* %t_4544
-  br i1 %t_4546, label %then_4547, label %end_4548
-then_4547:
-  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_4150)
-  %t_4549 = bitcast i8* %live_4153 to i1*
-  store i1 false, i1* %t_4549
-  br label %end_4548
-end_4548:
-  %t_4550 = bitcast i8* %live_4144 to i1*
-  %t_4551 = load i1, i1* %t_4550
-  br i1 %t_4551, label %then_4552, label %end_4553
-then_4552:
-  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_4141)
-  %t_4554 = bitcast i8* %live_4144 to i1*
-  store i1 false, i1* %t_4554
-  br label %end_4553
-end_4553:
-  %t_4555 = bitcast i8* %live_4137 to i1*
-  %t_4556 = load i1, i1* %t_4555
-  br i1 %t_4556, label %then_4557, label %end_4558
-then_4557:
-  call void @hkl_drop_std.string.String(i8* %slot_4134)
-  %t_4559 = bitcast i8* %live_4137 to i1*
-  store i1 false, i1* %t_4559
-  br label %end_4558
-end_4558:
-  %t_4560 = bitcast i8* %live_4128 to i1*
-  %t_4561 = load i1, i1* %t_4560
-  br i1 %t_4561, label %then_4562, label %end_4563
-then_4562:
-  call void @hkl_drop_std.string.String(i8* %slot_4125)
-  %t_4564 = bitcast i8* %live_4128 to i1*
-  store i1 false, i1* %t_4564
-  br label %end_4563
-end_4563:
-  %t_4565 = bitcast i8* %live_4116 to i1*
-  %t_4566 = load i1, i1* %t_4565
-  br i1 %t_4566, label %then_4567, label %end_4568
-then_4567:
-  call void @hkl_drop_hklc.ast.Module(i8* %slot_4113)
-  %t_4569 = bitcast i8* %live_4116 to i1*
-  store i1 false, i1* %t_4569
-  br label %end_4568
-end_4568:
-  %t_4570 = bitcast i8* %live_4096 to i1*
-  %t_4571 = load i1, i1* %t_4570
-  br i1 %t_4571, label %then_4572, label %end_4573
-then_4572:
-  call void @hkl_drop_std.list.List__hklc.ast.Written(i8* %slot_4093)
-  %t_4574 = bitcast i8* %live_4096 to i1*
-  store i1 false, i1* %t_4574
-  br label %end_4573
-end_4573:
-  %t_4575 = bitcast i8* %live_4034 to i1*
-  %t_4576 = load i1, i1* %t_4575
-  br i1 %t_4576, label %then_4577, label %end_4578
-then_4577:
-  call void @hkl_drop_std.list.List__std.list.List__std.string.String(i8* %slot_4031)
-  %t_4579 = bitcast i8* %live_4034 to i1*
-  store i1 false, i1* %t_4579
-  br label %end_4578
-end_4578:
-  %t_4580 = bitcast i8* %live_4025 to i1*
-  %t_4581 = load i1, i1* %t_4580
-  br i1 %t_4581, label %then_4582, label %end_4583
-then_4582:
-  call void @hkl_drop_std.list.List__std.list.List__std.string.String(i8* %slot_4022)
-  %t_4584 = bitcast i8* %live_4025 to i1*
-  store i1 false, i1* %t_4584
-  br label %end_4583
-end_4583:
-  %t_4585 = bitcast i8* %live_3878 to i1*
-  %t_4586 = load i1, i1* %t_4585
-  br i1 %t_4586, label %then_4587, label %end_4588
-then_4587:
-  call void @hkl_drop_std.list.List__int64(i8* %slot_3875)
-  %t_4589 = bitcast i8* %live_3878 to i1*
-  store i1 false, i1* %t_4589
-  br label %end_4588
-end_4588:
-  %t_4590 = bitcast i8* %live_3869 to i1*
-  %t_4591 = load i1, i1* %t_4590
-  br i1 %t_4591, label %then_4592, label %end_4593
-then_4592:
-  call void @hkl_drop_std.list.List__int64(i8* %slot_3866)
-  %t_4594 = bitcast i8* %live_3869 to i1*
-  store i1 false, i1* %t_4594
-  br label %end_4593
-end_4593:
-  %t_4595 = bitcast i8* %live_3862 to i1*
-  %t_4596 = load i1, i1* %t_4595
-  br i1 %t_4596, label %then_4597, label %end_4598
-then_4597:
-  call void @hkl_drop_std.list.List__std.list.List__hklc.ast.FileImport(i8* %slot_3859)
-  %t_4599 = bitcast i8* %live_3862 to i1*
-  store i1 false, i1* %t_4599
-  br label %end_4598
-end_4598:
-  %t_4600 = bitcast i8* %live_3853 to i1*
-  %t_4601 = load i1, i1* %t_4600
-  br i1 %t_4601, label %then_4602, label %end_4603
-then_4602:
-  call void @hkl_drop_std.list.List__std.list.List__hklc.ast.FileImport(i8* %slot_3850)
-  %t_4604 = bitcast i8* %live_3853 to i1*
-  store i1 false, i1* %t_4604
-  br label %end_4603
-end_4603:
-  %t_4605 = bitcast i8* %live_3846 to i1*
-  %t_4606 = load i1, i1* %t_4605
-  br i1 %t_4606, label %then_4607, label %end_4608
-then_4607:
-  call void @hkl_drop_std.list.List__int64(i8* %slot_3843)
-  %t_4609 = bitcast i8* %live_3846 to i1*
-  store i1 false, i1* %t_4609
-  br label %end_4608
-end_4608:
-  %t_4610 = bitcast i8* %live_3837 to i1*
-  %t_4611 = load i1, i1* %t_4610
-  br i1 %t_4611, label %then_4612, label %end_4613
-then_4612:
-  call void @hkl_drop_std.list.List__int64(i8* %slot_3834)
-  %t_4614 = bitcast i8* %live_3837 to i1*
-  store i1 false, i1* %t_4614
-  br label %end_4613
-end_4613:
-  %t_4615 = bitcast i8* %live_3830 to i1*
-  %t_4616 = load i1, i1* %t_4615
-  br i1 %t_4616, label %then_4617, label %end_4618
-then_4617:
-  call void @hkl_drop_std.list.List__hklc.ast.Item(i8* %slot_3827)
-  %t_4619 = bitcast i8* %live_3830 to i1*
-  store i1 false, i1* %t_4619
-  br label %end_4618
-end_4618:
-  %t_4620 = bitcast i8* %live_3821 to i1*
-  %t_4621 = load i1, i1* %t_4620
-  br i1 %t_4621, label %then_4622, label %end_4623
-then_4622:
-  call void @hkl_drop_std.list.List__hklc.ast.Item(i8* %slot_3818)
-  %t_4624 = bitcast i8* %live_3821 to i1*
-  store i1 false, i1* %t_4624
-  br label %end_4623
-end_4623:
-  %t_4625 = bitcast i8* %live_3431 to i1*
-  %t_4626 = load i1, i1* %t_4625
-  br i1 %t_4626, label %then_4627, label %end_4628
-then_4627:
-  call void @hkl_drop_hklc.ast.CodeUnits(i8* %slot_3428)
-  %t_4629 = bitcast i8* %live_3431 to i1*
-  store i1 false, i1* %t_4629
-  br label %end_4628
-end_4628:
-  %t_4630 = bitcast i8* %live_3422 to i1*
-  %t_4631 = load i1, i1* %t_4630
-  br i1 %t_4631, label %then_4632, label %end_4633
-then_4632:
-  call void @hkl_drop_hklc.ast.CodeUnits(i8* %slot_3419)
-  %t_4634 = bitcast i8* %live_3422 to i1*
-  store i1 false, i1* %t_4634
-  br label %end_4633
-end_4633:
-  %t_4635 = bitcast i8* %live_3316 to i1*
-  %t_4636 = load i1, i1* %t_4635
-  br i1 %t_4636, label %then_4637, label %end_4638
-then_4637:
-  call void @hkl_drop_std.list.List__hklc.token.Span(i8* %slot_3313)
-  %t_4639 = bitcast i8* %live_3316 to i1*
-  store i1 false, i1* %t_4639
-  br label %end_4638
-end_4638:
-  %t_4640 = bitcast i8* %live_3307 to i1*
-  %t_4641 = load i1, i1* %t_4640
-  br i1 %t_4641, label %then_4642, label %end_4643
-then_4642:
-  call void @hkl_drop_std.list.List__hklc.token.Span(i8* %slot_3304)
-  %t_4644 = bitcast i8* %live_3307 to i1*
-  store i1 false, i1* %t_4644
-  br label %end_4643
-end_4643:
-  %t_4645 = bitcast i8* %live_3300 to i1*
-  %t_4646 = load i1, i1* %t_4645
-  br i1 %t_4646, label %then_4647, label %end_4648
-then_4647:
-  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_3297)
-  %t_4649 = bitcast i8* %live_3300 to i1*
-  store i1 false, i1* %t_4649
-  br label %end_4648
-end_4648:
-  %t_4650 = bitcast i8* %live_3291 to i1*
-  %t_4651 = load i1, i1* %t_4650
-  br i1 %t_4651, label %then_4652, label %end_4653
-then_4652:
-  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_3288)
-  %t_4654 = bitcast i8* %live_3291 to i1*
-  store i1 false, i1* %t_4654
-  br label %end_4653
-end_4653:
-  %t_4655 = bitcast i8* %live_3284 to i1*
-  %t_4656 = load i1, i1* %t_4655
-  br i1 %t_4656, label %then_4657, label %end_4658
-then_4657:
-  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_3281)
-  %t_4659 = bitcast i8* %live_3284 to i1*
-  store i1 false, i1* %t_4659
-  br label %end_4658
-end_4658:
-  %t_4660 = bitcast i8* %live_3275 to i1*
-  %t_4661 = load i1, i1* %t_4660
-  br i1 %t_4661, label %then_4662, label %end_4663
-then_4662:
-  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_3272)
-  %t_4664 = bitcast i8* %live_3275 to i1*
-  store i1 false, i1* %t_4664
-  br label %end_4663
-end_4663:
-  %t_4665 = bitcast i8* %live_3250 to i1*
-  %t_4666 = load i1, i1* %t_4665
-  br i1 %t_4666, label %then_4667, label %end_4668
-then_4667:
-  call void @hkl_drop_std.string.String(i8* %slot_3247)
-  %t_4669 = bitcast i8* %live_3250 to i1*
-  store i1 false, i1* %t_4669
-  br label %end_4668
-end_4668:
-  %t_4670 = bitcast i8* %live_3241 to i1*
-  %t_4671 = load i1, i1* %t_4670
-  br i1 %t_4671, label %then_4672, label %end_4673
-then_4672:
-  call void @hkl_drop_std.string.String(i8* %slot_3238)
-  %t_4674 = bitcast i8* %live_3241 to i1*
-  store i1 false, i1* %t_4674
-  br label %end_4673
-end_4673:
-  %t_4675 = bitcast i8* %live_2957 to i1*
-  %t_4676 = load i1, i1* %t_4675
-  br i1 %t_4676, label %then_4677, label %end_4678
-then_4677:
-  call void @hkl_drop_hklc.load.Link(i8* %slot_2954)
-  %t_4679 = bitcast i8* %live_2957 to i1*
-  store i1 false, i1* %t_4679
-  br label %end_4678
-end_4678:
-  %t_4680 = bitcast i8* %live_2948 to i1*
-  %t_4681 = load i1, i1* %t_4680
-  br i1 %t_4681, label %then_4682, label %end_4683
-then_4682:
-  call void @hkl_drop_hklc.load.Link(i8* %slot_2945)
-  %t_4684 = bitcast i8* %live_2948 to i1*
-  store i1 false, i1* %t_4684
-  br label %end_4683
-end_4683:
-  %t_4685 = bitcast i8* %live_2426 to i1*
-  %t_4686 = load i1, i1* %t_4685
-  br i1 %t_4686, label %then_4687, label %end_4688
-then_4687:
-  call void @hkl_drop_std.string.String(i8* %slot_2423)
-  %t_4689 = bitcast i8* %live_2426 to i1*
-  store i1 false, i1* %t_4689
-  br label %end_4688
-end_4688:
-  %t_4690 = bitcast i8* %live_2417 to i1*
-  %t_4691 = load i1, i1* %t_4690
-  br i1 %t_4691, label %then_4692, label %end_4693
-then_4692:
-  call void @hkl_drop_std.string.String(i8* %slot_2414)
-  %t_4694 = bitcast i8* %live_2417 to i1*
-  store i1 false, i1* %t_4694
-  br label %end_4693
-end_4693:
-  %t_4695 = bitcast i8* %live_2371 to i1*
-  %t_4696 = load i1, i1* %t_4695
-  br i1 %t_4696, label %then_4697, label %end_4698
-then_4697:
-  call void @hkl_drop_std.string.String(i8* %slot_2368)
-  %t_4699 = bitcast i8* %live_2371 to i1*
-  store i1 false, i1* %t_4699
-  br label %end_4698
-end_4698:
-  %t_4700 = bitcast i8* %live_2362 to i1*
-  %t_4701 = load i1, i1* %t_4700
-  br i1 %t_4701, label %then_4702, label %end_4703
-then_4702:
-  call void @hkl_drop_std.string.String(i8* %slot_2359)
-  %t_4704 = bitcast i8* %live_2362 to i1*
-  store i1 false, i1* %t_4704
-  br label %end_4703
-end_4703:
-  %t_4705 = bitcast i8* %live_2343 to i1*
-  %t_4706 = load i1, i1* %t_4705
-  br i1 %t_4706, label %then_4707, label %end_4708
-then_4707:
-  call void @hkl_drop_std.string.String(i8* %slot_2340)
-  %t_4709 = bitcast i8* %live_2343 to i1*
-  store i1 false, i1* %t_4709
-  br label %end_4708
-end_4708:
-  %t_4710 = bitcast i8* %live_2334 to i1*
-  %t_4711 = load i1, i1* %t_4710
-  br i1 %t_4711, label %then_4712, label %end_4713
-then_4712:
-  call void @hkl_drop_std.string.String(i8* %slot_2331)
-  %t_4714 = bitcast i8* %live_2334 to i1*
-  store i1 false, i1* %t_4714
-  br label %end_4713
-end_4713:
-  %t_4715 = bitcast i8* %live_1104 to i1*
-  %t_4716 = load i1, i1* %t_4715
-  br i1 %t_4716, label %then_4717, label %end_4718
-then_4717:
-  call void @hkl_drop_std.list.List__hklc.load.Pending(i8* %slot_1101)
-  %t_4719 = bitcast i8* %live_1104 to i1*
-  store i1 false, i1* %t_4719
-  br label %end_4718
-end_4718:
-  %t_4720 = bitcast i8* %live_1095 to i1*
-  %t_4721 = load i1, i1* %t_4720
-  br i1 %t_4721, label %then_4722, label %end_4723
-then_4722:
-  call void @hkl_drop_std.list.List__hklc.load.Pending(i8* %slot_1092)
-  %t_4724 = bitcast i8* %live_1095 to i1*
-  store i1 false, i1* %t_4724
-  br label %end_4723
-end_4723:
-  %t_4725 = bitcast i8* %live_1005 to i1*
-  %t_4726 = load i1, i1* %t_4725
-  br i1 %t_4726, label %then_4727, label %end_4728
-then_4727:
-  call void @hkl_drop_std.list.List__hklc.load.Pending(i8* %slot_1002)
-  %t_4729 = bitcast i8* %live_1005 to i1*
-  store i1 false, i1* %t_4729
-  br label %end_4728
-end_4728:
-  %t_4730 = bitcast i8* %live_996 to i1*
-  %t_4731 = load i1, i1* %t_4730
-  br i1 %t_4731, label %then_4732, label %end_4733
-then_4732:
-  call void @hkl_drop_std.list.List__hklc.load.Pending(i8* %slot_993)
-  %t_4734 = bitcast i8* %live_996 to i1*
-  store i1 false, i1* %t_4734
-  br label %end_4733
-end_4733:
-  %t_4735 = bitcast i8* %live_989 to i1*
-  %t_4736 = load i1, i1* %t_4735
-  br i1 %t_4736, label %then_4737, label %end_4738
-then_4737:
-  call void @hkl_drop_std.list.List__std.list.List__hklc.load.Wanted(i8* %slot_986)
-  %t_4739 = bitcast i8* %live_989 to i1*
-  store i1 false, i1* %t_4739
-  br label %end_4738
-end_4738:
-  %t_4740 = bitcast i8* %live_980 to i1*
-  %t_4741 = load i1, i1* %t_4740
-  br i1 %t_4741, label %then_4742, label %end_4743
-then_4742:
-  call void @hkl_drop_std.list.List__std.list.List__hklc.load.Wanted(i8* %slot_977)
-  %t_4744 = bitcast i8* %live_980 to i1*
-  store i1 false, i1* %t_4744
-  br label %end_4743
-end_4743:
-  %t_4745 = bitcast i8* %live_973 to i1*
-  %t_4746 = load i1, i1* %t_4745
-  br i1 %t_4746, label %then_4747, label %end_4748
-then_4747:
-  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_970)
-  %t_4749 = bitcast i8* %live_973 to i1*
-  store i1 false, i1* %t_4749
-  br label %end_4748
-end_4748:
-  %t_4750 = bitcast i8* %live_964 to i1*
-  %t_4751 = load i1, i1* %t_4750
-  br i1 %t_4751, label %then_4752, label %end_4753
-then_4752:
-  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_961)
-  %t_4754 = bitcast i8* %live_964 to i1*
-  store i1 false, i1* %t_4754
-  br label %end_4753
-end_4753:
-  %t_4755 = bitcast i8* %live_957 to i1*
-  %t_4756 = load i1, i1* %t_4755
-  br i1 %t_4756, label %then_4757, label %end_4758
-then_4757:
-  call void @hkl_drop_std.list.List__hklc.link.LinkFile(i8* %slot_954)
-  %t_4759 = bitcast i8* %live_957 to i1*
-  store i1 false, i1* %t_4759
-  br label %end_4758
-end_4758:
-  %t_4760 = bitcast i8* %live_948 to i1*
-  %t_4761 = load i1, i1* %t_4760
-  br i1 %t_4761, label %then_4762, label %end_4763
-then_4762:
-  call void @hkl_drop_std.list.List__hklc.link.LinkFile(i8* %slot_945)
-  %t_4764 = bitcast i8* %live_948 to i1*
-  store i1 false, i1* %t_4764
-  br label %end_4763
-end_4763:
-  %t_4765 = bitcast i8* %live_941 to i1*
-  %t_4766 = load i1, i1* %t_4765
-  br i1 %t_4766, label %then_4767, label %end_4768
-then_4767:
-  call void @hkl_drop_std.map.Map__std.string.String__int64(i8* %slot_938)
-  %t_4769 = bitcast i8* %live_941 to i1*
-  store i1 false, i1* %t_4769
-  br label %end_4768
-end_4768:
-  %t_4770 = bitcast i8* %live_932 to i1*
-  %t_4771 = load i1, i1* %t_4770
+  %t_4544 = bitcast i8* %live_3485 to i1*
+  %t_4545 = load i1, i1* %t_4544
+  br i1 %t_4545, label %then_4546, label %end_4547
+then_4546:
+  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_3482)
+  %t_4548 = bitcast i8* %live_3485 to i1*
+  store i1 false, i1* %t_4548
+  br label %end_4547
+end_4547:
+  %t_4549 = bitcast i8* %live_3476 to i1*
+  %t_4550 = load i1, i1* %t_4549
+  br i1 %t_4550, label %then_4551, label %end_4552
+then_4551:
+  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_3473)
+  %t_4553 = bitcast i8* %live_3476 to i1*
+  store i1 false, i1* %t_4553
+  br label %end_4552
+end_4552:
+  %t_4554 = bitcast i8* %live_3469 to i1*
+  %t_4555 = load i1, i1* %t_4554
+  br i1 %t_4555, label %then_4556, label %end_4557
+then_4556:
+  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_3466)
+  %t_4558 = bitcast i8* %live_3469 to i1*
+  store i1 false, i1* %t_4558
+  br label %end_4557
+end_4557:
+  %t_4559 = bitcast i8* %live_3460 to i1*
+  %t_4560 = load i1, i1* %t_4559
+  br i1 %t_4560, label %then_4561, label %end_4562
+then_4561:
+  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_3457)
+  %t_4563 = bitcast i8* %live_3460 to i1*
+  store i1 false, i1* %t_4563
+  br label %end_4562
+end_4562:
+  %t_4564 = bitcast i8* %live_3435 to i1*
+  %t_4565 = load i1, i1* %t_4564
+  br i1 %t_4565, label %then_4566, label %end_4567
+then_4566:
+  call void @hkl_drop_std.string.String(i8* %slot_3432)
+  %t_4568 = bitcast i8* %live_3435 to i1*
+  store i1 false, i1* %t_4568
+  br label %end_4567
+end_4567:
+  %t_4569 = bitcast i8* %live_3426 to i1*
+  %t_4570 = load i1, i1* %t_4569
+  br i1 %t_4570, label %then_4571, label %end_4572
+then_4571:
+  call void @hkl_drop_std.string.String(i8* %slot_3423)
+  %t_4573 = bitcast i8* %live_3426 to i1*
+  store i1 false, i1* %t_4573
+  br label %end_4572
+end_4572:
+  %t_4574 = bitcast i8* %live_3142 to i1*
+  %t_4575 = load i1, i1* %t_4574
+  br i1 %t_4575, label %then_4576, label %end_4577
+then_4576:
+  call void @hkl_drop_hklc.load.Link(i8* %slot_3139)
+  %t_4578 = bitcast i8* %live_3142 to i1*
+  store i1 false, i1* %t_4578
+  br label %end_4577
+end_4577:
+  %t_4579 = bitcast i8* %live_3133 to i1*
+  %t_4580 = load i1, i1* %t_4579
+  br i1 %t_4580, label %then_4581, label %end_4582
+then_4581:
+  call void @hkl_drop_hklc.load.Link(i8* %slot_3130)
+  %t_4583 = bitcast i8* %live_3133 to i1*
+  store i1 false, i1* %t_4583
+  br label %end_4582
+end_4582:
+  %t_4584 = bitcast i8* %live_2591 to i1*
+  %t_4585 = load i1, i1* %t_4584
+  br i1 %t_4585, label %then_4586, label %end_4587
+then_4586:
+  call void @hkl_drop_std.string.String(i8* %slot_2588)
+  %t_4588 = bitcast i8* %live_2591 to i1*
+  store i1 false, i1* %t_4588
+  br label %end_4587
+end_4587:
+  %t_4589 = bitcast i8* %live_2582 to i1*
+  %t_4590 = load i1, i1* %t_4589
+  br i1 %t_4590, label %then_4591, label %end_4592
+then_4591:
+  call void @hkl_drop_std.string.String(i8* %slot_2579)
+  %t_4593 = bitcast i8* %live_2582 to i1*
+  store i1 false, i1* %t_4593
+  br label %end_4592
+end_4592:
+  %t_4594 = bitcast i8* %live_2536 to i1*
+  %t_4595 = load i1, i1* %t_4594
+  br i1 %t_4595, label %then_4596, label %end_4597
+then_4596:
+  call void @hkl_drop_std.string.String(i8* %slot_2533)
+  %t_4598 = bitcast i8* %live_2536 to i1*
+  store i1 false, i1* %t_4598
+  br label %end_4597
+end_4597:
+  %t_4599 = bitcast i8* %live_2527 to i1*
+  %t_4600 = load i1, i1* %t_4599
+  br i1 %t_4600, label %then_4601, label %end_4602
+then_4601:
+  call void @hkl_drop_std.string.String(i8* %slot_2524)
+  %t_4603 = bitcast i8* %live_2527 to i1*
+  store i1 false, i1* %t_4603
+  br label %end_4602
+end_4602:
+  %t_4604 = bitcast i8* %live_2508 to i1*
+  %t_4605 = load i1, i1* %t_4604
+  br i1 %t_4605, label %then_4606, label %end_4607
+then_4606:
+  call void @hkl_drop_std.string.String(i8* %slot_2505)
+  %t_4608 = bitcast i8* %live_2508 to i1*
+  store i1 false, i1* %t_4608
+  br label %end_4607
+end_4607:
+  %t_4609 = bitcast i8* %live_2499 to i1*
+  %t_4610 = load i1, i1* %t_4609
+  br i1 %t_4610, label %then_4611, label %end_4612
+then_4611:
+  call void @hkl_drop_std.string.String(i8* %slot_2496)
+  %t_4613 = bitcast i8* %live_2499 to i1*
+  store i1 false, i1* %t_4613
+  br label %end_4612
+end_4612:
+  %t_4614 = bitcast i8* %live_1264 to i1*
+  %t_4615 = load i1, i1* %t_4614
+  br i1 %t_4615, label %then_4616, label %end_4617
+then_4616:
+  call void @hkl_drop_std.list.List__hklc.load.Pending(i8* %slot_1261)
+  %t_4618 = bitcast i8* %live_1264 to i1*
+  store i1 false, i1* %t_4618
+  br label %end_4617
+end_4617:
+  %t_4619 = bitcast i8* %live_1255 to i1*
+  %t_4620 = load i1, i1* %t_4619
+  br i1 %t_4620, label %then_4621, label %end_4622
+then_4621:
+  call void @hkl_drop_std.list.List__hklc.load.Pending(i8* %slot_1252)
+  %t_4623 = bitcast i8* %live_1255 to i1*
+  store i1 false, i1* %t_4623
+  br label %end_4622
+end_4622:
+  %t_4624 = bitcast i8* %live_1109 to i1*
+  %t_4625 = load i1, i1* %t_4624
+  br i1 %t_4625, label %then_4626, label %end_4627
+then_4626:
+  call void @hkl_drop_std.string.String(i8* %slot_1106)
+  %t_4628 = bitcast i8* %live_1109 to i1*
+  store i1 false, i1* %t_4628
+  br label %end_4627
+end_4627:
+  %t_4629 = bitcast i8* %live_1100 to i1*
+  %t_4630 = load i1, i1* %t_4629
+  br i1 %t_4630, label %then_4631, label %end_4632
+then_4631:
+  call void @hkl_drop_std.string.String(i8* %slot_1097)
+  %t_4633 = bitcast i8* %live_1100 to i1*
+  store i1 false, i1* %t_4633
+  br label %end_4632
+end_4632:
+  %t_4634 = bitcast i8* %live_1090 to i1*
+  %t_4635 = load i1, i1* %t_4634
+  br i1 %t_4635, label %then_4636, label %end_4637
+then_4636:
+  call void @hkl_drop_std.list.List__hklc.load.Pending(i8* %slot_1087)
+  %t_4638 = bitcast i8* %live_1090 to i1*
+  store i1 false, i1* %t_4638
+  br label %end_4637
+end_4637:
+  %t_4639 = bitcast i8* %live_1081 to i1*
+  %t_4640 = load i1, i1* %t_4639
+  br i1 %t_4640, label %then_4641, label %end_4642
+then_4641:
+  call void @hkl_drop_std.list.List__hklc.load.Pending(i8* %slot_1078)
+  %t_4643 = bitcast i8* %live_1081 to i1*
+  store i1 false, i1* %t_4643
+  br label %end_4642
+end_4642:
+  %t_4644 = bitcast i8* %live_1074 to i1*
+  %t_4645 = load i1, i1* %t_4644
+  br i1 %t_4645, label %then_4646, label %end_4647
+then_4646:
+  call void @hkl_drop_std.list.List__std.list.List__hklc.load.Wanted(i8* %slot_1071)
+  %t_4648 = bitcast i8* %live_1074 to i1*
+  store i1 false, i1* %t_4648
+  br label %end_4647
+end_4647:
+  %t_4649 = bitcast i8* %live_1065 to i1*
+  %t_4650 = load i1, i1* %t_4649
+  br i1 %t_4650, label %then_4651, label %end_4652
+then_4651:
+  call void @hkl_drop_std.list.List__std.list.List__hklc.load.Wanted(i8* %slot_1062)
+  %t_4653 = bitcast i8* %live_1065 to i1*
+  store i1 false, i1* %t_4653
+  br label %end_4652
+end_4652:
+  %t_4654 = bitcast i8* %live_1058 to i1*
+  %t_4655 = load i1, i1* %t_4654
+  br i1 %t_4655, label %then_4656, label %end_4657
+then_4656:
+  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_1055)
+  %t_4658 = bitcast i8* %live_1058 to i1*
+  store i1 false, i1* %t_4658
+  br label %end_4657
+end_4657:
+  %t_4659 = bitcast i8* %live_1049 to i1*
+  %t_4660 = load i1, i1* %t_4659
+  br i1 %t_4660, label %then_4661, label %end_4662
+then_4661:
+  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_1046)
+  %t_4663 = bitcast i8* %live_1049 to i1*
+  store i1 false, i1* %t_4663
+  br label %end_4662
+end_4662:
+  %t_4664 = bitcast i8* %live_1042 to i1*
+  %t_4665 = load i1, i1* %t_4664
+  br i1 %t_4665, label %then_4666, label %end_4667
+then_4666:
+  call void @hkl_drop_std.list.List__hklc.link.LinkFile(i8* %slot_1039)
+  %t_4668 = bitcast i8* %live_1042 to i1*
+  store i1 false, i1* %t_4668
+  br label %end_4667
+end_4667:
+  %t_4669 = bitcast i8* %live_1033 to i1*
+  %t_4670 = load i1, i1* %t_4669
+  br i1 %t_4670, label %then_4671, label %end_4672
+then_4671:
+  call void @hkl_drop_std.list.List__hklc.link.LinkFile(i8* %slot_1030)
+  %t_4673 = bitcast i8* %live_1033 to i1*
+  store i1 false, i1* %t_4673
+  br label %end_4672
+end_4672:
+  %t_4674 = bitcast i8* %live_1026 to i1*
+  %t_4675 = load i1, i1* %t_4674
+  br i1 %t_4675, label %then_4676, label %end_4677
+then_4676:
+  call void @hkl_drop_std.map.Map__std.string.String__int64(i8* %slot_1023)
+  %t_4678 = bitcast i8* %live_1026 to i1*
+  store i1 false, i1* %t_4678
+  br label %end_4677
+end_4677:
+  %t_4679 = bitcast i8* %live_1017 to i1*
+  %t_4680 = load i1, i1* %t_4679
+  br i1 %t_4680, label %then_4681, label %end_4682
+then_4681:
+  call void @hkl_drop_std.map.Map__std.string.String__int64(i8* %slot_1014)
+  %t_4683 = bitcast i8* %live_1017 to i1*
+  store i1 false, i1* %t_4683
+  br label %end_4682
+end_4682:
+  %t_4684 = bitcast i8* %live_976 to i1*
+  %t_4685 = load i1, i1* %t_4684
+  br i1 %t_4685, label %then_4686, label %end_4687
+then_4686:
+  call void @hkl_drop_std.list.List__hklc.load.Package(i8* %slot_973)
+  %t_4688 = bitcast i8* %live_976 to i1*
+  store i1 false, i1* %t_4688
+  br label %end_4687
+end_4687:
+  %t_4689 = bitcast i8* %live_967 to i1*
+  %t_4690 = load i1, i1* %t_4689
+  br i1 %t_4690, label %then_4691, label %end_4692
+then_4691:
+  call void @hkl_drop_std.list.List__hklc.load.Package(i8* %slot_964)
+  %t_4693 = bitcast i8* %live_967 to i1*
+  store i1 false, i1* %t_4693
+  br label %end_4692
+end_4692:
+  %t_4694 = bitcast i8* %live_960 to i1*
+  %t_4695 = load i1, i1* %t_4694
+  br i1 %t_4695, label %then_4696, label %end_4697
+then_4696:
+  call void @hkl_drop_std.list.List__hklc.ast.Diag(i8* %slot_957)
+  %t_4698 = bitcast i8* %live_960 to i1*
+  store i1 false, i1* %t_4698
+  br label %end_4697
+end_4697:
+  %t_4699 = bitcast i8* %live_951 to i1*
+  %t_4700 = load i1, i1* %t_4699
+  br i1 %t_4700, label %then_4701, label %end_4702
+then_4701:
+  call void @hkl_drop_std.list.List__hklc.ast.Diag(i8* %slot_948)
+  %t_4703 = bitcast i8* %live_951 to i1*
+  store i1 false, i1* %t_4703
+  br label %end_4702
+end_4702:
+  %t_4704 = bitcast i8* %live_944 to i1*
+  %t_4705 = load i1, i1* %t_4704
+  br i1 %t_4705, label %then_4706, label %end_4707
+then_4706:
+  call void @hkl_drop_std.list.List__hklc.load.SourceFile(i8* %slot_941)
+  %t_4708 = bitcast i8* %live_944 to i1*
+  store i1 false, i1* %t_4708
+  br label %end_4707
+end_4707:
+  %t_4709 = bitcast i8* %live_935 to i1*
+  %t_4710 = load i1, i1* %t_4709
+  br i1 %t_4710, label %then_4711, label %end_4712
+then_4711:
+  call void @hkl_drop_std.list.List__hklc.load.SourceFile(i8* %slot_932)
+  %t_4713 = bitcast i8* %live_935 to i1*
+  store i1 false, i1* %t_4713
+  br label %end_4712
+end_4712:
+  %t_4714 = bitcast i8* %live_572 to i1*
+  %t_4715 = load i1, i1* %t_4714
+  br i1 %t_4715, label %then_4716, label %end_4717
+then_4716:
+  call void @hkl_drop_hklc.packages.PackageGraph(i8* %slot_569)
+  %t_4718 = bitcast i8* %live_572 to i1*
+  store i1 false, i1* %t_4718
+  br label %end_4717
+end_4717:
+  %t_4719 = bitcast i8* %live_563 to i1*
+  %t_4720 = load i1, i1* %t_4719
+  br i1 %t_4720, label %then_4721, label %end_4722
+then_4721:
+  call void @hkl_drop_hklc.packages.PackageGraph(i8* %slot_560)
+  %t_4723 = bitcast i8* %live_563 to i1*
+  store i1 false, i1* %t_4723
+  br label %end_4722
+end_4722:
+  %t_4724 = bitcast i8* %live_556 to i1*
+  %t_4725 = load i1, i1* %t_4724
+  br i1 %t_4725, label %then_4726, label %end_4727
+then_4726:
+  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_553)
+  %t_4728 = bitcast i8* %live_556 to i1*
+  store i1 false, i1* %t_4728
+  br label %end_4727
+end_4727:
+  %t_4729 = bitcast i8* %live_499 to i1*
+  %t_4730 = load i1, i1* %t_4729
+  br i1 %t_4730, label %then_4731, label %end_4732
+then_4731:
+  call void @hkl_drop_std.string.String(i8* %slot_496)
+  %t_4733 = bitcast i8* %live_499 to i1*
+  store i1 false, i1* %t_4733
+  br label %end_4732
+end_4732:
+  %t_4734 = bitcast i8* %live_490 to i1*
+  %t_4735 = load i1, i1* %t_4734
+  br i1 %t_4735, label %then_4736, label %end_4737
+then_4736:
+  call void @hkl_drop_std.string.String(i8* %slot_487)
+  %t_4738 = bitcast i8* %live_490 to i1*
+  store i1 false, i1* %t_4738
+  br label %end_4737
+end_4737:
+  %t_4739 = bitcast i8* %live_469 to i1*
+  %t_4740 = load i1, i1* %t_4739
+  br i1 %t_4740, label %then_4741, label %end_4742
+then_4741:
+  call void @hkl_drop_std.string.String(i8* %slot_466)
+  %t_4743 = bitcast i8* %live_469 to i1*
+  store i1 false, i1* %t_4743
+  br label %end_4742
+end_4742:
+  %t_4744 = bitcast i8* %live_460 to i1*
+  %t_4745 = load i1, i1* %t_4744
+  br i1 %t_4745, label %then_4746, label %end_4747
+then_4746:
+  call void @hkl_drop_std.string.String(i8* %slot_457)
+  %t_4748 = bitcast i8* %live_460 to i1*
+  store i1 false, i1* %t_4748
+  br label %end_4747
+end_4747:
+  %t_4749 = bitcast i8* %live_378 to i1*
+  %t_4750 = load i1, i1* %t_4749
+  br i1 %t_4750, label %then_4751, label %end_4752
+then_4751:
+  call void @hkl_drop_std.string.String(i8* %slot_375)
+  %t_4753 = bitcast i8* %live_378 to i1*
+  store i1 false, i1* %t_4753
+  br label %end_4752
+end_4752:
+  %t_4754 = bitcast i8* %live_369 to i1*
+  %t_4755 = load i1, i1* %t_4754
+  br i1 %t_4755, label %then_4756, label %end_4757
+then_4756:
+  call void @hkl_drop_std.string.String(i8* %slot_366)
+  %t_4758 = bitcast i8* %live_369 to i1*
+  store i1 false, i1* %t_4758
+  br label %end_4757
+end_4757:
+  %t_4759 = bitcast i8* %live_25 to i1*
+  %t_4760 = load i1, i1* %t_4759
+  br i1 %t_4760, label %then_4761, label %end_4762
+then_4761:
+  call void @hkl_drop_std.string.String(i8* %slot_22)
+  %t_4763 = bitcast i8* %live_25 to i1*
+  store i1 false, i1* %t_4763
+  br label %end_4762
+end_4762:
+  %t_4764 = bitcast i8* %live_16 to i1*
+  %t_4765 = load i1, i1* %t_4764
+  br i1 %t_4765, label %then_4766, label %end_4767
+then_4766:
+  call void @hkl_drop_std.string.String(i8* %slot_13)
+  %t_4768 = bitcast i8* %live_16 to i1*
+  store i1 false, i1* %t_4768
+  br label %end_4767
+end_4767:
+  ret %hkl_hklc.load.Loaded %t_4443
+dead_4770:
+  %t_4769 = bitcast i8* %live_4358 to i1*
+  %t_4771 = load i1, i1* %t_4769
   br i1 %t_4771, label %then_4772, label %end_4773
 then_4772:
-  call void @hkl_drop_std.map.Map__std.string.String__int64(i8* %slot_929)
-  %t_4774 = bitcast i8* %live_932 to i1*
+  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_4355)
+  %t_4774 = bitcast i8* %live_4358 to i1*
   store i1 false, i1* %t_4774
   br label %end_4773
 end_4773:
-  %t_4775 = bitcast i8* %live_891 to i1*
+  %t_4775 = bitcast i8* %live_4349 to i1*
   %t_4776 = load i1, i1* %t_4775
   br i1 %t_4776, label %then_4777, label %end_4778
 then_4777:
-  call void @hkl_drop_std.list.List__hklc.load.Package(i8* %slot_888)
-  %t_4779 = bitcast i8* %live_891 to i1*
+  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_4346)
+  %t_4779 = bitcast i8* %live_4349 to i1*
   store i1 false, i1* %t_4779
   br label %end_4778
 end_4778:
-  %t_4780 = bitcast i8* %live_882 to i1*
+  %t_4780 = bitcast i8* %live_4342 to i1*
   %t_4781 = load i1, i1* %t_4780
   br i1 %t_4781, label %then_4782, label %end_4783
 then_4782:
-  call void @hkl_drop_std.list.List__hklc.load.Package(i8* %slot_879)
-  %t_4784 = bitcast i8* %live_882 to i1*
+  call void @hkl_drop_std.string.String(i8* %slot_4339)
+  %t_4784 = bitcast i8* %live_4342 to i1*
   store i1 false, i1* %t_4784
   br label %end_4783
 end_4783:
-  %t_4785 = bitcast i8* %live_875 to i1*
+  %t_4785 = bitcast i8* %live_4333 to i1*
   %t_4786 = load i1, i1* %t_4785
   br i1 %t_4786, label %then_4787, label %end_4788
 then_4787:
-  call void @hkl_drop_std.list.List__hklc.ast.Diag(i8* %slot_872)
-  %t_4789 = bitcast i8* %live_875 to i1*
+  call void @hkl_drop_std.string.String(i8* %slot_4330)
+  %t_4789 = bitcast i8* %live_4333 to i1*
   store i1 false, i1* %t_4789
   br label %end_4788
 end_4788:
-  %t_4790 = bitcast i8* %live_866 to i1*
+  %t_4790 = bitcast i8* %live_4321 to i1*
   %t_4791 = load i1, i1* %t_4790
   br i1 %t_4791, label %then_4792, label %end_4793
 then_4792:
-  call void @hkl_drop_std.list.List__hklc.ast.Diag(i8* %slot_863)
-  %t_4794 = bitcast i8* %live_866 to i1*
+  call void @hkl_drop_hklc.ast.Module(i8* %slot_4318)
+  %t_4794 = bitcast i8* %live_4321 to i1*
   store i1 false, i1* %t_4794
   br label %end_4793
 end_4793:
-  %t_4795 = bitcast i8* %live_859 to i1*
+  %t_4795 = bitcast i8* %live_4301 to i1*
   %t_4796 = load i1, i1* %t_4795
   br i1 %t_4796, label %then_4797, label %end_4798
 then_4797:
-  call void @hkl_drop_std.list.List__hklc.load.SourceFile(i8* %slot_856)
-  %t_4799 = bitcast i8* %live_859 to i1*
+  call void @hkl_drop_std.list.List__hklc.ast.Written(i8* %slot_4298)
+  %t_4799 = bitcast i8* %live_4301 to i1*
   store i1 false, i1* %t_4799
   br label %end_4798
 end_4798:
-  %t_4800 = bitcast i8* %live_850 to i1*
+  %t_4800 = bitcast i8* %live_4239 to i1*
   %t_4801 = load i1, i1* %t_4800
   br i1 %t_4801, label %then_4802, label %end_4803
 then_4802:
-  call void @hkl_drop_std.list.List__hklc.load.SourceFile(i8* %slot_847)
-  %t_4804 = bitcast i8* %live_850 to i1*
+  call void @hkl_drop_std.list.List__std.list.List__std.string.String(i8* %slot_4236)
+  %t_4804 = bitcast i8* %live_4239 to i1*
   store i1 false, i1* %t_4804
   br label %end_4803
 end_4803:
-  %t_4805 = bitcast i8* %live_497 to i1*
+  %t_4805 = bitcast i8* %live_4230 to i1*
   %t_4806 = load i1, i1* %t_4805
   br i1 %t_4806, label %then_4807, label %end_4808
 then_4807:
-  call void @hkl_drop_hklc.packages.PackageGraph(i8* %slot_494)
-  %t_4809 = bitcast i8* %live_497 to i1*
+  call void @hkl_drop_std.list.List__std.list.List__std.string.String(i8* %slot_4227)
+  %t_4809 = bitcast i8* %live_4230 to i1*
   store i1 false, i1* %t_4809
   br label %end_4808
 end_4808:
-  %t_4810 = bitcast i8* %live_488 to i1*
+  %t_4810 = bitcast i8* %live_4083 to i1*
   %t_4811 = load i1, i1* %t_4810
   br i1 %t_4811, label %then_4812, label %end_4813
 then_4812:
-  call void @hkl_drop_hklc.packages.PackageGraph(i8* %slot_485)
-  %t_4814 = bitcast i8* %live_488 to i1*
+  call void @hkl_drop_std.list.List__int64(i8* %slot_4080)
+  %t_4814 = bitcast i8* %live_4083 to i1*
   store i1 false, i1* %t_4814
   br label %end_4813
 end_4813:
-  %t_4815 = bitcast i8* %live_481 to i1*
+  %t_4815 = bitcast i8* %live_4074 to i1*
   %t_4816 = load i1, i1* %t_4815
   br i1 %t_4816, label %then_4817, label %end_4818
 then_4817:
-  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_478)
-  %t_4819 = bitcast i8* %live_481 to i1*
+  call void @hkl_drop_std.list.List__int64(i8* %slot_4071)
+  %t_4819 = bitcast i8* %live_4074 to i1*
   store i1 false, i1* %t_4819
   br label %end_4818
 end_4818:
-  %t_4820 = bitcast i8* %live_469 to i1*
+  %t_4820 = bitcast i8* %live_4067 to i1*
   %t_4821 = load i1, i1* %t_4820
   br i1 %t_4821, label %then_4822, label %end_4823
 then_4822:
-  call void @hkl_drop_std.string.String(i8* %slot_466)
-  %t_4824 = bitcast i8* %live_469 to i1*
+  call void @hkl_drop_std.list.List__std.list.List__hklc.ast.FileImport(i8* %slot_4064)
+  %t_4824 = bitcast i8* %live_4067 to i1*
   store i1 false, i1* %t_4824
   br label %end_4823
 end_4823:
-  %t_4825 = bitcast i8* %live_460 to i1*
+  %t_4825 = bitcast i8* %live_4058 to i1*
   %t_4826 = load i1, i1* %t_4825
   br i1 %t_4826, label %then_4827, label %end_4828
 then_4827:
-  call void @hkl_drop_std.string.String(i8* %slot_457)
-  %t_4829 = bitcast i8* %live_460 to i1*
+  call void @hkl_drop_std.list.List__std.list.List__hklc.ast.FileImport(i8* %slot_4055)
+  %t_4829 = bitcast i8* %live_4058 to i1*
   store i1 false, i1* %t_4829
   br label %end_4828
 end_4828:
-  %t_4830 = bitcast i8* %live_378 to i1*
+  %t_4830 = bitcast i8* %live_4051 to i1*
   %t_4831 = load i1, i1* %t_4830
   br i1 %t_4831, label %then_4832, label %end_4833
 then_4832:
-  call void @hkl_drop_std.string.String(i8* %slot_375)
-  %t_4834 = bitcast i8* %live_378 to i1*
+  call void @hkl_drop_std.list.List__int64(i8* %slot_4048)
+  %t_4834 = bitcast i8* %live_4051 to i1*
   store i1 false, i1* %t_4834
   br label %end_4833
 end_4833:
-  %t_4835 = bitcast i8* %live_369 to i1*
+  %t_4835 = bitcast i8* %live_4042 to i1*
   %t_4836 = load i1, i1* %t_4835
   br i1 %t_4836, label %then_4837, label %end_4838
 then_4837:
-  call void @hkl_drop_std.string.String(i8* %slot_366)
-  %t_4839 = bitcast i8* %live_369 to i1*
+  call void @hkl_drop_std.list.List__int64(i8* %slot_4039)
+  %t_4839 = bitcast i8* %live_4042 to i1*
   store i1 false, i1* %t_4839
   br label %end_4838
 end_4838:
-  %t_4840 = bitcast i8* %live_25 to i1*
+  %t_4840 = bitcast i8* %live_4035 to i1*
   %t_4841 = load i1, i1* %t_4840
   br i1 %t_4841, label %then_4842, label %end_4843
 then_4842:
-  call void @hkl_drop_std.string.String(i8* %slot_22)
-  %t_4844 = bitcast i8* %live_25 to i1*
+  call void @hkl_drop_std.list.List__hklc.ast.Item(i8* %slot_4032)
+  %t_4844 = bitcast i8* %live_4035 to i1*
   store i1 false, i1* %t_4844
   br label %end_4843
 end_4843:
-  %t_4845 = bitcast i8* %live_16 to i1*
+  %t_4845 = bitcast i8* %live_4026 to i1*
   %t_4846 = load i1, i1* %t_4845
   br i1 %t_4846, label %then_4847, label %end_4848
 then_4847:
-  call void @hkl_drop_std.string.String(i8* %slot_13)
-  %t_4849 = bitcast i8* %live_16 to i1*
+  call void @hkl_drop_std.list.List__hklc.ast.Item(i8* %slot_4023)
+  %t_4849 = bitcast i8* %live_4026 to i1*
   store i1 false, i1* %t_4849
   br label %end_4848
 end_4848:
+  %t_4850 = bitcast i8* %live_3616 to i1*
+  %t_4851 = load i1, i1* %t_4850
+  br i1 %t_4851, label %then_4852, label %end_4853
+then_4852:
+  call void @hkl_drop_hklc.ast.CodeUnits(i8* %slot_3613)
+  %t_4854 = bitcast i8* %live_3616 to i1*
+  store i1 false, i1* %t_4854
+  br label %end_4853
+end_4853:
+  %t_4855 = bitcast i8* %live_3607 to i1*
+  %t_4856 = load i1, i1* %t_4855
+  br i1 %t_4856, label %then_4857, label %end_4858
+then_4857:
+  call void @hkl_drop_hklc.ast.CodeUnits(i8* %slot_3604)
+  %t_4859 = bitcast i8* %live_3607 to i1*
+  store i1 false, i1* %t_4859
+  br label %end_4858
+end_4858:
+  %t_4860 = bitcast i8* %live_3501 to i1*
+  %t_4861 = load i1, i1* %t_4860
+  br i1 %t_4861, label %then_4862, label %end_4863
+then_4862:
+  call void @hkl_drop_std.list.List__hklc.token.Span(i8* %slot_3498)
+  %t_4864 = bitcast i8* %live_3501 to i1*
+  store i1 false, i1* %t_4864
+  br label %end_4863
+end_4863:
+  %t_4865 = bitcast i8* %live_3492 to i1*
+  %t_4866 = load i1, i1* %t_4865
+  br i1 %t_4866, label %then_4867, label %end_4868
+then_4867:
+  call void @hkl_drop_std.list.List__hklc.token.Span(i8* %slot_3489)
+  %t_4869 = bitcast i8* %live_3492 to i1*
+  store i1 false, i1* %t_4869
+  br label %end_4868
+end_4868:
+  %t_4870 = bitcast i8* %live_3485 to i1*
+  %t_4871 = load i1, i1* %t_4870
+  br i1 %t_4871, label %then_4872, label %end_4873
+then_4872:
+  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_3482)
+  %t_4874 = bitcast i8* %live_3485 to i1*
+  store i1 false, i1* %t_4874
+  br label %end_4873
+end_4873:
+  %t_4875 = bitcast i8* %live_3476 to i1*
+  %t_4876 = load i1, i1* %t_4875
+  br i1 %t_4876, label %then_4877, label %end_4878
+then_4877:
+  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_3473)
+  %t_4879 = bitcast i8* %live_3476 to i1*
+  store i1 false, i1* %t_4879
+  br label %end_4878
+end_4878:
+  %t_4880 = bitcast i8* %live_3469 to i1*
+  %t_4881 = load i1, i1* %t_4880
+  br i1 %t_4881, label %then_4882, label %end_4883
+then_4882:
+  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_3466)
+  %t_4884 = bitcast i8* %live_3469 to i1*
+  store i1 false, i1* %t_4884
+  br label %end_4883
+end_4883:
+  %t_4885 = bitcast i8* %live_3460 to i1*
+  %t_4886 = load i1, i1* %t_4885
+  br i1 %t_4886, label %then_4887, label %end_4888
+then_4887:
+  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_3457)
+  %t_4889 = bitcast i8* %live_3460 to i1*
+  store i1 false, i1* %t_4889
+  br label %end_4888
+end_4888:
+  %t_4890 = bitcast i8* %live_3435 to i1*
+  %t_4891 = load i1, i1* %t_4890
+  br i1 %t_4891, label %then_4892, label %end_4893
+then_4892:
+  call void @hkl_drop_std.string.String(i8* %slot_3432)
+  %t_4894 = bitcast i8* %live_3435 to i1*
+  store i1 false, i1* %t_4894
+  br label %end_4893
+end_4893:
+  %t_4895 = bitcast i8* %live_3426 to i1*
+  %t_4896 = load i1, i1* %t_4895
+  br i1 %t_4896, label %then_4897, label %end_4898
+then_4897:
+  call void @hkl_drop_std.string.String(i8* %slot_3423)
+  %t_4899 = bitcast i8* %live_3426 to i1*
+  store i1 false, i1* %t_4899
+  br label %end_4898
+end_4898:
+  %t_4900 = bitcast i8* %live_3142 to i1*
+  %t_4901 = load i1, i1* %t_4900
+  br i1 %t_4901, label %then_4902, label %end_4903
+then_4902:
+  call void @hkl_drop_hklc.load.Link(i8* %slot_3139)
+  %t_4904 = bitcast i8* %live_3142 to i1*
+  store i1 false, i1* %t_4904
+  br label %end_4903
+end_4903:
+  %t_4905 = bitcast i8* %live_3133 to i1*
+  %t_4906 = load i1, i1* %t_4905
+  br i1 %t_4906, label %then_4907, label %end_4908
+then_4907:
+  call void @hkl_drop_hklc.load.Link(i8* %slot_3130)
+  %t_4909 = bitcast i8* %live_3133 to i1*
+  store i1 false, i1* %t_4909
+  br label %end_4908
+end_4908:
+  %t_4910 = bitcast i8* %live_2591 to i1*
+  %t_4911 = load i1, i1* %t_4910
+  br i1 %t_4911, label %then_4912, label %end_4913
+then_4912:
+  call void @hkl_drop_std.string.String(i8* %slot_2588)
+  %t_4914 = bitcast i8* %live_2591 to i1*
+  store i1 false, i1* %t_4914
+  br label %end_4913
+end_4913:
+  %t_4915 = bitcast i8* %live_2582 to i1*
+  %t_4916 = load i1, i1* %t_4915
+  br i1 %t_4916, label %then_4917, label %end_4918
+then_4917:
+  call void @hkl_drop_std.string.String(i8* %slot_2579)
+  %t_4919 = bitcast i8* %live_2582 to i1*
+  store i1 false, i1* %t_4919
+  br label %end_4918
+end_4918:
+  %t_4920 = bitcast i8* %live_2536 to i1*
+  %t_4921 = load i1, i1* %t_4920
+  br i1 %t_4921, label %then_4922, label %end_4923
+then_4922:
+  call void @hkl_drop_std.string.String(i8* %slot_2533)
+  %t_4924 = bitcast i8* %live_2536 to i1*
+  store i1 false, i1* %t_4924
+  br label %end_4923
+end_4923:
+  %t_4925 = bitcast i8* %live_2527 to i1*
+  %t_4926 = load i1, i1* %t_4925
+  br i1 %t_4926, label %then_4927, label %end_4928
+then_4927:
+  call void @hkl_drop_std.string.String(i8* %slot_2524)
+  %t_4929 = bitcast i8* %live_2527 to i1*
+  store i1 false, i1* %t_4929
+  br label %end_4928
+end_4928:
+  %t_4930 = bitcast i8* %live_2508 to i1*
+  %t_4931 = load i1, i1* %t_4930
+  br i1 %t_4931, label %then_4932, label %end_4933
+then_4932:
+  call void @hkl_drop_std.string.String(i8* %slot_2505)
+  %t_4934 = bitcast i8* %live_2508 to i1*
+  store i1 false, i1* %t_4934
+  br label %end_4933
+end_4933:
+  %t_4935 = bitcast i8* %live_2499 to i1*
+  %t_4936 = load i1, i1* %t_4935
+  br i1 %t_4936, label %then_4937, label %end_4938
+then_4937:
+  call void @hkl_drop_std.string.String(i8* %slot_2496)
+  %t_4939 = bitcast i8* %live_2499 to i1*
+  store i1 false, i1* %t_4939
+  br label %end_4938
+end_4938:
+  %t_4940 = bitcast i8* %live_1264 to i1*
+  %t_4941 = load i1, i1* %t_4940
+  br i1 %t_4941, label %then_4942, label %end_4943
+then_4942:
+  call void @hkl_drop_std.list.List__hklc.load.Pending(i8* %slot_1261)
+  %t_4944 = bitcast i8* %live_1264 to i1*
+  store i1 false, i1* %t_4944
+  br label %end_4943
+end_4943:
+  %t_4945 = bitcast i8* %live_1255 to i1*
+  %t_4946 = load i1, i1* %t_4945
+  br i1 %t_4946, label %then_4947, label %end_4948
+then_4947:
+  call void @hkl_drop_std.list.List__hklc.load.Pending(i8* %slot_1252)
+  %t_4949 = bitcast i8* %live_1255 to i1*
+  store i1 false, i1* %t_4949
+  br label %end_4948
+end_4948:
+  %t_4950 = bitcast i8* %live_1109 to i1*
+  %t_4951 = load i1, i1* %t_4950
+  br i1 %t_4951, label %then_4952, label %end_4953
+then_4952:
+  call void @hkl_drop_std.string.String(i8* %slot_1106)
+  %t_4954 = bitcast i8* %live_1109 to i1*
+  store i1 false, i1* %t_4954
+  br label %end_4953
+end_4953:
+  %t_4955 = bitcast i8* %live_1100 to i1*
+  %t_4956 = load i1, i1* %t_4955
+  br i1 %t_4956, label %then_4957, label %end_4958
+then_4957:
+  call void @hkl_drop_std.string.String(i8* %slot_1097)
+  %t_4959 = bitcast i8* %live_1100 to i1*
+  store i1 false, i1* %t_4959
+  br label %end_4958
+end_4958:
+  %t_4960 = bitcast i8* %live_1090 to i1*
+  %t_4961 = load i1, i1* %t_4960
+  br i1 %t_4961, label %then_4962, label %end_4963
+then_4962:
+  call void @hkl_drop_std.list.List__hklc.load.Pending(i8* %slot_1087)
+  %t_4964 = bitcast i8* %live_1090 to i1*
+  store i1 false, i1* %t_4964
+  br label %end_4963
+end_4963:
+  %t_4965 = bitcast i8* %live_1081 to i1*
+  %t_4966 = load i1, i1* %t_4965
+  br i1 %t_4966, label %then_4967, label %end_4968
+then_4967:
+  call void @hkl_drop_std.list.List__hklc.load.Pending(i8* %slot_1078)
+  %t_4969 = bitcast i8* %live_1081 to i1*
+  store i1 false, i1* %t_4969
+  br label %end_4968
+end_4968:
+  %t_4970 = bitcast i8* %live_1074 to i1*
+  %t_4971 = load i1, i1* %t_4970
+  br i1 %t_4971, label %then_4972, label %end_4973
+then_4972:
+  call void @hkl_drop_std.list.List__std.list.List__hklc.load.Wanted(i8* %slot_1071)
+  %t_4974 = bitcast i8* %live_1074 to i1*
+  store i1 false, i1* %t_4974
+  br label %end_4973
+end_4973:
+  %t_4975 = bitcast i8* %live_1065 to i1*
+  %t_4976 = load i1, i1* %t_4975
+  br i1 %t_4976, label %then_4977, label %end_4978
+then_4977:
+  call void @hkl_drop_std.list.List__std.list.List__hklc.load.Wanted(i8* %slot_1062)
+  %t_4979 = bitcast i8* %live_1065 to i1*
+  store i1 false, i1* %t_4979
+  br label %end_4978
+end_4978:
+  %t_4980 = bitcast i8* %live_1058 to i1*
+  %t_4981 = load i1, i1* %t_4980
+  br i1 %t_4981, label %then_4982, label %end_4983
+then_4982:
+  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_1055)
+  %t_4984 = bitcast i8* %live_1058 to i1*
+  store i1 false, i1* %t_4984
+  br label %end_4983
+end_4983:
+  %t_4985 = bitcast i8* %live_1049 to i1*
+  %t_4986 = load i1, i1* %t_4985
+  br i1 %t_4986, label %then_4987, label %end_4988
+then_4987:
+  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_1046)
+  %t_4989 = bitcast i8* %live_1049 to i1*
+  store i1 false, i1* %t_4989
+  br label %end_4988
+end_4988:
+  %t_4990 = bitcast i8* %live_1042 to i1*
+  %t_4991 = load i1, i1* %t_4990
+  br i1 %t_4991, label %then_4992, label %end_4993
+then_4992:
+  call void @hkl_drop_std.list.List__hklc.link.LinkFile(i8* %slot_1039)
+  %t_4994 = bitcast i8* %live_1042 to i1*
+  store i1 false, i1* %t_4994
+  br label %end_4993
+end_4993:
+  %t_4995 = bitcast i8* %live_1033 to i1*
+  %t_4996 = load i1, i1* %t_4995
+  br i1 %t_4996, label %then_4997, label %end_4998
+then_4997:
+  call void @hkl_drop_std.list.List__hklc.link.LinkFile(i8* %slot_1030)
+  %t_4999 = bitcast i8* %live_1033 to i1*
+  store i1 false, i1* %t_4999
+  br label %end_4998
+end_4998:
+  %t_5000 = bitcast i8* %live_1026 to i1*
+  %t_5001 = load i1, i1* %t_5000
+  br i1 %t_5001, label %then_5002, label %end_5003
+then_5002:
+  call void @hkl_drop_std.map.Map__std.string.String__int64(i8* %slot_1023)
+  %t_5004 = bitcast i8* %live_1026 to i1*
+  store i1 false, i1* %t_5004
+  br label %end_5003
+end_5003:
+  %t_5005 = bitcast i8* %live_1017 to i1*
+  %t_5006 = load i1, i1* %t_5005
+  br i1 %t_5006, label %then_5007, label %end_5008
+then_5007:
+  call void @hkl_drop_std.map.Map__std.string.String__int64(i8* %slot_1014)
+  %t_5009 = bitcast i8* %live_1017 to i1*
+  store i1 false, i1* %t_5009
+  br label %end_5008
+end_5008:
+  %t_5010 = bitcast i8* %live_976 to i1*
+  %t_5011 = load i1, i1* %t_5010
+  br i1 %t_5011, label %then_5012, label %end_5013
+then_5012:
+  call void @hkl_drop_std.list.List__hklc.load.Package(i8* %slot_973)
+  %t_5014 = bitcast i8* %live_976 to i1*
+  store i1 false, i1* %t_5014
+  br label %end_5013
+end_5013:
+  %t_5015 = bitcast i8* %live_967 to i1*
+  %t_5016 = load i1, i1* %t_5015
+  br i1 %t_5016, label %then_5017, label %end_5018
+then_5017:
+  call void @hkl_drop_std.list.List__hklc.load.Package(i8* %slot_964)
+  %t_5019 = bitcast i8* %live_967 to i1*
+  store i1 false, i1* %t_5019
+  br label %end_5018
+end_5018:
+  %t_5020 = bitcast i8* %live_960 to i1*
+  %t_5021 = load i1, i1* %t_5020
+  br i1 %t_5021, label %then_5022, label %end_5023
+then_5022:
+  call void @hkl_drop_std.list.List__hklc.ast.Diag(i8* %slot_957)
+  %t_5024 = bitcast i8* %live_960 to i1*
+  store i1 false, i1* %t_5024
+  br label %end_5023
+end_5023:
+  %t_5025 = bitcast i8* %live_951 to i1*
+  %t_5026 = load i1, i1* %t_5025
+  br i1 %t_5026, label %then_5027, label %end_5028
+then_5027:
+  call void @hkl_drop_std.list.List__hklc.ast.Diag(i8* %slot_948)
+  %t_5029 = bitcast i8* %live_951 to i1*
+  store i1 false, i1* %t_5029
+  br label %end_5028
+end_5028:
+  %t_5030 = bitcast i8* %live_944 to i1*
+  %t_5031 = load i1, i1* %t_5030
+  br i1 %t_5031, label %then_5032, label %end_5033
+then_5032:
+  call void @hkl_drop_std.list.List__hklc.load.SourceFile(i8* %slot_941)
+  %t_5034 = bitcast i8* %live_944 to i1*
+  store i1 false, i1* %t_5034
+  br label %end_5033
+end_5033:
+  %t_5035 = bitcast i8* %live_935 to i1*
+  %t_5036 = load i1, i1* %t_5035
+  br i1 %t_5036, label %then_5037, label %end_5038
+then_5037:
+  call void @hkl_drop_std.list.List__hklc.load.SourceFile(i8* %slot_932)
+  %t_5039 = bitcast i8* %live_935 to i1*
+  store i1 false, i1* %t_5039
+  br label %end_5038
+end_5038:
+  %t_5040 = bitcast i8* %live_572 to i1*
+  %t_5041 = load i1, i1* %t_5040
+  br i1 %t_5041, label %then_5042, label %end_5043
+then_5042:
+  call void @hkl_drop_hklc.packages.PackageGraph(i8* %slot_569)
+  %t_5044 = bitcast i8* %live_572 to i1*
+  store i1 false, i1* %t_5044
+  br label %end_5043
+end_5043:
+  %t_5045 = bitcast i8* %live_563 to i1*
+  %t_5046 = load i1, i1* %t_5045
+  br i1 %t_5046, label %then_5047, label %end_5048
+then_5047:
+  call void @hkl_drop_hklc.packages.PackageGraph(i8* %slot_560)
+  %t_5049 = bitcast i8* %live_563 to i1*
+  store i1 false, i1* %t_5049
+  br label %end_5048
+end_5048:
+  %t_5050 = bitcast i8* %live_556 to i1*
+  %t_5051 = load i1, i1* %t_5050
+  br i1 %t_5051, label %then_5052, label %end_5053
+then_5052:
+  call void @hkl_drop_std.list.List__std.string.String(i8* %slot_553)
+  %t_5054 = bitcast i8* %live_556 to i1*
+  store i1 false, i1* %t_5054
+  br label %end_5053
+end_5053:
+  %t_5055 = bitcast i8* %live_499 to i1*
+  %t_5056 = load i1, i1* %t_5055
+  br i1 %t_5056, label %then_5057, label %end_5058
+then_5057:
+  call void @hkl_drop_std.string.String(i8* %slot_496)
+  %t_5059 = bitcast i8* %live_499 to i1*
+  store i1 false, i1* %t_5059
+  br label %end_5058
+end_5058:
+  %t_5060 = bitcast i8* %live_490 to i1*
+  %t_5061 = load i1, i1* %t_5060
+  br i1 %t_5061, label %then_5062, label %end_5063
+then_5062:
+  call void @hkl_drop_std.string.String(i8* %slot_487)
+  %t_5064 = bitcast i8* %live_490 to i1*
+  store i1 false, i1* %t_5064
+  br label %end_5063
+end_5063:
+  %t_5065 = bitcast i8* %live_469 to i1*
+  %t_5066 = load i1, i1* %t_5065
+  br i1 %t_5066, label %then_5067, label %end_5068
+then_5067:
+  call void @hkl_drop_std.string.String(i8* %slot_466)
+  %t_5069 = bitcast i8* %live_469 to i1*
+  store i1 false, i1* %t_5069
+  br label %end_5068
+end_5068:
+  %t_5070 = bitcast i8* %live_460 to i1*
+  %t_5071 = load i1, i1* %t_5070
+  br i1 %t_5071, label %then_5072, label %end_5073
+then_5072:
+  call void @hkl_drop_std.string.String(i8* %slot_457)
+  %t_5074 = bitcast i8* %live_460 to i1*
+  store i1 false, i1* %t_5074
+  br label %end_5073
+end_5073:
+  %t_5075 = bitcast i8* %live_378 to i1*
+  %t_5076 = load i1, i1* %t_5075
+  br i1 %t_5076, label %then_5077, label %end_5078
+then_5077:
+  call void @hkl_drop_std.string.String(i8* %slot_375)
+  %t_5079 = bitcast i8* %live_378 to i1*
+  store i1 false, i1* %t_5079
+  br label %end_5078
+end_5078:
+  %t_5080 = bitcast i8* %live_369 to i1*
+  %t_5081 = load i1, i1* %t_5080
+  br i1 %t_5081, label %then_5082, label %end_5083
+then_5082:
+  call void @hkl_drop_std.string.String(i8* %slot_366)
+  %t_5084 = bitcast i8* %live_369 to i1*
+  store i1 false, i1* %t_5084
+  br label %end_5083
+end_5083:
+  %t_5085 = bitcast i8* %live_25 to i1*
+  %t_5086 = load i1, i1* %t_5085
+  br i1 %t_5086, label %then_5087, label %end_5088
+then_5087:
+  call void @hkl_drop_std.string.String(i8* %slot_22)
+  %t_5089 = bitcast i8* %live_25 to i1*
+  store i1 false, i1* %t_5089
+  br label %end_5088
+end_5088:
+  %t_5090 = bitcast i8* %live_16 to i1*
+  %t_5091 = load i1, i1* %t_5090
+  br i1 %t_5091, label %then_5092, label %end_5093
+then_5092:
+  call void @hkl_drop_std.string.String(i8* %slot_13)
+  %t_5094 = bitcast i8* %live_16 to i1*
+  store i1 false, i1* %t_5094
+  br label %end_5093
+end_5093:
   ret %hkl_hklc.load.Loaded zeroinitializer
 }
 
@@ -728649,6 +729440,30 @@ end_77:
   ret i1 false
 }
 
+define internal i1 @hkl_f_hklc.load.same_place(i8* %arg_1, i8* %arg_5) {
+entry:
+  %slot_2 = alloca i8*
+  %slot_3 = bitcast i8** %slot_2 to i8*
+  %slot_6 = alloca i8*
+  %slot_7 = bitcast i8** %slot_6 to i8*
+  %slot_15 = alloca { i8*, i64 }
+  %slot_16 = bitcast { i8*, i64 }* %slot_15 to i8*
+  %t_4 = bitcast i8* %slot_3 to i8**
+  store i8* %arg_1, i8** %t_4
+  %t_8 = bitcast i8* %slot_7 to i8**
+  store i8* %arg_5, i8** %t_8
+  %t_9 = bitcast i8* %slot_3 to i8**
+  %t_10 = load i8*, i8** %t_9
+  %t_11 = bitcast i8* %t_10 to { i8*, i64 }*
+  %t_12 = load { i8*, i64 }, { i8*, i64 }* %t_11
+  %t_13 = bitcast i8* %slot_7 to i8**
+  %t_14 = load i8*, i8** %t_13
+  %t_17 = bitcast i8* %slot_16 to { i8*, i64 }*
+  store { i8*, i64 } %t_12, { i8*, i64 }* %t_17
+  %t_18 = call i1 @hkl_f_hkl_str_eq(i8* %slot_16, i8* %t_14)
+  ret i1 %t_18
+}
+
 define internal %hkl_std.string.String @hkl_f_hklc.load.slashes(i8* %arg_1) {
 entry:
   %slot_2 = alloca i8*
@@ -728783,6 +729598,1276 @@ then_90:
   store i1 false, i1* %t_92
   br label %end_91
 end_91:
+  ret %hkl_std.string.String zeroinitializer
+}
+
+define internal %hkl_std.string.String @hkl_f_hklc.load.std_dir_of(i8* %arg_1) {
+entry:
+  %slot_2 = alloca i8*
+  %slot_3 = bitcast i8** %slot_2 to i8*
+  %slot_8 = alloca %hkl_std.string.String
+  %slot_9 = bitcast %hkl_std.string.String* %slot_8 to i8*
+  %live_11 = alloca i1
+  store i1 false, i1* %live_11
+  %live_12 = bitcast i1* %live_11 to i8*
+  %slot_17 = alloca %hkl_std.string.String
+  %slot_18 = bitcast %hkl_std.string.String* %slot_17 to i8*
+  %live_20 = alloca i1
+  store i1 false, i1* %live_20
+  %live_21 = bitcast i1* %live_20 to i8*
+  %slot_24 = alloca { i8*, i64 }
+  %slot_25 = bitcast { i8*, i64 }* %slot_24 to i8*
+  %slot_27 = alloca { i8*, i64 }
+  %slot_28 = bitcast { i8*, i64 }* %slot_27 to i8*
+  %slot_31 = alloca i1
+  %slot_32 = bitcast i1* %slot_31 to i8*
+  %slot_40 = alloca { i8*, i64 }
+  %slot_41 = bitcast { i8*, i64 }* %slot_40 to i8*
+  %slot_44 = alloca %hkl_std.string.String
+  %slot_45 = bitcast %hkl_std.string.String* %slot_44 to i8*
+  %live_47 = alloca i1
+  store i1 false, i1* %live_47
+  %live_48 = bitcast i1* %live_47 to i8*
+  %slot_74 = alloca { i8*, i64 }
+  %slot_75 = bitcast { i8*, i64 }* %slot_74 to i8*
+  %slot_78 = alloca %hkl_std.string.String
+  %slot_79 = bitcast %hkl_std.string.String* %slot_78 to i8*
+  %live_81 = alloca i1
+  store i1 false, i1* %live_81
+  %live_82 = bitcast i1* %live_81 to i8*
+  %slot_87 = alloca %hkl_std.string.String
+  %slot_88 = bitcast %hkl_std.string.String* %slot_87 to i8*
+  %live_90 = alloca i1
+  store i1 false, i1* %live_90
+  %live_91 = bitcast i1* %live_90 to i8*
+  %slot_94 = alloca { i8*, i64 }
+  %slot_95 = bitcast { i8*, i64 }* %slot_94 to i8*
+  %slot_98 = alloca i1
+  %slot_99 = bitcast i1* %slot_98 to i8*
+  %slot_103 = alloca i1
+  %slot_104 = bitcast i1* %slot_103 to i8*
+  %slot_109 = alloca { i8*, i64 }
+  %slot_110 = bitcast { i8*, i64 }* %slot_109 to i8*
+  %slot_113 = alloca i64
+  %slot_114 = bitcast i64* %slot_113 to i8*
+  %slot_126 = alloca { i8*, i64 }
+  %slot_127 = bitcast { i8*, i64 }* %slot_126 to i8*
+  %slot_130 = alloca %hkl_std.string.String
+  %slot_131 = bitcast %hkl_std.string.String* %slot_130 to i8*
+  %live_133 = alloca i1
+  store i1 false, i1* %live_133
+  %live_134 = bitcast i1* %live_133 to i8*
+  %slot_139 = alloca %hkl_std.string.String
+  %slot_140 = bitcast %hkl_std.string.String* %slot_139 to i8*
+  %live_142 = alloca i1
+  store i1 false, i1* %live_142
+  %live_143 = bitcast i1* %live_142 to i8*
+  %slot_164 = alloca { i8*, i64 }
+  %slot_165 = bitcast { i8*, i64 }* %slot_164 to i8*
+  %slot_168 = alloca { i1, %hkl_std.string.String }
+  %slot_169 = bitcast { i1, %hkl_std.string.String }* %slot_168 to i8*
+  %live_171 = alloca i1
+  store i1 false, i1* %live_171
+  %live_172 = bitcast i1* %live_171 to i8*
+  %slot_188 = alloca %hkl_std.string.String
+  %slot_189 = bitcast %hkl_std.string.String* %slot_188 to i8*
+  %live_191 = alloca i1
+  store i1 false, i1* %live_191
+  %live_192 = bitcast i1* %live_191 to i8*
+  %slot_198 = alloca i64
+  %slot_199 = bitcast i64* %slot_198 to i8*
+  %slot_204 = alloca i1
+  %slot_205 = bitcast i1* %slot_204 to i8*
+  %slot_210 = alloca { i8*, i64 }
+  %slot_211 = bitcast { i8*, i64 }* %slot_210 to i8*
+  %slot_214 = alloca %hkl_std.string.String
+  %slot_215 = bitcast %hkl_std.string.String* %slot_214 to i8*
+  %live_217 = alloca i1
+  store i1 false, i1* %live_217
+  %live_218 = bitcast i1* %live_217 to i8*
+  %slot_221 = alloca { i8*, i64 }
+  %slot_222 = bitcast { i8*, i64 }* %slot_221 to i8*
+  %slot_225 = alloca { i8*, i64 }
+  %slot_226 = bitcast { i8*, i64 }* %slot_225 to i8*
+  %slot_229 = alloca %hkl_std.string.String
+  %slot_230 = bitcast %hkl_std.string.String* %slot_229 to i8*
+  %live_232 = alloca i1
+  store i1 false, i1* %live_232
+  %live_233 = bitcast i1* %live_232 to i8*
+  %slot_236 = alloca { i8*, i64 }
+  %slot_237 = bitcast { i8*, i64 }* %slot_236 to i8*
+  %slot_240 = alloca i1
+  %slot_241 = bitcast i1* %slot_240 to i8*
+  %slot_252 = alloca { i8*, i64 }
+  %slot_253 = bitcast { i8*, i64 }* %slot_252 to i8*
+  %slot_256 = alloca %hkl_std.string.String
+  %slot_257 = bitcast %hkl_std.string.String* %slot_256 to i8*
+  %live_259 = alloca i1
+  store i1 false, i1* %live_259
+  %live_260 = bitcast i1* %live_259 to i8*
+  %slot_345 = alloca { i8*, i64 }
+  %slot_346 = bitcast { i8*, i64 }* %slot_345 to i8*
+  %slot_348 = alloca { i8*, i64 }
+  %slot_349 = bitcast { i8*, i64 }* %slot_348 to i8*
+  %slot_352 = alloca %hkl_std.string.String
+  %slot_353 = bitcast %hkl_std.string.String* %slot_352 to i8*
+  %live_355 = alloca i1
+  store i1 false, i1* %live_355
+  %live_356 = bitcast i1* %live_355 to i8*
+  %slot_359 = alloca { i8*, i64 }
+  %slot_360 = bitcast { i8*, i64 }* %slot_359 to i8*
+  %slot_363 = alloca i1
+  %slot_364 = bitcast i1* %slot_363 to i8*
+  %slot_372 = alloca { i8*, i64 }
+  %slot_373 = bitcast { i8*, i64 }* %slot_372 to i8*
+  %slot_376 = alloca %hkl_std.string.String
+  %slot_377 = bitcast %hkl_std.string.String* %slot_376 to i8*
+  %live_379 = alloca i1
+  store i1 false, i1* %live_379
+  %live_380 = bitcast i1* %live_379 to i8*
+  %slot_426 = alloca i64
+  %slot_427 = bitcast i64* %slot_426 to i8*
+  %slot_439 = alloca { i8*, i64 }
+  %slot_440 = bitcast { i8*, i64 }* %slot_439 to i8*
+  %slot_444 = alloca { i8*, i64 }
+  %slot_445 = bitcast { i8*, i64 }* %slot_444 to i8*
+  %slot_448 = alloca { i8*, i64 }
+  %slot_449 = bitcast { i8*, i64 }* %slot_448 to i8*
+  %slot_451 = alloca %hkl_std.string.String
+  %slot_452 = bitcast %hkl_std.string.String* %slot_451 to i8*
+  %slot_453 = alloca { i8*, i64 }
+  %slot_454 = bitcast { i8*, i64 }* %slot_453 to i8*
+  %slot_457 = alloca %hkl_std.string.String
+  %slot_458 = bitcast %hkl_std.string.String* %slot_457 to i8*
+  %live_460 = alloca i1
+  store i1 false, i1* %live_460
+  %live_461 = bitcast i1* %live_460 to i8*
+  %slot_466 = alloca %hkl_std.string.String
+  %slot_467 = bitcast %hkl_std.string.String* %slot_466 to i8*
+  %live_469 = alloca i1
+  store i1 false, i1* %live_469
+  %live_470 = bitcast i1* %live_469 to i8*
+  %slot_472 = alloca { i8*, i64 }
+  %slot_473 = bitcast { i8*, i64 }* %slot_472 to i8*
+  %live_489 = alloca i1
+  store i1 false, i1* %live_489
+  %live_490 = bitcast i1* %live_489 to i8*
+  %slot_493 = alloca { i8*, i64 }
+  %slot_494 = bitcast { i8*, i64 }* %slot_493 to i8*
+  %slot_497 = alloca %hkl_std.string.String
+  %slot_498 = bitcast %hkl_std.string.String* %slot_497 to i8*
+  %live_500 = alloca i1
+  store i1 false, i1* %live_500
+  %live_501 = bitcast i1* %live_500 to i8*
+  %slot_504 = alloca { i8*, i64 }
+  %slot_505 = bitcast { i8*, i64 }* %slot_504 to i8*
+  %slot_508 = alloca i1
+  %slot_509 = bitcast i1* %slot_508 to i8*
+  %slot_517 = alloca { i8*, i64 }
+  %slot_518 = bitcast { i8*, i64 }* %slot_517 to i8*
+  %slot_521 = alloca %hkl_std.string.String
+  %slot_522 = bitcast %hkl_std.string.String* %slot_521 to i8*
+  %live_524 = alloca i1
+  store i1 false, i1* %live_524
+  %live_525 = bitcast i1* %live_524 to i8*
+  %t_4 = bitcast i8* %slot_3 to i8**
+  store i8* %arg_1, i8** %t_4
+  %t_5 = bitcast i8* %slot_3 to i8**
+  %t_6 = load i8*, i8** %t_5
+  %t_7 = call %hkl_std.string.String @hkl_f_hklc.load.slashes(i8* %t_6)
+  %t_10 = bitcast i8* %slot_9 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_7, %hkl_std.string.String* %t_10
+  %t_13 = bitcast i8* %live_12 to i1*
+  store i1 true, i1* %t_13
+  %t_14 = bitcast i8* %live_12 to i1*
+  store i1 false, i1* %t_14
+  %t_15 = bitcast i8* %slot_9 to %hkl_std.string.String*
+  %t_16 = load %hkl_std.string.String, %hkl_std.string.String* %t_15
+  %t_19 = bitcast i8* %slot_18 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_16, %hkl_std.string.String* %t_19
+  %t_22 = bitcast i8* %live_21 to i1*
+  store i1 true, i1* %t_22
+  %t_23 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_18)
+  %t_26 = bitcast i8* %slot_25 to { i8*, i64 }*
+  store { i8*, i64 } %t_23, { i8*, i64 }* %t_26
+  %t_29 = bitcast i8* %slot_28 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([5 x i8]* @.str.1bc7f851db56f2ef to i8*), i64 4 }, { i8*, i64 }* %t_29
+  %t_30 = call i1 @hkl_f_std.text.ends_with(i8* %slot_25, i8* %slot_28)
+  %t_33 = bitcast i8* %slot_32 to i1*
+  store i1 %t_30, i1* %t_33
+  %t_34 = bitcast i8* %slot_32 to i1*
+  %t_35 = load i1, i1* %t_34
+  %t_36 = xor i1 %t_35, true
+  br i1 %t_36, label %then_37, label %end_39
+then_37:
+  %t_42 = bitcast i8* %slot_41 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_42
+  %t_43 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_41)
+  %t_46 = bitcast i8* %slot_45 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_43, %hkl_std.string.String* %t_46
+  %t_49 = bitcast i8* %live_48 to i1*
+  store i1 true, i1* %t_49
+  %t_50 = bitcast i8* %live_48 to i1*
+  store i1 false, i1* %t_50
+  %t_51 = bitcast i8* %slot_45 to %hkl_std.string.String*
+  %t_52 = load %hkl_std.string.String, %hkl_std.string.String* %t_51
+  %t_53 = bitcast i8* %live_48 to i1*
+  %t_54 = load i1, i1* %t_53
+  br i1 %t_54, label %then_55, label %end_56
+then_55:
+  call void @hkl_drop_std.string.String(i8* %slot_45)
+  %t_57 = bitcast i8* %live_48 to i1*
+  store i1 false, i1* %t_57
+  br label %end_56
+end_56:
+  %t_58 = bitcast i8* %live_21 to i1*
+  %t_59 = load i1, i1* %t_58
+  br i1 %t_59, label %then_60, label %end_61
+then_60:
+  call void @hkl_drop_std.string.String(i8* %slot_18)
+  %t_62 = bitcast i8* %live_21 to i1*
+  store i1 false, i1* %t_62
+  br label %end_61
+end_61:
+  %t_63 = bitcast i8* %live_12 to i1*
+  %t_64 = load i1, i1* %t_63
+  br i1 %t_64, label %then_65, label %end_66
+then_65:
+  call void @hkl_drop_std.string.String(i8* %slot_9)
+  %t_67 = bitcast i8* %live_12 to i1*
+  store i1 false, i1* %t_67
+  br label %end_66
+end_66:
+  ret %hkl_std.string.String %t_52
+dead_69:
+  %t_68 = bitcast i8* %live_48 to i1*
+  %t_70 = load i1, i1* %t_68
+  br i1 %t_70, label %then_71, label %end_72
+then_71:
+  call void @hkl_drop_std.string.String(i8* %slot_45)
+  %t_73 = bitcast i8* %live_48 to i1*
+  store i1 false, i1* %t_73
+  br label %end_72
+end_72:
+  br label %end_39
+end_39:
+  %t_76 = bitcast i8* %slot_75 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([2 x i8]* @.str.9518c18ddf5c0336 to i8*), i64 1 }, { i8*, i64 }* %t_76
+  %t_77 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_75)
+  %t_80 = bitcast i8* %slot_79 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_77, %hkl_std.string.String* %t_80
+  %t_83 = bitcast i8* %live_82 to i1*
+  store i1 true, i1* %t_83
+  %t_84 = bitcast i8* %live_82 to i1*
+  store i1 false, i1* %t_84
+  %t_85 = bitcast i8* %slot_79 to %hkl_std.string.String*
+  %t_86 = load %hkl_std.string.String, %hkl_std.string.String* %t_85
+  %t_89 = bitcast i8* %slot_88 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_86, %hkl_std.string.String* %t_89
+  %t_92 = bitcast i8* %live_91 to i1*
+  store i1 true, i1* %t_92
+  %t_93 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_18)
+  %t_96 = bitcast i8* %slot_95 to { i8*, i64 }*
+  store { i8*, i64 } %t_93, { i8*, i64 }* %t_96
+  %t_97 = call i1 @hkl_f_hklc.load.has_parent(i8* %slot_95)
+  %t_100 = bitcast i8* %slot_99 to i1*
+  store i1 %t_97, i1* %t_100
+  %t_101 = bitcast i8* %slot_99 to i1*
+  %t_102 = load i1, i1* %t_101
+  %t_105 = bitcast i8* %slot_104 to i1*
+  store i1 %t_102, i1* %t_105
+  br i1 %t_102, label %rhs_106, label %end_107
+rhs_106:
+  %t_108 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_18)
+  %t_111 = bitcast i8* %slot_110 to { i8*, i64 }*
+  store { i8*, i64 } %t_108, { i8*, i64 }* %t_111
+  %t_112 = call i64 @hkl_f_hklc.load.last_slash(i8* %slot_110)
+  %t_115 = bitcast i8* %slot_114 to i64*
+  store i64 %t_112, i64* %t_115
+  %t_116 = bitcast i8* %slot_114 to i64*
+  %t_117 = load i64, i64* %t_116
+  %t_118 = icmp sge i64 %t_117, 0
+  %t_119 = bitcast i8* %slot_104 to i1*
+  store i1 %t_118, i1* %t_119
+  br label %end_107
+end_107:
+  %t_120 = bitcast i8* %slot_104 to i1*
+  %t_121 = load i1, i1* %t_120
+  br i1 %t_121, label %then_122, label %end_124
+then_122:
+  %t_125 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_18)
+  %t_128 = bitcast i8* %slot_127 to { i8*, i64 }*
+  store { i8*, i64 } %t_125, { i8*, i64 }* %t_128
+  %t_129 = call %hkl_std.string.String @hkl_f_hklc.load.parent(i8* %slot_127)
+  %t_132 = bitcast i8* %slot_131 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_129, %hkl_std.string.String* %t_132
+  %t_135 = bitcast i8* %live_134 to i1*
+  store i1 true, i1* %t_135
+  %t_136 = bitcast i8* %live_134 to i1*
+  store i1 false, i1* %t_136
+  %t_137 = bitcast i8* %slot_131 to %hkl_std.string.String*
+  %t_138 = load %hkl_std.string.String, %hkl_std.string.String* %t_137
+  %t_141 = bitcast i8* %slot_140 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_138, %hkl_std.string.String* %t_141
+  %t_144 = bitcast i8* %live_143 to i1*
+  store i1 true, i1* %t_144
+  %t_145 = bitcast i8* %slot_140 to %hkl_std.string.String*
+  %t_146 = load %hkl_std.string.String, %hkl_std.string.String* %t_145
+  %t_147 = bitcast i8* %live_143 to i1*
+  store i1 false, i1* %t_147
+  %t_148 = bitcast i8* %live_91 to i1*
+  %t_149 = load i1, i1* %t_148
+  br i1 %t_149, label %then_150, label %end_151
+then_150:
+  call void @hkl_drop_std.string.String(i8* %slot_88)
+  br label %end_151
+end_151:
+  %t_152 = bitcast i8* %slot_88 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_146, %hkl_std.string.String* %t_152
+  %t_153 = bitcast i8* %live_91 to i1*
+  store i1 true, i1* %t_153
+  %t_154 = bitcast i8* %live_143 to i1*
+  %t_155 = load i1, i1* %t_154
+  br i1 %t_155, label %then_156, label %end_157
+then_156:
+  call void @hkl_drop_std.string.String(i8* %slot_140)
+  %t_158 = bitcast i8* %live_143 to i1*
+  store i1 false, i1* %t_158
+  br label %end_157
+end_157:
+  %t_159 = bitcast i8* %live_134 to i1*
+  %t_160 = load i1, i1* %t_159
+  br i1 %t_160, label %then_161, label %end_162
+then_161:
+  call void @hkl_drop_std.string.String(i8* %slot_131)
+  %t_163 = bitcast i8* %live_134 to i1*
+  store i1 false, i1* %t_163
+  br label %end_162
+end_162:
+  br label %end_124
+end_124:
+  %t_166 = bitcast i8* %slot_165 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([8 x i8]* @.str.a77915b8c0f87a4f to i8*), i64 7 }, { i8*, i64 }* %t_166
+  %t_167 = call { i1, %hkl_std.string.String } @hkl_f_std.env.env_var(i8* %slot_165)
+  %t_170 = bitcast i8* %slot_169 to { i1, %hkl_std.string.String }*
+  store { i1, %hkl_std.string.String } %t_167, { i1, %hkl_std.string.String }* %t_170
+  %t_173 = bitcast i8* %live_172 to i1*
+  store i1 true, i1* %t_173
+  %t_174 = bitcast i8* %live_172 to i1*
+  store i1 false, i1* %t_174
+  %t_177 = bitcast i8* %slot_169 to { i1, %hkl_std.string.String }*
+  %t_178 = getelementptr { i1, %hkl_std.string.String }, { i1, %hkl_std.string.String }* %t_177, i32 0, i32 0
+  %t_179 = bitcast i1* %t_178 to i8*
+  %t_180 = bitcast i8* %t_179 to i1*
+  %t_181 = load i1, i1* %t_180
+  br i1 %t_181, label %match_182, label %arm_176
+match_182:
+  %t_183 = bitcast i8* %slot_169 to { i1, %hkl_std.string.String }*
+  %t_184 = getelementptr { i1, %hkl_std.string.String }, { i1, %hkl_std.string.String }* %t_183, i32 0, i32 1
+  %t_185 = bitcast %hkl_std.string.String* %t_184 to i8*
+  %t_186 = bitcast i8* %t_185 to %hkl_std.string.String*
+  %t_187 = load %hkl_std.string.String, %hkl_std.string.String* %t_186
+  %t_190 = bitcast i8* %slot_189 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_187, %hkl_std.string.String* %t_190
+  %t_193 = bitcast i8* %live_192 to i1*
+  store i1 true, i1* %t_193
+  %t_194 = bitcast i8* %slot_169 to { i1, %hkl_std.string.String }*
+  %t_195 = getelementptr { i1, %hkl_std.string.String }, { i1, %hkl_std.string.String }* %t_194, i32 0, i32 1
+  %t_196 = bitcast %hkl_std.string.String* %t_195 to i8*
+  %t_197 = call i64 @hkl_m_std.string.String_len(i8* %slot_189)
+  %t_200 = bitcast i8* %slot_199 to i64*
+  store i64 %t_197, i64* %t_200
+  %t_201 = bitcast i8* %slot_199 to i64*
+  %t_202 = load i64, i64* %t_201
+  %t_203 = icmp sgt i64 %t_202, 0
+  %t_206 = bitcast i8* %slot_205 to i1*
+  store i1 %t_203, i1* %t_206
+  br i1 %t_203, label %rhs_207, label %end_208
+rhs_207:
+  %t_209 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_189)
+  %t_212 = bitcast i8* %slot_211 to { i8*, i64 }*
+  store { i8*, i64 } %t_209, { i8*, i64 }* %t_212
+  %t_213 = call %hkl_std.string.String @hkl_f_hklc.load.absolute_path(i8* %slot_211)
+  %t_216 = bitcast i8* %slot_215 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_213, %hkl_std.string.String* %t_216
+  %t_219 = bitcast i8* %live_218 to i1*
+  store i1 true, i1* %t_219
+  %t_220 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_215)
+  %t_223 = bitcast i8* %slot_222 to { i8*, i64 }*
+  store { i8*, i64 } %t_220, { i8*, i64 }* %t_223
+  %t_224 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_88)
+  %t_227 = bitcast i8* %slot_226 to { i8*, i64 }*
+  store { i8*, i64 } %t_224, { i8*, i64 }* %t_227
+  %t_228 = call %hkl_std.string.String @hkl_f_hklc.load.absolute_path(i8* %slot_226)
+  %t_231 = bitcast i8* %slot_230 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_228, %hkl_std.string.String* %t_231
+  %t_234 = bitcast i8* %live_233 to i1*
+  store i1 true, i1* %t_234
+  %t_235 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_230)
+  %t_238 = bitcast i8* %slot_237 to { i8*, i64 }*
+  store { i8*, i64 } %t_235, { i8*, i64 }* %t_238
+  %t_239 = call i1 @hkl_f_hklc.load.same_place(i8* %slot_222, i8* %slot_237)
+  %t_242 = bitcast i8* %slot_241 to i1*
+  store i1 %t_239, i1* %t_242
+  %t_243 = bitcast i8* %slot_241 to i1*
+  %t_244 = load i1, i1* %t_243
+  %t_245 = bitcast i8* %slot_205 to i1*
+  store i1 %t_244, i1* %t_245
+  br label %end_208
+end_208:
+  %t_246 = bitcast i8* %slot_205 to i1*
+  %t_247 = load i1, i1* %t_246
+  br i1 %t_247, label %then_248, label %end_250
+then_248:
+  %t_251 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_88)
+  %t_254 = bitcast i8* %slot_253 to { i8*, i64 }*
+  store { i8*, i64 } %t_251, { i8*, i64 }* %t_254
+  %t_255 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_253)
+  %t_258 = bitcast i8* %slot_257 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_255, %hkl_std.string.String* %t_258
+  %t_261 = bitcast i8* %live_260 to i1*
+  store i1 true, i1* %t_261
+  %t_262 = bitcast i8* %live_260 to i1*
+  store i1 false, i1* %t_262
+  %t_263 = bitcast i8* %slot_257 to %hkl_std.string.String*
+  %t_264 = load %hkl_std.string.String, %hkl_std.string.String* %t_263
+  %t_265 = bitcast i8* %live_260 to i1*
+  %t_266 = load i1, i1* %t_265
+  br i1 %t_266, label %then_267, label %end_268
+then_267:
+  call void @hkl_drop_std.string.String(i8* %slot_257)
+  %t_269 = bitcast i8* %live_260 to i1*
+  store i1 false, i1* %t_269
+  br label %end_268
+end_268:
+  %t_270 = bitcast i8* %live_233 to i1*
+  %t_271 = load i1, i1* %t_270
+  br i1 %t_271, label %then_272, label %end_273
+then_272:
+  call void @hkl_drop_std.string.String(i8* %slot_230)
+  %t_274 = bitcast i8* %live_233 to i1*
+  store i1 false, i1* %t_274
+  br label %end_273
+end_273:
+  %t_275 = bitcast i8* %live_218 to i1*
+  %t_276 = load i1, i1* %t_275
+  br i1 %t_276, label %then_277, label %end_278
+then_277:
+  call void @hkl_drop_std.string.String(i8* %slot_215)
+  %t_279 = bitcast i8* %live_218 to i1*
+  store i1 false, i1* %t_279
+  br label %end_278
+end_278:
+  %t_280 = bitcast i8* %live_192 to i1*
+  %t_281 = load i1, i1* %t_280
+  br i1 %t_281, label %then_282, label %end_283
+then_282:
+  call void @hkl_drop_std.string.String(i8* %slot_189)
+  %t_284 = bitcast i8* %live_192 to i1*
+  store i1 false, i1* %t_284
+  br label %end_283
+end_283:
+  %t_285 = bitcast i8* %live_172 to i1*
+  %t_286 = load i1, i1* %t_285
+  br i1 %t_286, label %then_287, label %end_288
+then_287:
+  call void @hkl_drop_opt_std.string.String(i8* %slot_169)
+  %t_289 = bitcast i8* %live_172 to i1*
+  store i1 false, i1* %t_289
+  br label %end_288
+end_288:
+  %t_290 = bitcast i8* %live_91 to i1*
+  %t_291 = load i1, i1* %t_290
+  br i1 %t_291, label %then_292, label %end_293
+then_292:
+  call void @hkl_drop_std.string.String(i8* %slot_88)
+  %t_294 = bitcast i8* %live_91 to i1*
+  store i1 false, i1* %t_294
+  br label %end_293
+end_293:
+  %t_295 = bitcast i8* %live_82 to i1*
+  %t_296 = load i1, i1* %t_295
+  br i1 %t_296, label %then_297, label %end_298
+then_297:
+  call void @hkl_drop_std.string.String(i8* %slot_79)
+  %t_299 = bitcast i8* %live_82 to i1*
+  store i1 false, i1* %t_299
+  br label %end_298
+end_298:
+  %t_300 = bitcast i8* %live_21 to i1*
+  %t_301 = load i1, i1* %t_300
+  br i1 %t_301, label %then_302, label %end_303
+then_302:
+  call void @hkl_drop_std.string.String(i8* %slot_18)
+  %t_304 = bitcast i8* %live_21 to i1*
+  store i1 false, i1* %t_304
+  br label %end_303
+end_303:
+  %t_305 = bitcast i8* %live_12 to i1*
+  %t_306 = load i1, i1* %t_305
+  br i1 %t_306, label %then_307, label %end_308
+then_307:
+  call void @hkl_drop_std.string.String(i8* %slot_9)
+  %t_309 = bitcast i8* %live_12 to i1*
+  store i1 false, i1* %t_309
+  br label %end_308
+end_308:
+  ret %hkl_std.string.String %t_264
+dead_311:
+  %t_310 = bitcast i8* %live_260 to i1*
+  %t_312 = load i1, i1* %t_310
+  br i1 %t_312, label %then_313, label %end_314
+then_313:
+  call void @hkl_drop_std.string.String(i8* %slot_257)
+  %t_315 = bitcast i8* %live_260 to i1*
+  store i1 false, i1* %t_315
+  br label %end_314
+end_314:
+  br label %end_250
+end_250:
+  %t_316 = bitcast i8* %live_233 to i1*
+  %t_317 = load i1, i1* %t_316
+  br i1 %t_317, label %then_318, label %end_319
+then_318:
+  call void @hkl_drop_std.string.String(i8* %slot_230)
+  %t_320 = bitcast i8* %live_233 to i1*
+  store i1 false, i1* %t_320
+  br label %end_319
+end_319:
+  %t_321 = bitcast i8* %live_218 to i1*
+  %t_322 = load i1, i1* %t_321
+  br i1 %t_322, label %then_323, label %end_324
+then_323:
+  call void @hkl_drop_std.string.String(i8* %slot_215)
+  %t_325 = bitcast i8* %live_218 to i1*
+  store i1 false, i1* %t_325
+  br label %end_324
+end_324:
+  %t_326 = bitcast i8* %live_192 to i1*
+  %t_327 = load i1, i1* %t_326
+  br i1 %t_327, label %then_328, label %end_329
+then_328:
+  call void @hkl_drop_std.string.String(i8* %slot_189)
+  %t_330 = bitcast i8* %live_192 to i1*
+  store i1 false, i1* %t_330
+  br label %end_329
+end_329:
+  br label %end_175
+arm_176:
+  %t_332 = bitcast i8* %slot_169 to { i1, %hkl_std.string.String }*
+  %t_333 = getelementptr { i1, %hkl_std.string.String }, { i1, %hkl_std.string.String }* %t_332, i32 0, i32 0
+  %t_334 = bitcast i1* %t_333 to i8*
+  %t_335 = bitcast i8* %t_334 to i1*
+  %t_336 = load i1, i1* %t_335
+  %t_337 = xor i1 %t_336, true
+  br i1 %t_337, label %match_338, label %arm_331
+match_338:
+  br label %end_175
+arm_331:
+  br label %end_175
+end_175:
+  %t_339 = bitcast i8* %live_172 to i1*
+  %t_340 = load i1, i1* %t_339
+  br i1 %t_340, label %then_341, label %end_342
+then_341:
+  call void @hkl_drop_opt_std.string.String(i8* %slot_169)
+  %t_343 = bitcast i8* %live_172 to i1*
+  store i1 false, i1* %t_343
+  br label %end_342
+end_342:
+  %t_344 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_88)
+  %t_347 = bitcast i8* %slot_346 to { i8*, i64 }*
+  store { i8*, i64 } %t_344, { i8*, i64 }* %t_347
+  %t_350 = bitcast i8* %slot_349 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([12 x i8]* @.str.0ed4efc0630fc1ba to i8*), i64 11 }, { i8*, i64 }* %t_350
+  %t_351 = call %hkl_std.string.String @hkl_f_hklc.load.join_path(i8* %slot_346, i8* %slot_349)
+  %t_354 = bitcast i8* %slot_353 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_351, %hkl_std.string.String* %t_354
+  %t_357 = bitcast i8* %live_356 to i1*
+  store i1 true, i1* %t_357
+  %t_358 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_353)
+  %t_361 = bitcast i8* %slot_360 to { i8*, i64 }*
+  store { i8*, i64 } %t_358, { i8*, i64 }* %t_361
+  %t_362 = call i1 @hkl_f_std.fs.file_exists(i8* %slot_360)
+  %t_365 = bitcast i8* %slot_364 to i1*
+  store i1 %t_362, i1* %t_365
+  %t_366 = bitcast i8* %slot_364 to i1*
+  %t_367 = load i1, i1* %t_366
+  %t_368 = xor i1 %t_367, true
+  br i1 %t_368, label %then_369, label %end_371
+then_369:
+  %t_374 = bitcast i8* %slot_373 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_374
+  %t_375 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_373)
+  %t_378 = bitcast i8* %slot_377 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_375, %hkl_std.string.String* %t_378
+  %t_381 = bitcast i8* %live_380 to i1*
+  store i1 true, i1* %t_381
+  %t_382 = bitcast i8* %live_380 to i1*
+  store i1 false, i1* %t_382
+  %t_383 = bitcast i8* %slot_377 to %hkl_std.string.String*
+  %t_384 = load %hkl_std.string.String, %hkl_std.string.String* %t_383
+  %t_385 = bitcast i8* %live_380 to i1*
+  %t_386 = load i1, i1* %t_385
+  br i1 %t_386, label %then_387, label %end_388
+then_387:
+  call void @hkl_drop_std.string.String(i8* %slot_377)
+  %t_389 = bitcast i8* %live_380 to i1*
+  store i1 false, i1* %t_389
+  br label %end_388
+end_388:
+  %t_390 = bitcast i8* %live_356 to i1*
+  %t_391 = load i1, i1* %t_390
+  br i1 %t_391, label %then_392, label %end_393
+then_392:
+  call void @hkl_drop_std.string.String(i8* %slot_353)
+  %t_394 = bitcast i8* %live_356 to i1*
+  store i1 false, i1* %t_394
+  br label %end_393
+end_393:
+  %t_395 = bitcast i8* %live_91 to i1*
+  %t_396 = load i1, i1* %t_395
+  br i1 %t_396, label %then_397, label %end_398
+then_397:
+  call void @hkl_drop_std.string.String(i8* %slot_88)
+  %t_399 = bitcast i8* %live_91 to i1*
+  store i1 false, i1* %t_399
+  br label %end_398
+end_398:
+  %t_400 = bitcast i8* %live_82 to i1*
+  %t_401 = load i1, i1* %t_400
+  br i1 %t_401, label %then_402, label %end_403
+then_402:
+  call void @hkl_drop_std.string.String(i8* %slot_79)
+  %t_404 = bitcast i8* %live_82 to i1*
+  store i1 false, i1* %t_404
+  br label %end_403
+end_403:
+  %t_405 = bitcast i8* %live_21 to i1*
+  %t_406 = load i1, i1* %t_405
+  br i1 %t_406, label %then_407, label %end_408
+then_407:
+  call void @hkl_drop_std.string.String(i8* %slot_18)
+  %t_409 = bitcast i8* %live_21 to i1*
+  store i1 false, i1* %t_409
+  br label %end_408
+end_408:
+  %t_410 = bitcast i8* %live_12 to i1*
+  %t_411 = load i1, i1* %t_410
+  br i1 %t_411, label %then_412, label %end_413
+then_412:
+  call void @hkl_drop_std.string.String(i8* %slot_9)
+  %t_414 = bitcast i8* %live_12 to i1*
+  store i1 false, i1* %t_414
+  br label %end_413
+end_413:
+  ret %hkl_std.string.String %t_384
+dead_416:
+  %t_415 = bitcast i8* %live_380 to i1*
+  %t_417 = load i1, i1* %t_415
+  br i1 %t_417, label %then_418, label %end_419
+then_418:
+  call void @hkl_drop_std.string.String(i8* %slot_377)
+  %t_420 = bitcast i8* %live_380 to i1*
+  store i1 false, i1* %t_420
+  br label %end_419
+end_419:
+  br label %end_371
+end_371:
+  %t_421 = bitcast i8* %live_356 to i1*
+  %t_422 = load i1, i1* %t_421
+  br i1 %t_422, label %then_423, label %end_424
+then_423:
+  call void @hkl_drop_std.string.String(i8* %slot_353)
+  %t_425 = bitcast i8* %live_356 to i1*
+  store i1 false, i1* %t_425
+  br label %end_424
+end_424:
+  %t_428 = bitcast i8* %slot_427 to i64*
+  store i64 0, i64* %t_428
+  br label %for_429
+for_429:
+  %t_433 = bitcast i8* %slot_427 to i64*
+  %t_434 = load i64, i64* %t_433
+  %t_435 = icmp slt i64 %t_434, 26
+  br i1 %t_435, label %body_430, label %end_432
+body_430:
+  %t_436 = bitcast i8* %slot_427 to i64*
+  %t_437 = load i64, i64* %t_436
+  %t_438 = call { i8*, i64 } @hkl_f_hklc.load.std_name(i64 %t_437)
+  %t_441 = bitcast i8* %slot_440 to { i8*, i64 }*
+  store { i8*, i64 } %t_438, { i8*, i64 }* %t_441
+  %t_442 = bitcast i8* %slot_440 to { i8*, i64 }*
+  %t_443 = load { i8*, i64 }, { i8*, i64 }* %t_442
+  %t_446 = bitcast i8* %slot_445 to { i8*, i64 }*
+  store { i8*, i64 } %t_443, { i8*, i64 }* %t_446
+  %t_447 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_88)
+  %t_450 = bitcast i8* %slot_449 to { i8*, i64 }*
+  store { i8*, i64 } %t_447, { i8*, i64 }* %t_450
+  %t_455 = bitcast i8* %slot_454 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_455
+  %t_456 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_454)
+  %t_459 = bitcast i8* %slot_458 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_456, %hkl_std.string.String* %t_459
+  %t_462 = bitcast i8* %live_461 to i1*
+  store i1 true, i1* %t_462
+  %t_463 = bitcast i8* %live_461 to i1*
+  store i1 false, i1* %t_463
+  %t_464 = bitcast i8* %slot_458 to %hkl_std.string.String*
+  %t_465 = load %hkl_std.string.String, %hkl_std.string.String* %t_464
+  %t_468 = bitcast i8* %slot_467 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_465, %hkl_std.string.String* %t_468
+  %t_471 = bitcast i8* %live_470 to i1*
+  store i1 true, i1* %t_471
+  call void @hkl_m_str_show(i8* %slot_445, i8* %slot_467)
+  %t_474 = bitcast i8* %slot_473 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([5 x i8]* @.str.1bc7f851db56f2ef to i8*), i64 4 }, { i8*, i64 }* %t_474
+  call void @hkl_m_std.string.String_push_str(i8* %slot_467, i8* %slot_473)
+  %t_475 = bitcast i8* %slot_467 to %hkl_std.string.String*
+  %t_476 = load %hkl_std.string.String, %hkl_std.string.String* %t_475
+  %t_477 = bitcast i8* %slot_452 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_476, %hkl_std.string.String* %t_477
+  %t_478 = bitcast i8* %live_470 to i1*
+  store i1 false, i1* %t_478
+  %t_479 = bitcast i8* %live_470 to i1*
+  %t_480 = load i1, i1* %t_479
+  br i1 %t_480, label %then_481, label %end_482
+then_481:
+  call void @hkl_drop_std.string.String(i8* %slot_467)
+  %t_483 = bitcast i8* %live_470 to i1*
+  store i1 false, i1* %t_483
+  br label %end_482
+end_482:
+  %t_484 = bitcast i8* %live_461 to i1*
+  %t_485 = load i1, i1* %t_484
+  br i1 %t_485, label %then_486, label %end_487
+then_486:
+  call void @hkl_drop_std.string.String(i8* %slot_458)
+  %t_488 = bitcast i8* %live_461 to i1*
+  store i1 false, i1* %t_488
+  br label %end_487
+end_487:
+  %t_491 = bitcast i8* %live_490 to i1*
+  store i1 true, i1* %t_491
+  %t_492 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_452)
+  %t_495 = bitcast i8* %slot_494 to { i8*, i64 }*
+  store { i8*, i64 } %t_492, { i8*, i64 }* %t_495
+  %t_496 = call %hkl_std.string.String @hkl_f_hklc.load.join_path(i8* %slot_449, i8* %slot_494)
+  %t_499 = bitcast i8* %slot_498 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_496, %hkl_std.string.String* %t_499
+  %t_502 = bitcast i8* %live_501 to i1*
+  store i1 true, i1* %t_502
+  %t_503 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_498)
+  %t_506 = bitcast i8* %slot_505 to { i8*, i64 }*
+  store { i8*, i64 } %t_503, { i8*, i64 }* %t_506
+  %t_507 = call i1 @hkl_f_std.fs.file_exists(i8* %slot_505)
+  %t_510 = bitcast i8* %slot_509 to i1*
+  store i1 %t_507, i1* %t_510
+  %t_511 = bitcast i8* %slot_509 to i1*
+  %t_512 = load i1, i1* %t_511
+  %t_513 = xor i1 %t_512, true
+  br i1 %t_513, label %then_514, label %end_516
+then_514:
+  %t_519 = bitcast i8* %slot_518 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_519
+  %t_520 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_518)
+  %t_523 = bitcast i8* %slot_522 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_520, %hkl_std.string.String* %t_523
+  %t_526 = bitcast i8* %live_525 to i1*
+  store i1 true, i1* %t_526
+  %t_527 = bitcast i8* %live_525 to i1*
+  store i1 false, i1* %t_527
+  %t_528 = bitcast i8* %slot_522 to %hkl_std.string.String*
+  %t_529 = load %hkl_std.string.String, %hkl_std.string.String* %t_528
+  %t_530 = bitcast i8* %live_525 to i1*
+  %t_531 = load i1, i1* %t_530
+  br i1 %t_531, label %then_532, label %end_533
+then_532:
+  call void @hkl_drop_std.string.String(i8* %slot_522)
+  %t_534 = bitcast i8* %live_525 to i1*
+  store i1 false, i1* %t_534
+  br label %end_533
+end_533:
+  %t_535 = bitcast i8* %live_501 to i1*
+  %t_536 = load i1, i1* %t_535
+  br i1 %t_536, label %then_537, label %end_538
+then_537:
+  call void @hkl_drop_std.string.String(i8* %slot_498)
+  %t_539 = bitcast i8* %live_501 to i1*
+  store i1 false, i1* %t_539
+  br label %end_538
+end_538:
+  %t_540 = bitcast i8* %live_490 to i1*
+  %t_541 = load i1, i1* %t_540
+  br i1 %t_541, label %then_542, label %end_543
+then_542:
+  call void @hkl_drop_std.string.String(i8* %slot_452)
+  %t_544 = bitcast i8* %live_490 to i1*
+  store i1 false, i1* %t_544
+  br label %end_543
+end_543:
+  %t_545 = bitcast i8* %live_91 to i1*
+  %t_546 = load i1, i1* %t_545
+  br i1 %t_546, label %then_547, label %end_548
+then_547:
+  call void @hkl_drop_std.string.String(i8* %slot_88)
+  %t_549 = bitcast i8* %live_91 to i1*
+  store i1 false, i1* %t_549
+  br label %end_548
+end_548:
+  %t_550 = bitcast i8* %live_82 to i1*
+  %t_551 = load i1, i1* %t_550
+  br i1 %t_551, label %then_552, label %end_553
+then_552:
+  call void @hkl_drop_std.string.String(i8* %slot_79)
+  %t_554 = bitcast i8* %live_82 to i1*
+  store i1 false, i1* %t_554
+  br label %end_553
+end_553:
+  %t_555 = bitcast i8* %live_21 to i1*
+  %t_556 = load i1, i1* %t_555
+  br i1 %t_556, label %then_557, label %end_558
+then_557:
+  call void @hkl_drop_std.string.String(i8* %slot_18)
+  %t_559 = bitcast i8* %live_21 to i1*
+  store i1 false, i1* %t_559
+  br label %end_558
+end_558:
+  %t_560 = bitcast i8* %live_12 to i1*
+  %t_561 = load i1, i1* %t_560
+  br i1 %t_561, label %then_562, label %end_563
+then_562:
+  call void @hkl_drop_std.string.String(i8* %slot_9)
+  %t_564 = bitcast i8* %live_12 to i1*
+  store i1 false, i1* %t_564
+  br label %end_563
+end_563:
+  ret %hkl_std.string.String %t_529
+dead_566:
+  %t_565 = bitcast i8* %live_525 to i1*
+  %t_567 = load i1, i1* %t_565
+  br i1 %t_567, label %then_568, label %end_569
+then_568:
+  call void @hkl_drop_std.string.String(i8* %slot_522)
+  %t_570 = bitcast i8* %live_525 to i1*
+  store i1 false, i1* %t_570
+  br label %end_569
+end_569:
+  br label %end_516
+end_516:
+  %t_571 = bitcast i8* %live_501 to i1*
+  %t_572 = load i1, i1* %t_571
+  br i1 %t_572, label %then_573, label %end_574
+then_573:
+  call void @hkl_drop_std.string.String(i8* %slot_498)
+  %t_575 = bitcast i8* %live_501 to i1*
+  store i1 false, i1* %t_575
+  br label %end_574
+end_574:
+  %t_576 = bitcast i8* %live_490 to i1*
+  %t_577 = load i1, i1* %t_576
+  br i1 %t_577, label %then_578, label %end_579
+then_578:
+  call void @hkl_drop_std.string.String(i8* %slot_452)
+  %t_580 = bitcast i8* %live_490 to i1*
+  store i1 false, i1* %t_580
+  br label %end_579
+end_579:
+  br label %step_431
+step_431:
+  %t_581 = bitcast i8* %slot_427 to i64*
+  %t_582 = load i64, i64* %t_581
+  %t_583 = add i64 %t_582, 1
+  %t_584 = bitcast i8* %slot_427 to i64*
+  store i64 %t_583, i64* %t_584
+  br label %for_429
+end_432:
+  %t_585 = bitcast i8* %live_91 to i1*
+  store i1 false, i1* %t_585
+  %t_586 = bitcast i8* %slot_88 to %hkl_std.string.String*
+  %t_587 = load %hkl_std.string.String, %hkl_std.string.String* %t_586
+  %t_588 = bitcast i8* %live_91 to i1*
+  %t_589 = load i1, i1* %t_588
+  br i1 %t_589, label %then_590, label %end_591
+then_590:
+  call void @hkl_drop_std.string.String(i8* %slot_88)
+  %t_592 = bitcast i8* %live_91 to i1*
+  store i1 false, i1* %t_592
+  br label %end_591
+end_591:
+  %t_593 = bitcast i8* %live_82 to i1*
+  %t_594 = load i1, i1* %t_593
+  br i1 %t_594, label %then_595, label %end_596
+then_595:
+  call void @hkl_drop_std.string.String(i8* %slot_79)
+  %t_597 = bitcast i8* %live_82 to i1*
+  store i1 false, i1* %t_597
+  br label %end_596
+end_596:
+  %t_598 = bitcast i8* %live_21 to i1*
+  %t_599 = load i1, i1* %t_598
+  br i1 %t_599, label %then_600, label %end_601
+then_600:
+  call void @hkl_drop_std.string.String(i8* %slot_18)
+  %t_602 = bitcast i8* %live_21 to i1*
+  store i1 false, i1* %t_602
+  br label %end_601
+end_601:
+  %t_603 = bitcast i8* %live_12 to i1*
+  %t_604 = load i1, i1* %t_603
+  br i1 %t_604, label %then_605, label %end_606
+then_605:
+  call void @hkl_drop_std.string.String(i8* %slot_9)
+  %t_607 = bitcast i8* %live_12 to i1*
+  store i1 false, i1* %t_607
+  br label %end_606
+end_606:
+  ret %hkl_std.string.String %t_587
+dead_609:
+  %t_608 = bitcast i8* %live_91 to i1*
+  %t_610 = load i1, i1* %t_608
+  br i1 %t_610, label %then_611, label %end_612
+then_611:
+  call void @hkl_drop_std.string.String(i8* %slot_88)
+  %t_613 = bitcast i8* %live_91 to i1*
+  store i1 false, i1* %t_613
+  br label %end_612
+end_612:
+  %t_614 = bitcast i8* %live_82 to i1*
+  %t_615 = load i1, i1* %t_614
+  br i1 %t_615, label %then_616, label %end_617
+then_616:
+  call void @hkl_drop_std.string.String(i8* %slot_79)
+  %t_618 = bitcast i8* %live_82 to i1*
+  store i1 false, i1* %t_618
+  br label %end_617
+end_617:
+  %t_619 = bitcast i8* %live_21 to i1*
+  %t_620 = load i1, i1* %t_619
+  br i1 %t_620, label %then_621, label %end_622
+then_621:
+  call void @hkl_drop_std.string.String(i8* %slot_18)
+  %t_623 = bitcast i8* %live_21 to i1*
+  store i1 false, i1* %t_623
+  br label %end_622
+end_622:
+  %t_624 = bitcast i8* %live_12 to i1*
+  %t_625 = load i1, i1* %t_624
+  br i1 %t_625, label %then_626, label %end_627
+then_626:
+  call void @hkl_drop_std.string.String(i8* %slot_9)
+  %t_628 = bitcast i8* %live_12 to i1*
+  store i1 false, i1* %t_628
+  br label %end_627
+end_627:
+  ret %hkl_std.string.String zeroinitializer
+}
+
+define internal %hkl_std.string.String @hkl_f_hklc.load.std_key(i8* %arg_1) {
+entry:
+  %slot_2 = alloca i8*
+  %slot_3 = bitcast i8** %slot_2 to i8*
+  %slot_8 = alloca %hkl_std.string.String
+  %slot_9 = bitcast %hkl_std.string.String* %slot_8 to i8*
+  %live_11 = alloca i1
+  store i1 false, i1* %live_11
+  %live_12 = bitcast i1* %live_11 to i8*
+  %slot_17 = alloca %hkl_std.string.String
+  %slot_18 = bitcast %hkl_std.string.String* %slot_17 to i8*
+  %live_20 = alloca i1
+  store i1 false, i1* %live_20
+  %live_21 = bitcast i1* %live_20 to i8*
+  %slot_24 = alloca { i8*, i64 }
+  %slot_25 = bitcast { i8*, i64 }* %slot_24 to i8*
+  %slot_29 = alloca { i8*, i64 }
+  %slot_30 = bitcast { i8*, i64 }* %slot_29 to i8*
+  %slot_33 = alloca i64
+  %slot_34 = bitcast i64* %slot_33 to i8*
+  %slot_39 = alloca i64
+  %slot_40 = bitcast i64* %slot_39 to i8*
+  %slot_43 = alloca i64
+  %slot_44 = bitcast i64* %slot_43 to i8*
+  %slot_48 = alloca i64
+  %slot_49 = bitcast i64* %slot_48 to i8*
+  %slot_51 = alloca { i8*, i64 }
+  %slot_52 = bitcast { i8*, i64 }* %slot_51 to i8*
+  %slot_55 = alloca i1
+  %slot_56 = bitcast i1* %slot_55 to i8*
+  %slot_87 = alloca { i8*, i64 }
+  %slot_88 = bitcast { i8*, i64 }* %slot_87 to i8*
+  %slot_92 = alloca { i8*, i64 }
+  %slot_93 = bitcast { i8*, i64 }* %slot_92 to i8*
+  %slot_95 = alloca { i8*, i64 }
+  %slot_96 = bitcast { i8*, i64 }* %slot_95 to i8*
+  %slot_102 = alloca { i8*, i64 }
+  %slot_103 = bitcast { i8*, i64 }* %slot_102 to i8*
+  %slot_106 = alloca %hkl_std.string.String
+  %slot_107 = bitcast %hkl_std.string.String* %slot_106 to i8*
+  %live_109 = alloca i1
+  store i1 false, i1* %live_109
+  %live_110 = bitcast i1* %live_109 to i8*
+  %slot_136 = alloca %hkl_std.string.String
+  %slot_137 = bitcast %hkl_std.string.String* %slot_136 to i8*
+  %slot_138 = alloca { i8*, i64 }
+  %slot_139 = bitcast { i8*, i64 }* %slot_138 to i8*
+  %slot_142 = alloca %hkl_std.string.String
+  %slot_143 = bitcast %hkl_std.string.String* %slot_142 to i8*
+  %live_145 = alloca i1
+  store i1 false, i1* %live_145
+  %live_146 = bitcast i1* %live_145 to i8*
+  %slot_151 = alloca %hkl_std.string.String
+  %slot_152 = bitcast %hkl_std.string.String* %slot_151 to i8*
+  %live_154 = alloca i1
+  store i1 false, i1* %live_154
+  %live_155 = bitcast i1* %live_154 to i8*
+  %slot_157 = alloca { i8*, i64 }
+  %slot_158 = bitcast { i8*, i64 }* %slot_157 to i8*
+  %live_174 = alloca i1
+  store i1 false, i1* %live_174
+  %live_175 = bitcast i1* %live_174 to i8*
+  %t_4 = bitcast i8* %slot_3 to i8**
+  store i8* %arg_1, i8** %t_4
+  %t_5 = bitcast i8* %slot_3 to i8**
+  %t_6 = load i8*, i8** %t_5
+  %t_7 = call %hkl_std.string.String @hkl_f_hklc.load.slashes(i8* %t_6)
+  %t_10 = bitcast i8* %slot_9 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_7, %hkl_std.string.String* %t_10
+  %t_13 = bitcast i8* %live_12 to i1*
+  store i1 true, i1* %t_13
+  %t_14 = bitcast i8* %live_12 to i1*
+  store i1 false, i1* %t_14
+  %t_15 = bitcast i8* %slot_9 to %hkl_std.string.String*
+  %t_16 = load %hkl_std.string.String, %hkl_std.string.String* %t_15
+  %t_19 = bitcast i8* %slot_18 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_16, %hkl_std.string.String* %t_19
+  %t_22 = bitcast i8* %live_21 to i1*
+  store i1 true, i1* %t_22
+  %t_23 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_18)
+  %t_26 = bitcast i8* %slot_25 to { i8*, i64 }*
+  store { i8*, i64 } %t_23, { i8*, i64 }* %t_26
+  %t_27 = bitcast i8* %slot_25 to { i8*, i64 }*
+  %t_28 = load { i8*, i64 }, { i8*, i64 }* %t_27
+  %t_31 = bitcast i8* %slot_30 to { i8*, i64 }*
+  store { i8*, i64 } %t_28, { i8*, i64 }* %t_31
+  %t_32 = call i64 @hkl_f_hklc.load.last_slash(i8* %slot_30)
+  %t_35 = bitcast i8* %slot_34 to i64*
+  store i64 %t_32, i64* %t_35
+  %t_36 = bitcast i8* %slot_34 to i64*
+  %t_37 = load i64, i64* %t_36
+  %t_38 = call i64 @hkl_add_int64(i64 %t_37, i64 1)
+  %t_41 = bitcast i8* %slot_40 to i64*
+  store i64 %t_38, i64* %t_41
+  %t_42 = call i64 @hkl_m_str_len(i8* %slot_30)
+  %t_45 = bitcast i8* %slot_44 to i64*
+  store i64 %t_42, i64* %t_45
+  %t_46 = bitcast i8* %slot_44 to i64*
+  %t_47 = load i64, i64* %t_46
+  %t_50 = bitcast i8* %slot_49 to i64*
+  store i64 %t_47, i64* %t_50
+  %t_53 = bitcast i8* %slot_52 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([5 x i8]* @.str.1bc7f851db56f2ef to i8*), i64 4 }, { i8*, i64 }* %t_53
+  %t_54 = call i1 @hkl_f_std.text.ends_with(i8* %slot_30, i8* %slot_52)
+  %t_57 = bitcast i8* %slot_56 to i1*
+  store i1 %t_54, i1* %t_57
+  %t_58 = bitcast i8* %slot_56 to i1*
+  %t_59 = load i1, i1* %t_58
+  br i1 %t_59, label %then_60, label %end_62
+then_60:
+  %t_63 = bitcast i8* %slot_49 to i64*
+  %t_64 = load i64, i64* %t_63
+  %t_65 = call i64 @hkl_sub_int64(i64 %t_64, i64 4)
+  %t_66 = bitcast i8* %slot_49 to i64*
+  store i64 %t_65, i64* %t_66
+  br label %end_62
+end_62:
+  %t_67 = bitcast i8* %slot_40 to i64*
+  %t_68 = load i64, i64* %t_67
+  %t_69 = bitcast i8* %slot_49 to i64*
+  %t_70 = load i64, i64* %t_69
+  %t_71 = bitcast i8* %slot_30 to { i8*, i64 }*
+  %t_72 = getelementptr { i8*, i64 }, { i8*, i64 }* %t_71, i32 0, i32 0
+  %t_73 = bitcast i8** %t_72 to i8*
+  %t_74 = bitcast i8* %slot_30 to { i8*, i64 }*
+  %t_75 = getelementptr { i8*, i64 }, { i8*, i64 }* %t_74, i32 0, i32 1
+  %t_76 = bitcast i64* %t_75 to i8*
+  %t_77 = bitcast i8* %t_73 to i8**
+  %t_78 = load i8*, i8** %t_77
+  %t_79 = bitcast i8* %t_76 to i64*
+  %t_80 = load i64, i64* %t_79
+  call void @hkl_f_hkl_range(i64 %t_68, i64 %t_70, i64 %t_80)
+  %t_81 = bitcast i8* %t_78 to i8*
+  %t_82 = getelementptr i8, i8* %t_81, i64 %t_68
+  %t_83 = bitcast i8* %t_82 to i8*
+  %t_84 = sub i64 %t_70, %t_68
+  %t_85 = insertvalue { i8*, i64 } zeroinitializer, i8* %t_83, 0
+  %t_86 = insertvalue { i8*, i64 } %t_85, i64 %t_84, 1
+  %t_89 = bitcast i8* %slot_88 to { i8*, i64 }*
+  store { i8*, i64 } %t_86, { i8*, i64 }* %t_89
+  %t_90 = bitcast i8* %slot_88 to { i8*, i64 }*
+  %t_91 = load { i8*, i64 }, { i8*, i64 }* %t_90
+  %t_94 = bitcast i8* %slot_93 to { i8*, i64 }*
+  store { i8*, i64 } %t_91, { i8*, i64 }* %t_94
+  %t_97 = bitcast i8* %slot_96 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([8 x i8]* @.str.9b7a09e55861c007 to i8*), i64 7 }, { i8*, i64 }* %t_97
+  %t_98 = call i1 @hkl_f_hkl_str_eq(i8* %slot_93, i8* %slot_96)
+  br i1 %t_98, label %then_99, label %end_101
+then_99:
+  %t_104 = bitcast i8* %slot_103 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([8 x i8]* @.str.9b7a09e55861c007 to i8*), i64 7 }, { i8*, i64 }* %t_104
+  %t_105 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_103)
+  %t_108 = bitcast i8* %slot_107 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_105, %hkl_std.string.String* %t_108
+  %t_111 = bitcast i8* %live_110 to i1*
+  store i1 true, i1* %t_111
+  %t_112 = bitcast i8* %live_110 to i1*
+  store i1 false, i1* %t_112
+  %t_113 = bitcast i8* %slot_107 to %hkl_std.string.String*
+  %t_114 = load %hkl_std.string.String, %hkl_std.string.String* %t_113
+  %t_115 = bitcast i8* %live_110 to i1*
+  %t_116 = load i1, i1* %t_115
+  br i1 %t_116, label %then_117, label %end_118
+then_117:
+  call void @hkl_drop_std.string.String(i8* %slot_107)
+  %t_119 = bitcast i8* %live_110 to i1*
+  store i1 false, i1* %t_119
+  br label %end_118
+end_118:
+  %t_120 = bitcast i8* %live_21 to i1*
+  %t_121 = load i1, i1* %t_120
+  br i1 %t_121, label %then_122, label %end_123
+then_122:
+  call void @hkl_drop_std.string.String(i8* %slot_18)
+  %t_124 = bitcast i8* %live_21 to i1*
+  store i1 false, i1* %t_124
+  br label %end_123
+end_123:
+  %t_125 = bitcast i8* %live_12 to i1*
+  %t_126 = load i1, i1* %t_125
+  br i1 %t_126, label %then_127, label %end_128
+then_127:
+  call void @hkl_drop_std.string.String(i8* %slot_9)
+  %t_129 = bitcast i8* %live_12 to i1*
+  store i1 false, i1* %t_129
+  br label %end_128
+end_128:
+  ret %hkl_std.string.String %t_114
+dead_131:
+  %t_130 = bitcast i8* %live_110 to i1*
+  %t_132 = load i1, i1* %t_130
+  br i1 %t_132, label %then_133, label %end_134
+then_133:
+  call void @hkl_drop_std.string.String(i8* %slot_107)
+  %t_135 = bitcast i8* %live_110 to i1*
+  store i1 false, i1* %t_135
+  br label %end_134
+end_134:
+  br label %end_101
+end_101:
+  %t_140 = bitcast i8* %slot_139 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_140
+  %t_141 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_139)
+  %t_144 = bitcast i8* %slot_143 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_141, %hkl_std.string.String* %t_144
+  %t_147 = bitcast i8* %live_146 to i1*
+  store i1 true, i1* %t_147
+  %t_148 = bitcast i8* %live_146 to i1*
+  store i1 false, i1* %t_148
+  %t_149 = bitcast i8* %slot_143 to %hkl_std.string.String*
+  %t_150 = load %hkl_std.string.String, %hkl_std.string.String* %t_149
+  %t_153 = bitcast i8* %slot_152 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_150, %hkl_std.string.String* %t_153
+  %t_156 = bitcast i8* %live_155 to i1*
+  store i1 true, i1* %t_156
+  %t_159 = bitcast i8* %slot_158 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([5 x i8]* @.str.45f5fc1ffd71ae54 to i8*), i64 4 }, { i8*, i64 }* %t_159
+  call void @hkl_m_std.string.String_push_str(i8* %slot_152, i8* %slot_158)
+  call void @hkl_m_str_show(i8* %slot_88, i8* %slot_152)
+  %t_160 = bitcast i8* %slot_152 to %hkl_std.string.String*
+  %t_161 = load %hkl_std.string.String, %hkl_std.string.String* %t_160
+  %t_162 = bitcast i8* %slot_137 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_161, %hkl_std.string.String* %t_162
+  %t_163 = bitcast i8* %live_155 to i1*
+  store i1 false, i1* %t_163
+  %t_164 = bitcast i8* %live_155 to i1*
+  %t_165 = load i1, i1* %t_164
+  br i1 %t_165, label %then_166, label %end_167
+then_166:
+  call void @hkl_drop_std.string.String(i8* %slot_152)
+  %t_168 = bitcast i8* %live_155 to i1*
+  store i1 false, i1* %t_168
+  br label %end_167
+end_167:
+  %t_169 = bitcast i8* %live_146 to i1*
+  %t_170 = load i1, i1* %t_169
+  br i1 %t_170, label %then_171, label %end_172
+then_171:
+  call void @hkl_drop_std.string.String(i8* %slot_143)
+  %t_173 = bitcast i8* %live_146 to i1*
+  store i1 false, i1* %t_173
+  br label %end_172
+end_172:
+  %t_176 = bitcast i8* %live_175 to i1*
+  store i1 true, i1* %t_176
+  %t_177 = bitcast i8* %live_175 to i1*
+  store i1 false, i1* %t_177
+  %t_178 = bitcast i8* %slot_137 to %hkl_std.string.String*
+  %t_179 = load %hkl_std.string.String, %hkl_std.string.String* %t_178
+  %t_180 = bitcast i8* %live_175 to i1*
+  %t_181 = load i1, i1* %t_180
+  br i1 %t_181, label %then_182, label %end_183
+then_182:
+  call void @hkl_drop_std.string.String(i8* %slot_137)
+  %t_184 = bitcast i8* %live_175 to i1*
+  store i1 false, i1* %t_184
+  br label %end_183
+end_183:
+  %t_185 = bitcast i8* %live_21 to i1*
+  %t_186 = load i1, i1* %t_185
+  br i1 %t_186, label %then_187, label %end_188
+then_187:
+  call void @hkl_drop_std.string.String(i8* %slot_18)
+  %t_189 = bitcast i8* %live_21 to i1*
+  store i1 false, i1* %t_189
+  br label %end_188
+end_188:
+  %t_190 = bitcast i8* %live_12 to i1*
+  %t_191 = load i1, i1* %t_190
+  br i1 %t_191, label %then_192, label %end_193
+then_192:
+  call void @hkl_drop_std.string.String(i8* %slot_9)
+  %t_194 = bitcast i8* %live_12 to i1*
+  store i1 false, i1* %t_194
+  br label %end_193
+end_193:
+  ret %hkl_std.string.String %t_179
+dead_196:
+  %t_195 = bitcast i8* %live_175 to i1*
+  %t_197 = load i1, i1* %t_195
+  br i1 %t_197, label %then_198, label %end_199
+then_198:
+  call void @hkl_drop_std.string.String(i8* %slot_137)
+  %t_200 = bitcast i8* %live_175 to i1*
+  store i1 false, i1* %t_200
+  br label %end_199
+end_199:
+  %t_201 = bitcast i8* %live_21 to i1*
+  %t_202 = load i1, i1* %t_201
+  br i1 %t_202, label %then_203, label %end_204
+then_203:
+  call void @hkl_drop_std.string.String(i8* %slot_18)
+  %t_205 = bitcast i8* %live_21 to i1*
+  store i1 false, i1* %t_205
+  br label %end_204
+end_204:
+  %t_206 = bitcast i8* %live_12 to i1*
+  %t_207 = load i1, i1* %t_206
+  br i1 %t_207, label %then_208, label %end_209
+then_208:
+  call void @hkl_drop_std.string.String(i8* %slot_9)
+  %t_210 = bitcast i8* %live_12 to i1*
+  store i1 false, i1* %t_210
+  br label %end_209
+end_209:
   ret %hkl_std.string.String zeroinitializer
 }
 
@@ -729195,600 +731280,907 @@ end_7:
   ret { i8*, i64 } %t_297
 }
 
-define internal %hkl_hklc.load.Pending @hkl_f_hklc.load.std_pending(i8* %arg_1, i8* %arg_5) {
+define internal %hkl_hklc.load.Pending @hkl_f_hklc.load.std_pending(i8* %arg_1, i8* %arg_5, i8* %arg_9) {
 entry:
   %slot_2 = alloca i8*
   %slot_3 = bitcast i8** %slot_2 to i8*
   %slot_6 = alloca i8*
   %slot_7 = bitcast i8** %slot_6 to i8*
-  %slot_9 = alloca { i8*, i64 }
-  %slot_10 = bitcast { i8*, i64 }* %slot_9 to i8*
-  %slot_13 = alloca { i1, %hkl_std.string.String }
-  %slot_14 = bitcast { i1, %hkl_std.string.String }* %slot_13 to i8*
-  %live_16 = alloca i1
-  store i1 false, i1* %live_16
-  %live_17 = bitcast i1* %live_16 to i8*
+  %slot_10 = alloca i8*
+  %slot_11 = bitcast i8** %slot_10 to i8*
+  %slot_16 = alloca i64
+  %slot_17 = bitcast i64* %slot_16 to i8*
+  %slot_27 = alloca %hkl_std.string.String
+  %slot_28 = bitcast %hkl_std.string.String* %slot_27 to i8*
+  %slot_29 = alloca { i8*, i64 }
+  %slot_30 = bitcast { i8*, i64 }* %slot_29 to i8*
   %slot_33 = alloca %hkl_std.string.String
   %slot_34 = bitcast %hkl_std.string.String* %slot_33 to i8*
   %live_36 = alloca i1
   store i1 false, i1* %live_36
   %live_37 = bitcast i1* %live_36 to i8*
-  %slot_43 = alloca { i8*, i64 }
-  %slot_44 = bitcast { i8*, i64 }* %slot_43 to i8*
-  %slot_47 = alloca %hkl_std.string.String
-  %slot_48 = bitcast %hkl_std.string.String* %slot_47 to i8*
-  %live_50 = alloca i1
-  store i1 false, i1* %live_50
-  %live_51 = bitcast i1* %live_50 to i8*
-  %slot_54 = alloca { i8*, i64 }
-  %slot_55 = bitcast { i8*, i64 }* %slot_54 to i8*
-  %slot_57 = alloca %hkl_std.string.String
-  %slot_58 = bitcast %hkl_std.string.String* %slot_57 to i8*
-  %slot_59 = alloca { i8*, i64 }
-  %slot_60 = bitcast { i8*, i64 }* %slot_59 to i8*
-  %slot_63 = alloca %hkl_std.string.String
-  %slot_64 = bitcast %hkl_std.string.String* %slot_63 to i8*
-  %live_66 = alloca i1
-  store i1 false, i1* %live_66
-  %live_67 = bitcast i1* %live_66 to i8*
-  %slot_72 = alloca %hkl_std.string.String
-  %slot_73 = bitcast %hkl_std.string.String* %slot_72 to i8*
-  %live_75 = alloca i1
-  store i1 false, i1* %live_75
-  %live_76 = bitcast i1* %live_75 to i8*
-  %slot_80 = alloca { i8*, i64 }
-  %slot_81 = bitcast { i8*, i64 }* %slot_80 to i8*
-  %live_97 = alloca i1
-  store i1 false, i1* %live_97
-  %live_98 = bitcast i1* %live_97 to i8*
-  %slot_101 = alloca { i8*, i64 }
-  %slot_102 = bitcast { i8*, i64 }* %slot_101 to i8*
-  %slot_105 = alloca %hkl_std.string.String
-  %slot_106 = bitcast %hkl_std.string.String* %slot_105 to i8*
-  %live_108 = alloca i1
-  store i1 false, i1* %live_108
-  %live_109 = bitcast i1* %live_108 to i8*
-  %slot_114 = alloca %hkl_std.string.String
-  %slot_115 = bitcast %hkl_std.string.String* %slot_114 to i8*
-  %live_117 = alloca i1
-  store i1 false, i1* %live_117
-  %live_118 = bitcast i1* %live_117 to i8*
-  %slot_123 = alloca %hkl_std.string.String
-  %slot_124 = bitcast %hkl_std.string.String* %slot_123 to i8*
-  %live_126 = alloca i1
-  store i1 false, i1* %live_126
-  %live_127 = bitcast i1* %live_126 to i8*
-  %slot_131 = alloca %hkl_std.string.String
-  %slot_132 = bitcast %hkl_std.string.String* %slot_131 to i8*
-  %slot_133 = alloca { i8*, i64 }
-  %slot_134 = bitcast { i8*, i64 }* %slot_133 to i8*
-  %slot_137 = alloca %hkl_std.string.String
-  %slot_138 = bitcast %hkl_std.string.String* %slot_137 to i8*
-  %live_140 = alloca i1
-  store i1 false, i1* %live_140
-  %live_141 = bitcast i1* %live_140 to i8*
-  %slot_146 = alloca %hkl_std.string.String
-  %slot_147 = bitcast %hkl_std.string.String* %slot_146 to i8*
-  %live_149 = alloca i1
-  store i1 false, i1* %live_149
-  %live_150 = bitcast i1* %live_149 to i8*
-  %slot_152 = alloca { i8*, i64 }
-  %slot_153 = bitcast { i8*, i64 }* %slot_152 to i8*
-  %slot_157 = alloca { i8*, i64 }
-  %slot_158 = bitcast { i8*, i64 }* %slot_157 to i8*
-  %live_174 = alloca i1
-  store i1 false, i1* %live_174
-  %live_175 = bitcast i1* %live_174 to i8*
-  %slot_282 = alloca %hkl_std.string.String
-  %slot_283 = bitcast %hkl_std.string.String* %slot_282 to i8*
-  %live_285 = alloca i1
-  store i1 false, i1* %live_285
-  %live_286 = bitcast i1* %live_285 to i8*
-  %slot_290 = alloca %hkl_std.string.String
-  %slot_291 = bitcast %hkl_std.string.String* %slot_290 to i8*
-  %slot_292 = alloca { i8*, i64 }
-  %slot_293 = bitcast { i8*, i64 }* %slot_292 to i8*
-  %slot_296 = alloca %hkl_std.string.String
-  %slot_297 = bitcast %hkl_std.string.String* %slot_296 to i8*
+  %slot_42 = alloca %hkl_std.string.String
+  %slot_43 = bitcast %hkl_std.string.String* %slot_42 to i8*
+  %live_45 = alloca i1
+  store i1 false, i1* %live_45
+  %live_46 = bitcast i1* %live_45 to i8*
+  %slot_50 = alloca { i8*, i64 }
+  %slot_51 = bitcast { i8*, i64 }* %slot_50 to i8*
+  %live_67 = alloca i1
+  store i1 false, i1* %live_67
+  %live_68 = bitcast i1* %live_67 to i8*
+  %slot_71 = alloca { i8*, i64 }
+  %slot_72 = bitcast { i8*, i64 }* %slot_71 to i8*
+  %slot_75 = alloca %hkl_std.string.String
+  %slot_76 = bitcast %hkl_std.string.String* %slot_75 to i8*
+  %live_78 = alloca i1
+  store i1 false, i1* %live_78
+  %live_79 = bitcast i1* %live_78 to i8*
+  %slot_84 = alloca %hkl_std.string.String
+  %slot_85 = bitcast %hkl_std.string.String* %slot_84 to i8*
+  %live_87 = alloca i1
+  store i1 false, i1* %live_87
+  %live_88 = bitcast i1* %live_87 to i8*
+  %slot_93 = alloca %hkl_std.string.String
+  %slot_94 = bitcast %hkl_std.string.String* %slot_93 to i8*
+  %live_96 = alloca i1
+  store i1 false, i1* %live_96
+  %live_97 = bitcast i1* %live_96 to i8*
+  %slot_101 = alloca %hkl_std.string.String
+  %slot_102 = bitcast %hkl_std.string.String* %slot_101 to i8*
+  %slot_103 = alloca { i8*, i64 }
+  %slot_104 = bitcast { i8*, i64 }* %slot_103 to i8*
+  %slot_107 = alloca %hkl_std.string.String
+  %slot_108 = bitcast %hkl_std.string.String* %slot_107 to i8*
+  %live_110 = alloca i1
+  store i1 false, i1* %live_110
+  %live_111 = bitcast i1* %live_110 to i8*
+  %slot_116 = alloca %hkl_std.string.String
+  %slot_117 = bitcast %hkl_std.string.String* %slot_116 to i8*
+  %live_119 = alloca i1
+  store i1 false, i1* %live_119
+  %live_120 = bitcast i1* %live_119 to i8*
+  %slot_122 = alloca { i8*, i64 }
+  %slot_123 = bitcast { i8*, i64 }* %slot_122 to i8*
+  %slot_127 = alloca { i8*, i64 }
+  %slot_128 = bitcast { i8*, i64 }* %slot_127 to i8*
+  %live_144 = alloca i1
+  store i1 false, i1* %live_144
+  %live_145 = bitcast i1* %live_144 to i8*
+  %slot_211 = alloca { i8*, i64 }
+  %slot_212 = bitcast { i8*, i64 }* %slot_211 to i8*
+  %slot_215 = alloca { i1, %hkl_std.string.String }
+  %slot_216 = bitcast { i1, %hkl_std.string.String }* %slot_215 to i8*
+  %live_218 = alloca i1
+  store i1 false, i1* %live_218
+  %live_219 = bitcast i1* %live_218 to i8*
+  %slot_235 = alloca %hkl_std.string.String
+  %slot_236 = bitcast %hkl_std.string.String* %slot_235 to i8*
+  %live_238 = alloca i1
+  store i1 false, i1* %live_238
+  %live_239 = bitcast i1* %live_238 to i8*
+  %slot_245 = alloca { i8*, i64 }
+  %slot_246 = bitcast { i8*, i64 }* %slot_245 to i8*
+  %slot_249 = alloca %hkl_std.string.String
+  %slot_250 = bitcast %hkl_std.string.String* %slot_249 to i8*
+  %live_252 = alloca i1
+  store i1 false, i1* %live_252
+  %live_253 = bitcast i1* %live_252 to i8*
+  %slot_256 = alloca { i8*, i64 }
+  %slot_257 = bitcast { i8*, i64 }* %slot_256 to i8*
+  %slot_259 = alloca %hkl_std.string.String
+  %slot_260 = bitcast %hkl_std.string.String* %slot_259 to i8*
+  %slot_261 = alloca { i8*, i64 }
+  %slot_262 = bitcast { i8*, i64 }* %slot_261 to i8*
+  %slot_265 = alloca %hkl_std.string.String
+  %slot_266 = bitcast %hkl_std.string.String* %slot_265 to i8*
+  %live_268 = alloca i1
+  store i1 false, i1* %live_268
+  %live_269 = bitcast i1* %live_268 to i8*
+  %slot_274 = alloca %hkl_std.string.String
+  %slot_275 = bitcast %hkl_std.string.String* %slot_274 to i8*
+  %live_277 = alloca i1
+  store i1 false, i1* %live_277
+  %live_278 = bitcast i1* %live_277 to i8*
+  %slot_282 = alloca { i8*, i64 }
+  %slot_283 = bitcast { i8*, i64 }* %slot_282 to i8*
   %live_299 = alloca i1
   store i1 false, i1* %live_299
   %live_300 = bitcast i1* %live_299 to i8*
-  %slot_305 = alloca %hkl_std.string.String
-  %slot_306 = bitcast %hkl_std.string.String* %slot_305 to i8*
-  %live_308 = alloca i1
-  store i1 false, i1* %live_308
-  %live_309 = bitcast i1* %live_308 to i8*
-  %slot_311 = alloca { i8*, i64 }
-  %slot_312 = bitcast { i8*, i64 }* %slot_311 to i8*
-  %slot_316 = alloca { i8*, i64 }
-  %slot_317 = bitcast { i8*, i64 }* %slot_316 to i8*
-  %live_333 = alloca i1
-  store i1 false, i1* %live_333
-  %live_334 = bitcast i1* %live_333 to i8*
-  %slot_341 = alloca %hkl_std.string.String
-  %slot_342 = bitcast %hkl_std.string.String* %slot_341 to i8*
-  %live_344 = alloca i1
-  store i1 false, i1* %live_344
-  %live_345 = bitcast i1* %live_344 to i8*
+  %slot_303 = alloca { i8*, i64 }
+  %slot_304 = bitcast { i8*, i64 }* %slot_303 to i8*
+  %slot_307 = alloca %hkl_std.string.String
+  %slot_308 = bitcast %hkl_std.string.String* %slot_307 to i8*
+  %live_310 = alloca i1
+  store i1 false, i1* %live_310
+  %live_311 = bitcast i1* %live_310 to i8*
+  %slot_316 = alloca %hkl_std.string.String
+  %slot_317 = bitcast %hkl_std.string.String* %slot_316 to i8*
+  %live_319 = alloca i1
+  store i1 false, i1* %live_319
+  %live_320 = bitcast i1* %live_319 to i8*
+  %slot_325 = alloca %hkl_std.string.String
+  %slot_326 = bitcast %hkl_std.string.String* %slot_325 to i8*
+  %live_328 = alloca i1
+  store i1 false, i1* %live_328
+  %live_329 = bitcast i1* %live_328 to i8*
+  %slot_333 = alloca %hkl_std.string.String
+  %slot_334 = bitcast %hkl_std.string.String* %slot_333 to i8*
+  %slot_335 = alloca { i8*, i64 }
+  %slot_336 = bitcast { i8*, i64 }* %slot_335 to i8*
+  %slot_339 = alloca %hkl_std.string.String
+  %slot_340 = bitcast %hkl_std.string.String* %slot_339 to i8*
+  %live_342 = alloca i1
+  store i1 false, i1* %live_342
+  %live_343 = bitcast i1* %live_342 to i8*
+  %slot_348 = alloca %hkl_std.string.String
+  %slot_349 = bitcast %hkl_std.string.String* %slot_348 to i8*
+  %live_351 = alloca i1
+  store i1 false, i1* %live_351
+  %live_352 = bitcast i1* %live_351 to i8*
+  %slot_354 = alloca { i8*, i64 }
+  %slot_355 = bitcast { i8*, i64 }* %slot_354 to i8*
+  %slot_359 = alloca { i8*, i64 }
+  %slot_360 = bitcast { i8*, i64 }* %slot_359 to i8*
+  %live_376 = alloca i1
+  store i1 false, i1* %live_376
+  %live_377 = bitcast i1* %live_376 to i8*
+  %slot_484 = alloca %hkl_std.string.String
+  %slot_485 = bitcast %hkl_std.string.String* %slot_484 to i8*
+  %live_487 = alloca i1
+  store i1 false, i1* %live_487
+  %live_488 = bitcast i1* %live_487 to i8*
+  %slot_492 = alloca %hkl_std.string.String
+  %slot_493 = bitcast %hkl_std.string.String* %slot_492 to i8*
+  %slot_494 = alloca { i8*, i64 }
+  %slot_495 = bitcast { i8*, i64 }* %slot_494 to i8*
+  %slot_498 = alloca %hkl_std.string.String
+  %slot_499 = bitcast %hkl_std.string.String* %slot_498 to i8*
+  %live_501 = alloca i1
+  store i1 false, i1* %live_501
+  %live_502 = bitcast i1* %live_501 to i8*
+  %slot_507 = alloca %hkl_std.string.String
+  %slot_508 = bitcast %hkl_std.string.String* %slot_507 to i8*
+  %live_510 = alloca i1
+  store i1 false, i1* %live_510
+  %live_511 = bitcast i1* %live_510 to i8*
+  %slot_513 = alloca { i8*, i64 }
+  %slot_514 = bitcast { i8*, i64 }* %slot_513 to i8*
+  %slot_518 = alloca { i8*, i64 }
+  %slot_519 = bitcast { i8*, i64 }* %slot_518 to i8*
+  %live_535 = alloca i1
+  store i1 false, i1* %live_535
+  %live_536 = bitcast i1* %live_535 to i8*
+  %slot_543 = alloca %hkl_std.string.String
+  %slot_544 = bitcast %hkl_std.string.String* %slot_543 to i8*
+  %live_546 = alloca i1
+  store i1 false, i1* %live_546
+  %live_547 = bitcast i1* %live_546 to i8*
   %t_4 = bitcast i8* %slot_3 to i8**
   store i8* %arg_1, i8** %t_4
   %t_8 = bitcast i8* %slot_7 to i8**
   store i8* %arg_5, i8** %t_8
-  %t_11 = bitcast i8* %slot_10 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([8 x i8]* @.str.a77915b8c0f87a4f to i8*), i64 7 }, { i8*, i64 }* %t_11
-  %t_12 = call { i1, %hkl_std.string.String } @hkl_f_std.env.env_var(i8* %slot_10)
-  %t_15 = bitcast i8* %slot_14 to { i1, %hkl_std.string.String }*
-  store { i1, %hkl_std.string.String } %t_12, { i1, %hkl_std.string.String }* %t_15
-  %t_18 = bitcast i8* %live_17 to i1*
-  store i1 true, i1* %t_18
-  %t_19 = bitcast i8* %live_17 to i1*
-  store i1 false, i1* %t_19
-  %t_22 = bitcast i8* %slot_14 to { i1, %hkl_std.string.String }*
-  %t_23 = getelementptr { i1, %hkl_std.string.String }, { i1, %hkl_std.string.String }* %t_22, i32 0, i32 0
-  %t_24 = bitcast i1* %t_23 to i8*
-  %t_25 = bitcast i8* %t_24 to i1*
-  %t_26 = load i1, i1* %t_25
-  br i1 %t_26, label %match_27, label %arm_21
-match_27:
-  %t_28 = bitcast i8* %slot_14 to { i1, %hkl_std.string.String }*
-  %t_29 = getelementptr { i1, %hkl_std.string.String }, { i1, %hkl_std.string.String }* %t_28, i32 0, i32 1
-  %t_30 = bitcast %hkl_std.string.String* %t_29 to i8*
-  %t_31 = bitcast i8* %t_30 to %hkl_std.string.String*
-  %t_32 = load %hkl_std.string.String, %hkl_std.string.String* %t_31
+  %t_12 = bitcast i8* %slot_11 to i8**
+  store i8* %arg_9, i8** %t_12
+  %t_13 = bitcast i8* %slot_11 to i8**
+  %t_14 = load i8*, i8** %t_13
+  %t_15 = call i64 @hkl_m_str_len(i8* %t_14)
+  %t_18 = bitcast i8* %slot_17 to i64*
+  store i64 %t_15, i64* %t_18
+  %t_19 = bitcast i8* %slot_17 to i64*
+  %t_20 = load i64, i64* %t_19
+  %t_21 = icmp sgt i64 %t_20, 0
+  br i1 %t_21, label %then_22, label %end_24
+then_22:
+  %t_25 = bitcast i8* %slot_11 to i8**
+  %t_26 = load i8*, i8** %t_25
+  %t_31 = bitcast i8* %slot_30 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_31
+  %t_32 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_30)
   %t_35 = bitcast i8* %slot_34 to %hkl_std.string.String*
   store %hkl_std.string.String %t_32, %hkl_std.string.String* %t_35
   %t_38 = bitcast i8* %live_37 to i1*
   store i1 true, i1* %t_38
-  %t_39 = bitcast i8* %slot_14 to { i1, %hkl_std.string.String }*
-  %t_40 = getelementptr { i1, %hkl_std.string.String }, { i1, %hkl_std.string.String }* %t_39, i32 0, i32 1
-  %t_41 = bitcast %hkl_std.string.String* %t_40 to i8*
-  %t_42 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_34)
-  %t_45 = bitcast i8* %slot_44 to { i8*, i64 }*
-  store { i8*, i64 } %t_42, { i8*, i64 }* %t_45
-  %t_46 = call %hkl_std.string.String @hkl_f_hklc.load.slashes(i8* %slot_44)
-  %t_49 = bitcast i8* %slot_48 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_46, %hkl_std.string.String* %t_49
-  %t_52 = bitcast i8* %live_51 to i1*
-  store i1 true, i1* %t_52
-  %t_53 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_48)
-  %t_56 = bitcast i8* %slot_55 to { i8*, i64 }*
-  store { i8*, i64 } %t_53, { i8*, i64 }* %t_56
-  %t_61 = bitcast i8* %slot_60 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_61
-  %t_62 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_60)
-  %t_65 = bitcast i8* %slot_64 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_62, %hkl_std.string.String* %t_65
-  %t_68 = bitcast i8* %live_67 to i1*
-  store i1 true, i1* %t_68
-  %t_69 = bitcast i8* %live_67 to i1*
-  store i1 false, i1* %t_69
-  %t_70 = bitcast i8* %slot_64 to %hkl_std.string.String*
-  %t_71 = load %hkl_std.string.String, %hkl_std.string.String* %t_70
-  %t_74 = bitcast i8* %slot_73 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_71, %hkl_std.string.String* %t_74
-  %t_77 = bitcast i8* %live_76 to i1*
-  store i1 true, i1* %t_77
-  %t_78 = bitcast i8* %slot_7 to i8**
-  %t_79 = load i8*, i8** %t_78
-  call void @hkl_m_str_show(i8* %t_79, i8* %slot_73)
-  %t_82 = bitcast i8* %slot_81 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([5 x i8]* @.str.1bc7f851db56f2ef to i8*), i64 4 }, { i8*, i64 }* %t_82
-  call void @hkl_m_std.string.String_push_str(i8* %slot_73, i8* %slot_81)
-  %t_83 = bitcast i8* %slot_73 to %hkl_std.string.String*
-  %t_84 = load %hkl_std.string.String, %hkl_std.string.String* %t_83
-  %t_85 = bitcast i8* %slot_58 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_84, %hkl_std.string.String* %t_85
-  %t_86 = bitcast i8* %live_76 to i1*
-  store i1 false, i1* %t_86
-  %t_87 = bitcast i8* %live_76 to i1*
-  %t_88 = load i1, i1* %t_87
-  br i1 %t_88, label %then_89, label %end_90
-then_89:
-  call void @hkl_drop_std.string.String(i8* %slot_73)
-  %t_91 = bitcast i8* %live_76 to i1*
-  store i1 false, i1* %t_91
-  br label %end_90
-end_90:
-  %t_92 = bitcast i8* %live_67 to i1*
-  %t_93 = load i1, i1* %t_92
-  br i1 %t_93, label %then_94, label %end_95
-then_94:
-  call void @hkl_drop_std.string.String(i8* %slot_64)
-  %t_96 = bitcast i8* %live_67 to i1*
-  store i1 false, i1* %t_96
-  br label %end_95
-end_95:
-  %t_99 = bitcast i8* %live_98 to i1*
-  store i1 true, i1* %t_99
-  %t_100 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_58)
-  %t_103 = bitcast i8* %slot_102 to { i8*, i64 }*
-  store { i8*, i64 } %t_100, { i8*, i64 }* %t_103
-  %t_104 = call %hkl_std.string.String @hkl_f_hklc.load.join_path(i8* %slot_55, i8* %slot_102)
-  %t_107 = bitcast i8* %slot_106 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_104, %hkl_std.string.String* %t_107
-  %t_110 = bitcast i8* %live_109 to i1*
-  store i1 true, i1* %t_110
-  %t_111 = bitcast i8* %live_109 to i1*
-  store i1 false, i1* %t_111
-  %t_112 = bitcast i8* %slot_106 to %hkl_std.string.String*
-  %t_113 = load %hkl_std.string.String, %hkl_std.string.String* %t_112
-  %t_116 = bitcast i8* %slot_115 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_113, %hkl_std.string.String* %t_116
-  %t_119 = bitcast i8* %live_118 to i1*
-  store i1 true, i1* %t_119
-  %t_120 = bitcast i8* %slot_3 to i8**
-  %t_121 = load i8*, i8** %t_120
-  %t_122 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %t_121)
-  %t_125 = bitcast i8* %slot_124 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_122, %hkl_std.string.String* %t_125
-  %t_128 = bitcast i8* %live_127 to i1*
-  store i1 true, i1* %t_128
-  %t_129 = bitcast i8* %slot_124 to %hkl_std.string.String*
-  %t_130 = load %hkl_std.string.String, %hkl_std.string.String* %t_129
-  %t_135 = bitcast i8* %slot_134 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_135
-  %t_136 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_134)
-  %t_139 = bitcast i8* %slot_138 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_136, %hkl_std.string.String* %t_139
-  %t_142 = bitcast i8* %live_141 to i1*
-  store i1 true, i1* %t_142
-  %t_143 = bitcast i8* %live_141 to i1*
+  %t_39 = bitcast i8* %live_37 to i1*
+  store i1 false, i1* %t_39
+  %t_40 = bitcast i8* %slot_34 to %hkl_std.string.String*
+  %t_41 = load %hkl_std.string.String, %hkl_std.string.String* %t_40
+  %t_44 = bitcast i8* %slot_43 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_41, %hkl_std.string.String* %t_44
+  %t_47 = bitcast i8* %live_46 to i1*
+  store i1 true, i1* %t_47
+  %t_48 = bitcast i8* %slot_7 to i8**
+  %t_49 = load i8*, i8** %t_48
+  call void @hkl_m_str_show(i8* %t_49, i8* %slot_43)
+  %t_52 = bitcast i8* %slot_51 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([5 x i8]* @.str.1bc7f851db56f2ef to i8*), i64 4 }, { i8*, i64 }* %t_52
+  call void @hkl_m_std.string.String_push_str(i8* %slot_43, i8* %slot_51)
+  %t_53 = bitcast i8* %slot_43 to %hkl_std.string.String*
+  %t_54 = load %hkl_std.string.String, %hkl_std.string.String* %t_53
+  %t_55 = bitcast i8* %slot_28 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_54, %hkl_std.string.String* %t_55
+  %t_56 = bitcast i8* %live_46 to i1*
+  store i1 false, i1* %t_56
+  %t_57 = bitcast i8* %live_46 to i1*
+  %t_58 = load i1, i1* %t_57
+  br i1 %t_58, label %then_59, label %end_60
+then_59:
+  call void @hkl_drop_std.string.String(i8* %slot_43)
+  %t_61 = bitcast i8* %live_46 to i1*
+  store i1 false, i1* %t_61
+  br label %end_60
+end_60:
+  %t_62 = bitcast i8* %live_37 to i1*
+  %t_63 = load i1, i1* %t_62
+  br i1 %t_63, label %then_64, label %end_65
+then_64:
+  call void @hkl_drop_std.string.String(i8* %slot_34)
+  %t_66 = bitcast i8* %live_37 to i1*
+  store i1 false, i1* %t_66
+  br label %end_65
+end_65:
+  %t_69 = bitcast i8* %live_68 to i1*
+  store i1 true, i1* %t_69
+  %t_70 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_28)
+  %t_73 = bitcast i8* %slot_72 to { i8*, i64 }*
+  store { i8*, i64 } %t_70, { i8*, i64 }* %t_73
+  %t_74 = call %hkl_std.string.String @hkl_f_hklc.load.join_path(i8* %t_26, i8* %slot_72)
+  %t_77 = bitcast i8* %slot_76 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_74, %hkl_std.string.String* %t_77
+  %t_80 = bitcast i8* %live_79 to i1*
+  store i1 true, i1* %t_80
+  %t_81 = bitcast i8* %live_79 to i1*
+  store i1 false, i1* %t_81
+  %t_82 = bitcast i8* %slot_76 to %hkl_std.string.String*
+  %t_83 = load %hkl_std.string.String, %hkl_std.string.String* %t_82
+  %t_86 = bitcast i8* %slot_85 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_83, %hkl_std.string.String* %t_86
+  %t_89 = bitcast i8* %live_88 to i1*
+  store i1 true, i1* %t_89
+  %t_90 = bitcast i8* %slot_3 to i8**
+  %t_91 = load i8*, i8** %t_90
+  %t_92 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %t_91)
+  %t_95 = bitcast i8* %slot_94 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_92, %hkl_std.string.String* %t_95
+  %t_98 = bitcast i8* %live_97 to i1*
+  store i1 true, i1* %t_98
+  %t_99 = bitcast i8* %slot_94 to %hkl_std.string.String*
+  %t_100 = load %hkl_std.string.String, %hkl_std.string.String* %t_99
+  %t_105 = bitcast i8* %slot_104 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_105
+  %t_106 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_104)
+  %t_109 = bitcast i8* %slot_108 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_106, %hkl_std.string.String* %t_109
+  %t_112 = bitcast i8* %live_111 to i1*
+  store i1 true, i1* %t_112
+  %t_113 = bitcast i8* %live_111 to i1*
+  store i1 false, i1* %t_113
+  %t_114 = bitcast i8* %slot_108 to %hkl_std.string.String*
+  %t_115 = load %hkl_std.string.String, %hkl_std.string.String* %t_114
+  %t_118 = bitcast i8* %slot_117 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_115, %hkl_std.string.String* %t_118
+  %t_121 = bitcast i8* %live_120 to i1*
+  store i1 true, i1* %t_121
+  %t_124 = bitcast i8* %slot_123 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([5 x i8]* @.str.930fc54301087888 to i8*), i64 4 }, { i8*, i64 }* %t_124
+  call void @hkl_m_std.string.String_push_str(i8* %slot_117, i8* %slot_123)
+  %t_125 = bitcast i8* %slot_7 to i8**
+  %t_126 = load i8*, i8** %t_125
+  call void @hkl_m_str_show(i8* %t_126, i8* %slot_117)
+  %t_129 = bitcast i8* %slot_128 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([5 x i8]* @.str.1bc7f851db56f2ef to i8*), i64 4 }, { i8*, i64 }* %t_129
+  call void @hkl_m_std.string.String_push_str(i8* %slot_117, i8* %slot_128)
+  %t_130 = bitcast i8* %slot_117 to %hkl_std.string.String*
+  %t_131 = load %hkl_std.string.String, %hkl_std.string.String* %t_130
+  %t_132 = bitcast i8* %slot_102 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_131, %hkl_std.string.String* %t_132
+  %t_133 = bitcast i8* %live_120 to i1*
+  store i1 false, i1* %t_133
+  %t_134 = bitcast i8* %live_120 to i1*
+  %t_135 = load i1, i1* %t_134
+  br i1 %t_135, label %then_136, label %end_137
+then_136:
+  call void @hkl_drop_std.string.String(i8* %slot_117)
+  %t_138 = bitcast i8* %live_120 to i1*
+  store i1 false, i1* %t_138
+  br label %end_137
+end_137:
+  %t_139 = bitcast i8* %live_111 to i1*
+  %t_140 = load i1, i1* %t_139
+  br i1 %t_140, label %then_141, label %end_142
+then_141:
+  call void @hkl_drop_std.string.String(i8* %slot_108)
+  %t_143 = bitcast i8* %live_111 to i1*
   store i1 false, i1* %t_143
-  %t_144 = bitcast i8* %slot_138 to %hkl_std.string.String*
-  %t_145 = load %hkl_std.string.String, %hkl_std.string.String* %t_144
-  %t_148 = bitcast i8* %slot_147 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_145, %hkl_std.string.String* %t_148
-  %t_151 = bitcast i8* %live_150 to i1*
-  store i1 true, i1* %t_151
-  %t_154 = bitcast i8* %slot_153 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([5 x i8]* @.str.930fc54301087888 to i8*), i64 4 }, { i8*, i64 }* %t_154
-  call void @hkl_m_std.string.String_push_str(i8* %slot_147, i8* %slot_153)
-  %t_155 = bitcast i8* %slot_7 to i8**
-  %t_156 = load i8*, i8** %t_155
-  call void @hkl_m_str_show(i8* %t_156, i8* %slot_147)
-  %t_159 = bitcast i8* %slot_158 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([5 x i8]* @.str.1bc7f851db56f2ef to i8*), i64 4 }, { i8*, i64 }* %t_159
-  call void @hkl_m_std.string.String_push_str(i8* %slot_147, i8* %slot_158)
-  %t_160 = bitcast i8* %slot_147 to %hkl_std.string.String*
-  %t_161 = load %hkl_std.string.String, %hkl_std.string.String* %t_160
-  %t_162 = bitcast i8* %slot_132 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_161, %hkl_std.string.String* %t_162
-  %t_163 = bitcast i8* %live_150 to i1*
-  store i1 false, i1* %t_163
-  %t_164 = bitcast i8* %live_150 to i1*
-  %t_165 = load i1, i1* %t_164
-  br i1 %t_165, label %then_166, label %end_167
-then_166:
-  call void @hkl_drop_std.string.String(i8* %slot_147)
-  %t_168 = bitcast i8* %live_150 to i1*
-  store i1 false, i1* %t_168
-  br label %end_167
-end_167:
-  %t_169 = bitcast i8* %live_141 to i1*
-  %t_170 = load i1, i1* %t_169
-  br i1 %t_170, label %then_171, label %end_172
-then_171:
-  call void @hkl_drop_std.string.String(i8* %slot_138)
-  %t_173 = bitcast i8* %live_141 to i1*
-  store i1 false, i1* %t_173
-  br label %end_172
-end_172:
-  %t_176 = bitcast i8* %live_175 to i1*
-  store i1 true, i1* %t_176
-  %t_177 = bitcast i8* %slot_132 to %hkl_std.string.String*
-  %t_178 = load %hkl_std.string.String, %hkl_std.string.String* %t_177
-  %t_179 = bitcast i8* %live_118 to i1*
+  br label %end_142
+end_142:
+  %t_146 = bitcast i8* %live_145 to i1*
+  store i1 true, i1* %t_146
+  %t_147 = bitcast i8* %slot_102 to %hkl_std.string.String*
+  %t_148 = load %hkl_std.string.String, %hkl_std.string.String* %t_147
+  %t_149 = bitcast i8* %live_88 to i1*
+  store i1 false, i1* %t_149
+  %t_150 = bitcast i8* %slot_85 to %hkl_std.string.String*
+  %t_151 = load %hkl_std.string.String, %hkl_std.string.String* %t_150
+  %t_152 = sub i64 0, 1
+  %t_153 = bitcast i8* %live_97 to i1*
+  store i1 false, i1* %t_153
+  %t_154 = bitcast i8* %live_145 to i1*
+  store i1 false, i1* %t_154
+  %t_155 = insertvalue %hkl_hklc.load.Pending zeroinitializer, %hkl_std.string.String %t_100, 0
+  %t_156 = insertvalue %hkl_hklc.load.Pending %t_155, %hkl_std.string.String %t_148, 1
+  %t_157 = insertvalue %hkl_hklc.load.Pending %t_156, %hkl_std.string.String %t_151, 2
+  %t_158 = insertvalue %hkl_hklc.load.Pending %t_157, i1 false, 3
+  %t_159 = insertvalue %hkl_hklc.load.Pending %t_158, i64 %t_152, 4
+  %t_160 = bitcast i8* %live_145 to i1*
+  %t_161 = load i1, i1* %t_160
+  br i1 %t_161, label %then_162, label %end_163
+then_162:
+  call void @hkl_drop_std.string.String(i8* %slot_102)
+  %t_164 = bitcast i8* %live_145 to i1*
+  store i1 false, i1* %t_164
+  br label %end_163
+end_163:
+  %t_165 = bitcast i8* %live_97 to i1*
+  %t_166 = load i1, i1* %t_165
+  br i1 %t_166, label %then_167, label %end_168
+then_167:
+  call void @hkl_drop_std.string.String(i8* %slot_94)
+  %t_169 = bitcast i8* %live_97 to i1*
+  store i1 false, i1* %t_169
+  br label %end_168
+end_168:
+  %t_170 = bitcast i8* %live_88 to i1*
+  %t_171 = load i1, i1* %t_170
+  br i1 %t_171, label %then_172, label %end_173
+then_172:
+  call void @hkl_drop_std.string.String(i8* %slot_85)
+  %t_174 = bitcast i8* %live_88 to i1*
+  store i1 false, i1* %t_174
+  br label %end_173
+end_173:
+  %t_175 = bitcast i8* %live_79 to i1*
+  %t_176 = load i1, i1* %t_175
+  br i1 %t_176, label %then_177, label %end_178
+then_177:
+  call void @hkl_drop_std.string.String(i8* %slot_76)
+  %t_179 = bitcast i8* %live_79 to i1*
   store i1 false, i1* %t_179
-  %t_180 = bitcast i8* %slot_115 to %hkl_std.string.String*
-  %t_181 = load %hkl_std.string.String, %hkl_std.string.String* %t_180
-  %t_182 = sub i64 0, 1
-  %t_183 = bitcast i8* %live_127 to i1*
-  store i1 false, i1* %t_183
-  %t_184 = bitcast i8* %live_175 to i1*
+  br label %end_178
+end_178:
+  %t_180 = bitcast i8* %live_68 to i1*
+  %t_181 = load i1, i1* %t_180
+  br i1 %t_181, label %then_182, label %end_183
+then_182:
+  call void @hkl_drop_std.string.String(i8* %slot_28)
+  %t_184 = bitcast i8* %live_68 to i1*
   store i1 false, i1* %t_184
-  %t_185 = insertvalue %hkl_hklc.load.Pending zeroinitializer, %hkl_std.string.String %t_130, 0
-  %t_186 = insertvalue %hkl_hklc.load.Pending %t_185, %hkl_std.string.String %t_178, 1
-  %t_187 = insertvalue %hkl_hklc.load.Pending %t_186, %hkl_std.string.String %t_181, 2
-  %t_188 = insertvalue %hkl_hklc.load.Pending %t_187, i1 false, 3
-  %t_189 = insertvalue %hkl_hklc.load.Pending %t_188, i64 %t_182, 4
-  %t_190 = bitcast i8* %live_175 to i1*
-  %t_191 = load i1, i1* %t_190
-  br i1 %t_191, label %then_192, label %end_193
-then_192:
-  call void @hkl_drop_std.string.String(i8* %slot_132)
-  %t_194 = bitcast i8* %live_175 to i1*
-  store i1 false, i1* %t_194
-  br label %end_193
-end_193:
-  %t_195 = bitcast i8* %live_127 to i1*
-  %t_196 = load i1, i1* %t_195
-  br i1 %t_196, label %then_197, label %end_198
-then_197:
-  call void @hkl_drop_std.string.String(i8* %slot_124)
-  %t_199 = bitcast i8* %live_127 to i1*
-  store i1 false, i1* %t_199
-  br label %end_198
-end_198:
-  %t_200 = bitcast i8* %live_118 to i1*
-  %t_201 = load i1, i1* %t_200
-  br i1 %t_201, label %then_202, label %end_203
-then_202:
-  call void @hkl_drop_std.string.String(i8* %slot_115)
-  %t_204 = bitcast i8* %live_118 to i1*
-  store i1 false, i1* %t_204
-  br label %end_203
-end_203:
-  %t_205 = bitcast i8* %live_109 to i1*
-  %t_206 = load i1, i1* %t_205
-  br i1 %t_206, label %then_207, label %end_208
-then_207:
-  call void @hkl_drop_std.string.String(i8* %slot_106)
-  %t_209 = bitcast i8* %live_109 to i1*
-  store i1 false, i1* %t_209
-  br label %end_208
-end_208:
-  %t_210 = bitcast i8* %live_98 to i1*
-  %t_211 = load i1, i1* %t_210
-  br i1 %t_211, label %then_212, label %end_213
-then_212:
-  call void @hkl_drop_std.string.String(i8* %slot_58)
-  %t_214 = bitcast i8* %live_98 to i1*
-  store i1 false, i1* %t_214
-  br label %end_213
-end_213:
-  %t_215 = bitcast i8* %live_51 to i1*
-  %t_216 = load i1, i1* %t_215
-  br i1 %t_216, label %then_217, label %end_218
-then_217:
-  call void @hkl_drop_std.string.String(i8* %slot_48)
-  %t_219 = bitcast i8* %live_51 to i1*
-  store i1 false, i1* %t_219
-  br label %end_218
-end_218:
-  %t_220 = bitcast i8* %live_37 to i1*
-  %t_221 = load i1, i1* %t_220
-  br i1 %t_221, label %then_222, label %end_223
-then_222:
-  call void @hkl_drop_std.string.String(i8* %slot_34)
-  %t_224 = bitcast i8* %live_37 to i1*
-  store i1 false, i1* %t_224
-  br label %end_223
-end_223:
-  %t_225 = bitcast i8* %live_17 to i1*
-  %t_226 = load i1, i1* %t_225
-  br i1 %t_226, label %then_227, label %end_228
-then_227:
-  call void @hkl_drop_opt_std.string.String(i8* %slot_14)
-  %t_229 = bitcast i8* %live_17 to i1*
-  store i1 false, i1* %t_229
-  br label %end_228
-end_228:
-  ret %hkl_hklc.load.Pending %t_189
-dead_231:
-  %t_230 = bitcast i8* %live_175 to i1*
-  %t_232 = load i1, i1* %t_230
-  br i1 %t_232, label %then_233, label %end_234
-then_233:
-  call void @hkl_drop_std.string.String(i8* %slot_132)
-  %t_235 = bitcast i8* %live_175 to i1*
-  store i1 false, i1* %t_235
-  br label %end_234
-end_234:
-  %t_236 = bitcast i8* %live_127 to i1*
-  %t_237 = load i1, i1* %t_236
-  br i1 %t_237, label %then_238, label %end_239
-then_238:
-  call void @hkl_drop_std.string.String(i8* %slot_124)
-  %t_240 = bitcast i8* %live_127 to i1*
-  store i1 false, i1* %t_240
-  br label %end_239
-end_239:
-  %t_241 = bitcast i8* %live_118 to i1*
-  %t_242 = load i1, i1* %t_241
-  br i1 %t_242, label %then_243, label %end_244
-then_243:
-  call void @hkl_drop_std.string.String(i8* %slot_115)
-  %t_245 = bitcast i8* %live_118 to i1*
-  store i1 false, i1* %t_245
-  br label %end_244
-end_244:
-  %t_246 = bitcast i8* %live_109 to i1*
-  %t_247 = load i1, i1* %t_246
-  br i1 %t_247, label %then_248, label %end_249
-then_248:
-  call void @hkl_drop_std.string.String(i8* %slot_106)
-  %t_250 = bitcast i8* %live_109 to i1*
-  store i1 false, i1* %t_250
-  br label %end_249
-end_249:
-  %t_251 = bitcast i8* %live_98 to i1*
-  %t_252 = load i1, i1* %t_251
-  br i1 %t_252, label %then_253, label %end_254
-then_253:
-  call void @hkl_drop_std.string.String(i8* %slot_58)
-  %t_255 = bitcast i8* %live_98 to i1*
-  store i1 false, i1* %t_255
-  br label %end_254
-end_254:
-  %t_256 = bitcast i8* %live_51 to i1*
-  %t_257 = load i1, i1* %t_256
-  br i1 %t_257, label %then_258, label %end_259
-then_258:
-  call void @hkl_drop_std.string.String(i8* %slot_48)
-  %t_260 = bitcast i8* %live_51 to i1*
-  store i1 false, i1* %t_260
-  br label %end_259
-end_259:
-  %t_261 = bitcast i8* %live_37 to i1*
-  %t_262 = load i1, i1* %t_261
-  br i1 %t_262, label %then_263, label %end_264
-then_263:
-  call void @hkl_drop_std.string.String(i8* %slot_34)
-  %t_265 = bitcast i8* %live_37 to i1*
-  store i1 false, i1* %t_265
-  br label %end_264
-end_264:
-  br label %end_20
-arm_21:
-  %t_267 = bitcast i8* %slot_14 to { i1, %hkl_std.string.String }*
-  %t_268 = getelementptr { i1, %hkl_std.string.String }, { i1, %hkl_std.string.String }* %t_267, i32 0, i32 0
-  %t_269 = bitcast i1* %t_268 to i8*
-  %t_270 = bitcast i8* %t_269 to i1*
-  %t_271 = load i1, i1* %t_270
-  %t_272 = xor i1 %t_271, true
-  br i1 %t_272, label %match_273, label %arm_266
-match_273:
-  br label %end_20
-arm_266:
-  br label %end_20
-end_20:
-  %t_274 = bitcast i8* %live_17 to i1*
-  %t_275 = load i1, i1* %t_274
-  br i1 %t_275, label %then_276, label %end_277
-then_276:
-  call void @hkl_drop_opt_std.string.String(i8* %slot_14)
-  %t_278 = bitcast i8* %live_17 to i1*
-  store i1 false, i1* %t_278
-  br label %end_277
-end_277:
-  %t_279 = bitcast i8* %slot_3 to i8**
-  %t_280 = load i8*, i8** %t_279
-  %t_281 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %t_280)
-  %t_284 = bitcast i8* %slot_283 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_281, %hkl_std.string.String* %t_284
-  %t_287 = bitcast i8* %live_286 to i1*
-  store i1 true, i1* %t_287
-  %t_288 = bitcast i8* %slot_283 to %hkl_std.string.String*
-  %t_289 = load %hkl_std.string.String, %hkl_std.string.String* %t_288
-  %t_294 = bitcast i8* %slot_293 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_294
-  %t_295 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_293)
-  %t_298 = bitcast i8* %slot_297 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_295, %hkl_std.string.String* %t_298
+  br label %end_183
+end_183:
+  ret %hkl_hklc.load.Pending %t_159
+dead_186:
+  %t_185 = bitcast i8* %live_145 to i1*
+  %t_187 = load i1, i1* %t_185
+  br i1 %t_187, label %then_188, label %end_189
+then_188:
+  call void @hkl_drop_std.string.String(i8* %slot_102)
+  %t_190 = bitcast i8* %live_145 to i1*
+  store i1 false, i1* %t_190
+  br label %end_189
+end_189:
+  %t_191 = bitcast i8* %live_97 to i1*
+  %t_192 = load i1, i1* %t_191
+  br i1 %t_192, label %then_193, label %end_194
+then_193:
+  call void @hkl_drop_std.string.String(i8* %slot_94)
+  %t_195 = bitcast i8* %live_97 to i1*
+  store i1 false, i1* %t_195
+  br label %end_194
+end_194:
+  %t_196 = bitcast i8* %live_88 to i1*
+  %t_197 = load i1, i1* %t_196
+  br i1 %t_197, label %then_198, label %end_199
+then_198:
+  call void @hkl_drop_std.string.String(i8* %slot_85)
+  %t_200 = bitcast i8* %live_88 to i1*
+  store i1 false, i1* %t_200
+  br label %end_199
+end_199:
+  %t_201 = bitcast i8* %live_79 to i1*
+  %t_202 = load i1, i1* %t_201
+  br i1 %t_202, label %then_203, label %end_204
+then_203:
+  call void @hkl_drop_std.string.String(i8* %slot_76)
+  %t_205 = bitcast i8* %live_79 to i1*
+  store i1 false, i1* %t_205
+  br label %end_204
+end_204:
+  %t_206 = bitcast i8* %live_68 to i1*
+  %t_207 = load i1, i1* %t_206
+  br i1 %t_207, label %then_208, label %end_209
+then_208:
+  call void @hkl_drop_std.string.String(i8* %slot_28)
+  %t_210 = bitcast i8* %live_68 to i1*
+  store i1 false, i1* %t_210
+  br label %end_209
+end_209:
+  br label %end_24
+end_24:
+  %t_213 = bitcast i8* %slot_212 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([8 x i8]* @.str.a77915b8c0f87a4f to i8*), i64 7 }, { i8*, i64 }* %t_213
+  %t_214 = call { i1, %hkl_std.string.String } @hkl_f_std.env.env_var(i8* %slot_212)
+  %t_217 = bitcast i8* %slot_216 to { i1, %hkl_std.string.String }*
+  store { i1, %hkl_std.string.String } %t_214, { i1, %hkl_std.string.String }* %t_217
+  %t_220 = bitcast i8* %live_219 to i1*
+  store i1 true, i1* %t_220
+  %t_221 = bitcast i8* %live_219 to i1*
+  store i1 false, i1* %t_221
+  %t_224 = bitcast i8* %slot_216 to { i1, %hkl_std.string.String }*
+  %t_225 = getelementptr { i1, %hkl_std.string.String }, { i1, %hkl_std.string.String }* %t_224, i32 0, i32 0
+  %t_226 = bitcast i1* %t_225 to i8*
+  %t_227 = bitcast i8* %t_226 to i1*
+  %t_228 = load i1, i1* %t_227
+  br i1 %t_228, label %match_229, label %arm_223
+match_229:
+  %t_230 = bitcast i8* %slot_216 to { i1, %hkl_std.string.String }*
+  %t_231 = getelementptr { i1, %hkl_std.string.String }, { i1, %hkl_std.string.String }* %t_230, i32 0, i32 1
+  %t_232 = bitcast %hkl_std.string.String* %t_231 to i8*
+  %t_233 = bitcast i8* %t_232 to %hkl_std.string.String*
+  %t_234 = load %hkl_std.string.String, %hkl_std.string.String* %t_233
+  %t_237 = bitcast i8* %slot_236 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_234, %hkl_std.string.String* %t_237
+  %t_240 = bitcast i8* %live_239 to i1*
+  store i1 true, i1* %t_240
+  %t_241 = bitcast i8* %slot_216 to { i1, %hkl_std.string.String }*
+  %t_242 = getelementptr { i1, %hkl_std.string.String }, { i1, %hkl_std.string.String }* %t_241, i32 0, i32 1
+  %t_243 = bitcast %hkl_std.string.String* %t_242 to i8*
+  %t_244 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_236)
+  %t_247 = bitcast i8* %slot_246 to { i8*, i64 }*
+  store { i8*, i64 } %t_244, { i8*, i64 }* %t_247
+  %t_248 = call %hkl_std.string.String @hkl_f_hklc.load.slashes(i8* %slot_246)
+  %t_251 = bitcast i8* %slot_250 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_248, %hkl_std.string.String* %t_251
+  %t_254 = bitcast i8* %live_253 to i1*
+  store i1 true, i1* %t_254
+  %t_255 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_250)
+  %t_258 = bitcast i8* %slot_257 to { i8*, i64 }*
+  store { i8*, i64 } %t_255, { i8*, i64 }* %t_258
+  %t_263 = bitcast i8* %slot_262 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_263
+  %t_264 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_262)
+  %t_267 = bitcast i8* %slot_266 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_264, %hkl_std.string.String* %t_267
+  %t_270 = bitcast i8* %live_269 to i1*
+  store i1 true, i1* %t_270
+  %t_271 = bitcast i8* %live_269 to i1*
+  store i1 false, i1* %t_271
+  %t_272 = bitcast i8* %slot_266 to %hkl_std.string.String*
+  %t_273 = load %hkl_std.string.String, %hkl_std.string.String* %t_272
+  %t_276 = bitcast i8* %slot_275 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_273, %hkl_std.string.String* %t_276
+  %t_279 = bitcast i8* %live_278 to i1*
+  store i1 true, i1* %t_279
+  %t_280 = bitcast i8* %slot_7 to i8**
+  %t_281 = load i8*, i8** %t_280
+  call void @hkl_m_str_show(i8* %t_281, i8* %slot_275)
+  %t_284 = bitcast i8* %slot_283 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([5 x i8]* @.str.1bc7f851db56f2ef to i8*), i64 4 }, { i8*, i64 }* %t_284
+  call void @hkl_m_std.string.String_push_str(i8* %slot_275, i8* %slot_283)
+  %t_285 = bitcast i8* %slot_275 to %hkl_std.string.String*
+  %t_286 = load %hkl_std.string.String, %hkl_std.string.String* %t_285
+  %t_287 = bitcast i8* %slot_260 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_286, %hkl_std.string.String* %t_287
+  %t_288 = bitcast i8* %live_278 to i1*
+  store i1 false, i1* %t_288
+  %t_289 = bitcast i8* %live_278 to i1*
+  %t_290 = load i1, i1* %t_289
+  br i1 %t_290, label %then_291, label %end_292
+then_291:
+  call void @hkl_drop_std.string.String(i8* %slot_275)
+  %t_293 = bitcast i8* %live_278 to i1*
+  store i1 false, i1* %t_293
+  br label %end_292
+end_292:
+  %t_294 = bitcast i8* %live_269 to i1*
+  %t_295 = load i1, i1* %t_294
+  br i1 %t_295, label %then_296, label %end_297
+then_296:
+  call void @hkl_drop_std.string.String(i8* %slot_266)
+  %t_298 = bitcast i8* %live_269 to i1*
+  store i1 false, i1* %t_298
+  br label %end_297
+end_297:
   %t_301 = bitcast i8* %live_300 to i1*
   store i1 true, i1* %t_301
-  %t_302 = bitcast i8* %live_300 to i1*
-  store i1 false, i1* %t_302
-  %t_303 = bitcast i8* %slot_297 to %hkl_std.string.String*
-  %t_304 = load %hkl_std.string.String, %hkl_std.string.String* %t_303
-  %t_307 = bitcast i8* %slot_306 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_304, %hkl_std.string.String* %t_307
-  %t_310 = bitcast i8* %live_309 to i1*
-  store i1 true, i1* %t_310
-  %t_313 = bitcast i8* %slot_312 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([5 x i8]* @.str.930fc54301087888 to i8*), i64 4 }, { i8*, i64 }* %t_313
-  call void @hkl_m_std.string.String_push_str(i8* %slot_306, i8* %slot_312)
-  %t_314 = bitcast i8* %slot_7 to i8**
-  %t_315 = load i8*, i8** %t_314
-  call void @hkl_m_str_show(i8* %t_315, i8* %slot_306)
-  %t_318 = bitcast i8* %slot_317 to { i8*, i64 }*
-  store { i8*, i64 } { i8* bitcast ([5 x i8]* @.str.1bc7f851db56f2ef to i8*), i64 4 }, { i8*, i64 }* %t_318
-  call void @hkl_m_std.string.String_push_str(i8* %slot_306, i8* %slot_317)
-  %t_319 = bitcast i8* %slot_306 to %hkl_std.string.String*
-  %t_320 = load %hkl_std.string.String, %hkl_std.string.String* %t_319
-  %t_321 = bitcast i8* %slot_291 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_320, %hkl_std.string.String* %t_321
-  %t_322 = bitcast i8* %live_309 to i1*
-  store i1 false, i1* %t_322
-  %t_323 = bitcast i8* %live_309 to i1*
-  %t_324 = load i1, i1* %t_323
-  br i1 %t_324, label %then_325, label %end_326
-then_325:
-  call void @hkl_drop_std.string.String(i8* %slot_306)
-  %t_327 = bitcast i8* %live_309 to i1*
-  store i1 false, i1* %t_327
-  br label %end_326
-end_326:
-  %t_328 = bitcast i8* %live_300 to i1*
-  %t_329 = load i1, i1* %t_328
-  br i1 %t_329, label %then_330, label %end_331
-then_330:
-  call void @hkl_drop_std.string.String(i8* %slot_297)
-  %t_332 = bitcast i8* %live_300 to i1*
-  store i1 false, i1* %t_332
-  br label %end_331
-end_331:
-  %t_335 = bitcast i8* %live_334 to i1*
-  store i1 true, i1* %t_335
-  %t_336 = bitcast i8* %slot_291 to %hkl_std.string.String*
-  %t_337 = load %hkl_std.string.String, %hkl_std.string.String* %t_336
-  %t_338 = bitcast i8* %slot_7 to i8**
-  %t_339 = load i8*, i8** %t_338
-  %t_340 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %t_339)
-  %t_343 = bitcast i8* %slot_342 to %hkl_std.string.String*
-  store %hkl_std.string.String %t_340, %hkl_std.string.String* %t_343
-  %t_346 = bitcast i8* %live_345 to i1*
-  store i1 true, i1* %t_346
-  %t_347 = bitcast i8* %slot_342 to %hkl_std.string.String*
-  %t_348 = load %hkl_std.string.String, %hkl_std.string.String* %t_347
-  %t_349 = sub i64 0, 1
-  %t_350 = bitcast i8* %live_286 to i1*
-  store i1 false, i1* %t_350
-  %t_351 = bitcast i8* %live_334 to i1*
-  store i1 false, i1* %t_351
-  %t_352 = bitcast i8* %live_345 to i1*
-  store i1 false, i1* %t_352
-  %t_353 = insertvalue %hkl_hklc.load.Pending zeroinitializer, %hkl_std.string.String %t_289, 0
-  %t_354 = insertvalue %hkl_hklc.load.Pending %t_353, %hkl_std.string.String %t_337, 1
-  %t_355 = insertvalue %hkl_hklc.load.Pending %t_354, %hkl_std.string.String %t_348, 2
-  %t_356 = insertvalue %hkl_hklc.load.Pending %t_355, i1 true, 3
-  %t_357 = insertvalue %hkl_hklc.load.Pending %t_356, i64 %t_349, 4
-  %t_358 = bitcast i8* %live_345 to i1*
-  %t_359 = load i1, i1* %t_358
-  br i1 %t_359, label %then_360, label %end_361
-then_360:
-  call void @hkl_drop_std.string.String(i8* %slot_342)
-  %t_362 = bitcast i8* %live_345 to i1*
-  store i1 false, i1* %t_362
-  br label %end_361
-end_361:
-  %t_363 = bitcast i8* %live_334 to i1*
-  %t_364 = load i1, i1* %t_363
-  br i1 %t_364, label %then_365, label %end_366
-then_365:
-  call void @hkl_drop_std.string.String(i8* %slot_291)
-  %t_367 = bitcast i8* %live_334 to i1*
-  store i1 false, i1* %t_367
-  br label %end_366
-end_366:
-  %t_368 = bitcast i8* %live_286 to i1*
-  %t_369 = load i1, i1* %t_368
-  br i1 %t_369, label %then_370, label %end_371
-then_370:
-  call void @hkl_drop_std.string.String(i8* %slot_283)
-  %t_372 = bitcast i8* %live_286 to i1*
-  store i1 false, i1* %t_372
-  br label %end_371
-end_371:
-  ret %hkl_hklc.load.Pending %t_357
-dead_374:
-  %t_373 = bitcast i8* %live_345 to i1*
-  %t_375 = load i1, i1* %t_373
-  br i1 %t_375, label %then_376, label %end_377
-then_376:
-  call void @hkl_drop_std.string.String(i8* %slot_342)
-  %t_378 = bitcast i8* %live_345 to i1*
-  store i1 false, i1* %t_378
-  br label %end_377
-end_377:
-  %t_379 = bitcast i8* %live_334 to i1*
-  %t_380 = load i1, i1* %t_379
-  br i1 %t_380, label %then_381, label %end_382
-then_381:
-  call void @hkl_drop_std.string.String(i8* %slot_291)
-  %t_383 = bitcast i8* %live_334 to i1*
-  store i1 false, i1* %t_383
-  br label %end_382
-end_382:
-  %t_384 = bitcast i8* %live_286 to i1*
-  %t_385 = load i1, i1* %t_384
-  br i1 %t_385, label %then_386, label %end_387
-then_386:
-  call void @hkl_drop_std.string.String(i8* %slot_283)
-  %t_388 = bitcast i8* %live_286 to i1*
-  store i1 false, i1* %t_388
-  br label %end_387
-end_387:
+  %t_302 = call { i8*, i64 } @hkl_m_std.string.String_as_str(i8* %slot_260)
+  %t_305 = bitcast i8* %slot_304 to { i8*, i64 }*
+  store { i8*, i64 } %t_302, { i8*, i64 }* %t_305
+  %t_306 = call %hkl_std.string.String @hkl_f_hklc.load.join_path(i8* %slot_257, i8* %slot_304)
+  %t_309 = bitcast i8* %slot_308 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_306, %hkl_std.string.String* %t_309
+  %t_312 = bitcast i8* %live_311 to i1*
+  store i1 true, i1* %t_312
+  %t_313 = bitcast i8* %live_311 to i1*
+  store i1 false, i1* %t_313
+  %t_314 = bitcast i8* %slot_308 to %hkl_std.string.String*
+  %t_315 = load %hkl_std.string.String, %hkl_std.string.String* %t_314
+  %t_318 = bitcast i8* %slot_317 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_315, %hkl_std.string.String* %t_318
+  %t_321 = bitcast i8* %live_320 to i1*
+  store i1 true, i1* %t_321
+  %t_322 = bitcast i8* %slot_3 to i8**
+  %t_323 = load i8*, i8** %t_322
+  %t_324 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %t_323)
+  %t_327 = bitcast i8* %slot_326 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_324, %hkl_std.string.String* %t_327
+  %t_330 = bitcast i8* %live_329 to i1*
+  store i1 true, i1* %t_330
+  %t_331 = bitcast i8* %slot_326 to %hkl_std.string.String*
+  %t_332 = load %hkl_std.string.String, %hkl_std.string.String* %t_331
+  %t_337 = bitcast i8* %slot_336 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_337
+  %t_338 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_336)
+  %t_341 = bitcast i8* %slot_340 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_338, %hkl_std.string.String* %t_341
+  %t_344 = bitcast i8* %live_343 to i1*
+  store i1 true, i1* %t_344
+  %t_345 = bitcast i8* %live_343 to i1*
+  store i1 false, i1* %t_345
+  %t_346 = bitcast i8* %slot_340 to %hkl_std.string.String*
+  %t_347 = load %hkl_std.string.String, %hkl_std.string.String* %t_346
+  %t_350 = bitcast i8* %slot_349 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_347, %hkl_std.string.String* %t_350
+  %t_353 = bitcast i8* %live_352 to i1*
+  store i1 true, i1* %t_353
+  %t_356 = bitcast i8* %slot_355 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([5 x i8]* @.str.930fc54301087888 to i8*), i64 4 }, { i8*, i64 }* %t_356
+  call void @hkl_m_std.string.String_push_str(i8* %slot_349, i8* %slot_355)
+  %t_357 = bitcast i8* %slot_7 to i8**
+  %t_358 = load i8*, i8** %t_357
+  call void @hkl_m_str_show(i8* %t_358, i8* %slot_349)
+  %t_361 = bitcast i8* %slot_360 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([5 x i8]* @.str.1bc7f851db56f2ef to i8*), i64 4 }, { i8*, i64 }* %t_361
+  call void @hkl_m_std.string.String_push_str(i8* %slot_349, i8* %slot_360)
+  %t_362 = bitcast i8* %slot_349 to %hkl_std.string.String*
+  %t_363 = load %hkl_std.string.String, %hkl_std.string.String* %t_362
+  %t_364 = bitcast i8* %slot_334 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_363, %hkl_std.string.String* %t_364
+  %t_365 = bitcast i8* %live_352 to i1*
+  store i1 false, i1* %t_365
+  %t_366 = bitcast i8* %live_352 to i1*
+  %t_367 = load i1, i1* %t_366
+  br i1 %t_367, label %then_368, label %end_369
+then_368:
+  call void @hkl_drop_std.string.String(i8* %slot_349)
+  %t_370 = bitcast i8* %live_352 to i1*
+  store i1 false, i1* %t_370
+  br label %end_369
+end_369:
+  %t_371 = bitcast i8* %live_343 to i1*
+  %t_372 = load i1, i1* %t_371
+  br i1 %t_372, label %then_373, label %end_374
+then_373:
+  call void @hkl_drop_std.string.String(i8* %slot_340)
+  %t_375 = bitcast i8* %live_343 to i1*
+  store i1 false, i1* %t_375
+  br label %end_374
+end_374:
+  %t_378 = bitcast i8* %live_377 to i1*
+  store i1 true, i1* %t_378
+  %t_379 = bitcast i8* %slot_334 to %hkl_std.string.String*
+  %t_380 = load %hkl_std.string.String, %hkl_std.string.String* %t_379
+  %t_381 = bitcast i8* %live_320 to i1*
+  store i1 false, i1* %t_381
+  %t_382 = bitcast i8* %slot_317 to %hkl_std.string.String*
+  %t_383 = load %hkl_std.string.String, %hkl_std.string.String* %t_382
+  %t_384 = sub i64 0, 1
+  %t_385 = bitcast i8* %live_329 to i1*
+  store i1 false, i1* %t_385
+  %t_386 = bitcast i8* %live_377 to i1*
+  store i1 false, i1* %t_386
+  %t_387 = insertvalue %hkl_hklc.load.Pending zeroinitializer, %hkl_std.string.String %t_332, 0
+  %t_388 = insertvalue %hkl_hklc.load.Pending %t_387, %hkl_std.string.String %t_380, 1
+  %t_389 = insertvalue %hkl_hklc.load.Pending %t_388, %hkl_std.string.String %t_383, 2
+  %t_390 = insertvalue %hkl_hklc.load.Pending %t_389, i1 false, 3
+  %t_391 = insertvalue %hkl_hklc.load.Pending %t_390, i64 %t_384, 4
+  %t_392 = bitcast i8* %live_377 to i1*
+  %t_393 = load i1, i1* %t_392
+  br i1 %t_393, label %then_394, label %end_395
+then_394:
+  call void @hkl_drop_std.string.String(i8* %slot_334)
+  %t_396 = bitcast i8* %live_377 to i1*
+  store i1 false, i1* %t_396
+  br label %end_395
+end_395:
+  %t_397 = bitcast i8* %live_329 to i1*
+  %t_398 = load i1, i1* %t_397
+  br i1 %t_398, label %then_399, label %end_400
+then_399:
+  call void @hkl_drop_std.string.String(i8* %slot_326)
+  %t_401 = bitcast i8* %live_329 to i1*
+  store i1 false, i1* %t_401
+  br label %end_400
+end_400:
+  %t_402 = bitcast i8* %live_320 to i1*
+  %t_403 = load i1, i1* %t_402
+  br i1 %t_403, label %then_404, label %end_405
+then_404:
+  call void @hkl_drop_std.string.String(i8* %slot_317)
+  %t_406 = bitcast i8* %live_320 to i1*
+  store i1 false, i1* %t_406
+  br label %end_405
+end_405:
+  %t_407 = bitcast i8* %live_311 to i1*
+  %t_408 = load i1, i1* %t_407
+  br i1 %t_408, label %then_409, label %end_410
+then_409:
+  call void @hkl_drop_std.string.String(i8* %slot_308)
+  %t_411 = bitcast i8* %live_311 to i1*
+  store i1 false, i1* %t_411
+  br label %end_410
+end_410:
+  %t_412 = bitcast i8* %live_300 to i1*
+  %t_413 = load i1, i1* %t_412
+  br i1 %t_413, label %then_414, label %end_415
+then_414:
+  call void @hkl_drop_std.string.String(i8* %slot_260)
+  %t_416 = bitcast i8* %live_300 to i1*
+  store i1 false, i1* %t_416
+  br label %end_415
+end_415:
+  %t_417 = bitcast i8* %live_253 to i1*
+  %t_418 = load i1, i1* %t_417
+  br i1 %t_418, label %then_419, label %end_420
+then_419:
+  call void @hkl_drop_std.string.String(i8* %slot_250)
+  %t_421 = bitcast i8* %live_253 to i1*
+  store i1 false, i1* %t_421
+  br label %end_420
+end_420:
+  %t_422 = bitcast i8* %live_239 to i1*
+  %t_423 = load i1, i1* %t_422
+  br i1 %t_423, label %then_424, label %end_425
+then_424:
+  call void @hkl_drop_std.string.String(i8* %slot_236)
+  %t_426 = bitcast i8* %live_239 to i1*
+  store i1 false, i1* %t_426
+  br label %end_425
+end_425:
+  %t_427 = bitcast i8* %live_219 to i1*
+  %t_428 = load i1, i1* %t_427
+  br i1 %t_428, label %then_429, label %end_430
+then_429:
+  call void @hkl_drop_opt_std.string.String(i8* %slot_216)
+  %t_431 = bitcast i8* %live_219 to i1*
+  store i1 false, i1* %t_431
+  br label %end_430
+end_430:
+  ret %hkl_hklc.load.Pending %t_391
+dead_433:
+  %t_432 = bitcast i8* %live_377 to i1*
+  %t_434 = load i1, i1* %t_432
+  br i1 %t_434, label %then_435, label %end_436
+then_435:
+  call void @hkl_drop_std.string.String(i8* %slot_334)
+  %t_437 = bitcast i8* %live_377 to i1*
+  store i1 false, i1* %t_437
+  br label %end_436
+end_436:
+  %t_438 = bitcast i8* %live_329 to i1*
+  %t_439 = load i1, i1* %t_438
+  br i1 %t_439, label %then_440, label %end_441
+then_440:
+  call void @hkl_drop_std.string.String(i8* %slot_326)
+  %t_442 = bitcast i8* %live_329 to i1*
+  store i1 false, i1* %t_442
+  br label %end_441
+end_441:
+  %t_443 = bitcast i8* %live_320 to i1*
+  %t_444 = load i1, i1* %t_443
+  br i1 %t_444, label %then_445, label %end_446
+then_445:
+  call void @hkl_drop_std.string.String(i8* %slot_317)
+  %t_447 = bitcast i8* %live_320 to i1*
+  store i1 false, i1* %t_447
+  br label %end_446
+end_446:
+  %t_448 = bitcast i8* %live_311 to i1*
+  %t_449 = load i1, i1* %t_448
+  br i1 %t_449, label %then_450, label %end_451
+then_450:
+  call void @hkl_drop_std.string.String(i8* %slot_308)
+  %t_452 = bitcast i8* %live_311 to i1*
+  store i1 false, i1* %t_452
+  br label %end_451
+end_451:
+  %t_453 = bitcast i8* %live_300 to i1*
+  %t_454 = load i1, i1* %t_453
+  br i1 %t_454, label %then_455, label %end_456
+then_455:
+  call void @hkl_drop_std.string.String(i8* %slot_260)
+  %t_457 = bitcast i8* %live_300 to i1*
+  store i1 false, i1* %t_457
+  br label %end_456
+end_456:
+  %t_458 = bitcast i8* %live_253 to i1*
+  %t_459 = load i1, i1* %t_458
+  br i1 %t_459, label %then_460, label %end_461
+then_460:
+  call void @hkl_drop_std.string.String(i8* %slot_250)
+  %t_462 = bitcast i8* %live_253 to i1*
+  store i1 false, i1* %t_462
+  br label %end_461
+end_461:
+  %t_463 = bitcast i8* %live_239 to i1*
+  %t_464 = load i1, i1* %t_463
+  br i1 %t_464, label %then_465, label %end_466
+then_465:
+  call void @hkl_drop_std.string.String(i8* %slot_236)
+  %t_467 = bitcast i8* %live_239 to i1*
+  store i1 false, i1* %t_467
+  br label %end_466
+end_466:
+  br label %end_222
+arm_223:
+  %t_469 = bitcast i8* %slot_216 to { i1, %hkl_std.string.String }*
+  %t_470 = getelementptr { i1, %hkl_std.string.String }, { i1, %hkl_std.string.String }* %t_469, i32 0, i32 0
+  %t_471 = bitcast i1* %t_470 to i8*
+  %t_472 = bitcast i8* %t_471 to i1*
+  %t_473 = load i1, i1* %t_472
+  %t_474 = xor i1 %t_473, true
+  br i1 %t_474, label %match_475, label %arm_468
+match_475:
+  br label %end_222
+arm_468:
+  br label %end_222
+end_222:
+  %t_476 = bitcast i8* %live_219 to i1*
+  %t_477 = load i1, i1* %t_476
+  br i1 %t_477, label %then_478, label %end_479
+then_478:
+  call void @hkl_drop_opt_std.string.String(i8* %slot_216)
+  %t_480 = bitcast i8* %live_219 to i1*
+  store i1 false, i1* %t_480
+  br label %end_479
+end_479:
+  %t_481 = bitcast i8* %slot_3 to i8**
+  %t_482 = load i8*, i8** %t_481
+  %t_483 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %t_482)
+  %t_486 = bitcast i8* %slot_485 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_483, %hkl_std.string.String* %t_486
+  %t_489 = bitcast i8* %live_488 to i1*
+  store i1 true, i1* %t_489
+  %t_490 = bitcast i8* %slot_485 to %hkl_std.string.String*
+  %t_491 = load %hkl_std.string.String, %hkl_std.string.String* %t_490
+  %t_496 = bitcast i8* %slot_495 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([1 x i8]* @.str.f52a15e9a9b5e89b to i8*), i64 0 }, { i8*, i64 }* %t_496
+  %t_497 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %slot_495)
+  %t_500 = bitcast i8* %slot_499 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_497, %hkl_std.string.String* %t_500
+  %t_503 = bitcast i8* %live_502 to i1*
+  store i1 true, i1* %t_503
+  %t_504 = bitcast i8* %live_502 to i1*
+  store i1 false, i1* %t_504
+  %t_505 = bitcast i8* %slot_499 to %hkl_std.string.String*
+  %t_506 = load %hkl_std.string.String, %hkl_std.string.String* %t_505
+  %t_509 = bitcast i8* %slot_508 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_506, %hkl_std.string.String* %t_509
+  %t_512 = bitcast i8* %live_511 to i1*
+  store i1 true, i1* %t_512
+  %t_515 = bitcast i8* %slot_514 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([5 x i8]* @.str.930fc54301087888 to i8*), i64 4 }, { i8*, i64 }* %t_515
+  call void @hkl_m_std.string.String_push_str(i8* %slot_508, i8* %slot_514)
+  %t_516 = bitcast i8* %slot_7 to i8**
+  %t_517 = load i8*, i8** %t_516
+  call void @hkl_m_str_show(i8* %t_517, i8* %slot_508)
+  %t_520 = bitcast i8* %slot_519 to { i8*, i64 }*
+  store { i8*, i64 } { i8* bitcast ([5 x i8]* @.str.1bc7f851db56f2ef to i8*), i64 4 }, { i8*, i64 }* %t_520
+  call void @hkl_m_std.string.String_push_str(i8* %slot_508, i8* %slot_519)
+  %t_521 = bitcast i8* %slot_508 to %hkl_std.string.String*
+  %t_522 = load %hkl_std.string.String, %hkl_std.string.String* %t_521
+  %t_523 = bitcast i8* %slot_493 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_522, %hkl_std.string.String* %t_523
+  %t_524 = bitcast i8* %live_511 to i1*
+  store i1 false, i1* %t_524
+  %t_525 = bitcast i8* %live_511 to i1*
+  %t_526 = load i1, i1* %t_525
+  br i1 %t_526, label %then_527, label %end_528
+then_527:
+  call void @hkl_drop_std.string.String(i8* %slot_508)
+  %t_529 = bitcast i8* %live_511 to i1*
+  store i1 false, i1* %t_529
+  br label %end_528
+end_528:
+  %t_530 = bitcast i8* %live_502 to i1*
+  %t_531 = load i1, i1* %t_530
+  br i1 %t_531, label %then_532, label %end_533
+then_532:
+  call void @hkl_drop_std.string.String(i8* %slot_499)
+  %t_534 = bitcast i8* %live_502 to i1*
+  store i1 false, i1* %t_534
+  br label %end_533
+end_533:
+  %t_537 = bitcast i8* %live_536 to i1*
+  store i1 true, i1* %t_537
+  %t_538 = bitcast i8* %slot_493 to %hkl_std.string.String*
+  %t_539 = load %hkl_std.string.String, %hkl_std.string.String* %t_538
+  %t_540 = bitcast i8* %slot_7 to i8**
+  %t_541 = load i8*, i8** %t_540
+  %t_542 = call %hkl_std.string.String @hkl_m_std.string.String_new(i8* %t_541)
+  %t_545 = bitcast i8* %slot_544 to %hkl_std.string.String*
+  store %hkl_std.string.String %t_542, %hkl_std.string.String* %t_545
+  %t_548 = bitcast i8* %live_547 to i1*
+  store i1 true, i1* %t_548
+  %t_549 = bitcast i8* %slot_544 to %hkl_std.string.String*
+  %t_550 = load %hkl_std.string.String, %hkl_std.string.String* %t_549
+  %t_551 = sub i64 0, 1
+  %t_552 = bitcast i8* %live_488 to i1*
+  store i1 false, i1* %t_552
+  %t_553 = bitcast i8* %live_536 to i1*
+  store i1 false, i1* %t_553
+  %t_554 = bitcast i8* %live_547 to i1*
+  store i1 false, i1* %t_554
+  %t_555 = insertvalue %hkl_hklc.load.Pending zeroinitializer, %hkl_std.string.String %t_491, 0
+  %t_556 = insertvalue %hkl_hklc.load.Pending %t_555, %hkl_std.string.String %t_539, 1
+  %t_557 = insertvalue %hkl_hklc.load.Pending %t_556, %hkl_std.string.String %t_550, 2
+  %t_558 = insertvalue %hkl_hklc.load.Pending %t_557, i1 true, 3
+  %t_559 = insertvalue %hkl_hklc.load.Pending %t_558, i64 %t_551, 4
+  %t_560 = bitcast i8* %live_547 to i1*
+  %t_561 = load i1, i1* %t_560
+  br i1 %t_561, label %then_562, label %end_563
+then_562:
+  call void @hkl_drop_std.string.String(i8* %slot_544)
+  %t_564 = bitcast i8* %live_547 to i1*
+  store i1 false, i1* %t_564
+  br label %end_563
+end_563:
+  %t_565 = bitcast i8* %live_536 to i1*
+  %t_566 = load i1, i1* %t_565
+  br i1 %t_566, label %then_567, label %end_568
+then_567:
+  call void @hkl_drop_std.string.String(i8* %slot_493)
+  %t_569 = bitcast i8* %live_536 to i1*
+  store i1 false, i1* %t_569
+  br label %end_568
+end_568:
+  %t_570 = bitcast i8* %live_488 to i1*
+  %t_571 = load i1, i1* %t_570
+  br i1 %t_571, label %then_572, label %end_573
+then_572:
+  call void @hkl_drop_std.string.String(i8* %slot_485)
+  %t_574 = bitcast i8* %live_488 to i1*
+  store i1 false, i1* %t_574
+  br label %end_573
+end_573:
+  ret %hkl_hklc.load.Pending %t_559
+dead_576:
+  %t_575 = bitcast i8* %live_547 to i1*
+  %t_577 = load i1, i1* %t_575
+  br i1 %t_577, label %then_578, label %end_579
+then_578:
+  call void @hkl_drop_std.string.String(i8* %slot_544)
+  %t_580 = bitcast i8* %live_547 to i1*
+  store i1 false, i1* %t_580
+  br label %end_579
+end_579:
+  %t_581 = bitcast i8* %live_536 to i1*
+  %t_582 = load i1, i1* %t_581
+  br i1 %t_582, label %then_583, label %end_584
+then_583:
+  call void @hkl_drop_std.string.String(i8* %slot_493)
+  %t_585 = bitcast i8* %live_536 to i1*
+  store i1 false, i1* %t_585
+  br label %end_584
+end_584:
+  %t_586 = bitcast i8* %live_488 to i1*
+  %t_587 = load i1, i1* %t_586
+  br i1 %t_587, label %then_588, label %end_589
+then_588:
+  call void @hkl_drop_std.string.String(i8* %slot_485)
+  %t_590 = bitcast i8* %live_488 to i1*
+  store i1 false, i1* %t_590
+  br label %end_589
+end_589:
   ret %hkl_hklc.load.Pending zeroinitializer
 }
 

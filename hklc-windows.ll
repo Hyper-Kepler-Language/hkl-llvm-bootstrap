@@ -662,6 +662,7 @@
 @.str.0ea4908c9987abb9 = private unnamed_addr constant [17000 x i8] c"// `std::container`: what every container of the standard library is, and how its\0A// elements are walked.\0A//\0A//   Container             len, is_empty\0A//   \E2\94\9C\E2\94\80 Sequence<T>        at: `xs[i]`, and `for` loops that walk the elements in order\0A//   \E2\94\82  \E2\94\94\E2\94\80 Contiguous<T>   as_slice, as_mut_slice: the elements side by side in memory\0A//   \E2\94\9C\E2\94\80 Growable<T>        push, pop, clear, reserve\0A//   \E2\94\94\E2\94\80 Lookup<K>          contains\0A//      \E2\94\94\E2\94\80 Associative<K, V>   at, insert, remove: values found by their key\0A//\0A//   Iterator<T>           next: hands out values one by one, for `for` loops, and\0A//                         the steps and ends of a chain: map, filter, fold, ...\0A//\0A// `List<T>` is a contiguous, growable sequence; `Deque<T>` a growable sequence open\0A// at both ends; `Map<K, V>` associative; `Set<T>` a lookup and a sequence of its\0A// elements; `String` a container of bytes. `std::sort` sorts and searches whatever\0A// is contiguous.\0A//\0A// Code that works on any of them asks for the interface:\0A// `int total<C: Sequence<int>>(ref C numbers)`.\0A\0Aimport std::list;\0A\0A// Anything that holds elements and knows how many.\0Apublic interface Container {\0A    int len(ref self);\0A\0A    bool is_empty(ref self) {\0A        return (ref self).len() == 0;\0A    }\0A}\0A\0A// Elements in an order, reached by their place, counted from 0. `xs[i]` calls `at`,\0A// and a `for` loop walks the places from 0 to `len()`.\0Apublic interface Sequence<T>: Container {\0A    // The element at `index`. Stops the program for a place that is not there.\0A    ref T at(ref self, copy int index);\0A}\0A\0A// A sequence whose elements lie side by side in memory. A slice of them is the\0A// fastest way to walk them, and it is what sorting and searching work on.\0Apublic interface Contiguous<T>: Sequence<T> {\0A    // All elements, to read.\0A    T[] as_slice(ref self);\0A\0A    // All elements, to change in their places: to sort them, for example. Nothing\0A    // can be added or taken away through the slice.\0A    T[] as_mut_slice(borrow self);\0A}\0A\0A// A container that takes elements at its end and gives them back.\0Apublic interface Growable<T>: Container {\0A    void push(borrow self, move T value);\0A\0A    // Takes the last element out, or gives `none` if there is none.\0A    T? pop(borrow self);\0A\0A    // Releases every element.\0A    void clear(borrow self);\0A\0A    // Makes room for `additional` more elements, so that adding them needs no new\0A    // memory.\0A    void reserve(borrow self, copy int additional);\0A}\0A\0A// A container that can say whether it holds something: a key, or an element.\0Apublic interface Lookup<K>: Container {\0A    bool contains(ref self, ref K key);\0A}\0A\0A// Values found by their key.\0Apublic interface Associative<K, V>: Lookup<K> {\0A    // The value stored under `key`. Stops the program if there is none: ask\0A    // `contains` first.\0A    ref V at(ref self, ref K key);\0A\0A    // Stores `value` under `key`; a value already stored under an equal key is\0A    // replaced.\0A    void insert(borrow self, move K key, move V value);\0A\0A    // Takes the value stored under `key` out, or gives `none` if there is none.\0A    V? remove(borrow self, ref K key);\0A\0A    void clear(borrow self);\0A}\0A\0A// Hands out values one by one: `for (T value in borrow source)` takes them until\0A// `next` gives `none`. A value that is handed out belongs to whoever took it.\0A//\0A// An iterator is also the start of a chain. A step takes the iterator and gives a new\0A// one: `map`, `filter`, `enumerate`, `zip`, `take`, `skip`, `chain`. An end takes it\0A// and gives a result: `fold`, `any`, `all`, `find`, `count`, `collect`, and the\0A// functions `smallest`, `largest` and `total` below.\0A//\0A//   int sum = (borrow numbers).drain()\0A//       .filter(function bool(ref int n) { return n % 2 == 0; })\0A//       .map(function int(move int n) { return n * n; })\0A//       .fold(0, function int(move int sum, move int n) { return sum + n; });\0A//\0A// Nothing is allocated for a chain, and nothing runs until an end asks for values.\0A// Each step is a type of its own that holds the iterator before it, so a chain is\0A// compiled into one loop. A function that captures a variable can be used in a chain\0A// that ends in the function it is written in.\0Apublic interface Iterator<T> {\0A    T? next(borrow self);\0A\0A    // Every value changed by `step`.\0A    Mapped<Self, T, U> map<U>(move self, copy function<U(move T)> step) {\0A        return Mapped<Self, T, U>::over(move self, copy step);\0A    }\0A\0A    // Only the values of which `keep` says true.\0A    Filtered<Self, T> filter(move self, copy function<bool(ref T)> keep) {\0A        return Filtered<Self, T>::over(move self, copy keep);\0A    }\0A\0A    // Every value with its number, counted from 0: `(0, first)`, `(1, second)`, ...\0A    Enumerated<Self, T> enumerate(move self) {\0A        return Enumerated<Self, T>::over(move self);\0A    }\0A\0A    // The values of this iterator and of `other` in pairs, until one of them ends.\0A    Zipped<Self, J, T, U> zip<U, J: Iterator<U>>(move self, move J other) {\0A        return Zipped<Self, J, T, U>::over(move self, move other);\0A    }\0A\0A    // The first `count` values, and no more.\0A    Taken<Self, T> take(move self, copy int count) {\0A        return Taken<Self, T>::over(move self, copy count);\0A    }\0A\0A    // The values after the first `count`, which are released.\0A    Skipped<Self, T> skip(move self, copy int count) {\0A        return Skipped<Self, T>::over(move self, copy count);\0A    }\0A\0A    // The values of this iterator, and after them those of `after`.\0A    Chained<Self, J, T> chain<J: Iterator<T>>(move self, move J after) {\0A        return Chained<Self, J, T>::over(move self, move after);\0A    }\0A\0A    // One result from all values: `step` is given the result so far, which starts as\0A    // `start`, and the next value, and gives the new result.\0A    A fold<A>(move mut self, move mut A start, copy function<A(move A, move T)> step) {\0A        while true {\0A            switch by (borrow self).next() {\0A                some value => { start = step(move start, move value); }\0A                none => { return start; }\0A            }\0A        }\0A        return start;\0A    }\0A\0A    // Whether `test` says true of any value. Stops at the first one.\0A    bool any(move mut self, copy function<bool(ref T)> test) {\0A        while true {\0A            switch by (borrow self).next() {\0A                some value => {\0A                    if test(ref value) {\0A                        return true;\0A                    }\0A                }\0A                none => { return false; }\0A            }\0A        }\0A        return false;\0A    }\0A\0A    // Whether `test` says true of every value. Stops at the first one of which it\0A    // does not.\0A    bool all(move mut self, copy function<bool(ref T)> test) {\0A        while true {\0A            switch by (borrow self).next() {\0A                some value => {\0A                    if !test(ref value) {\0A                        return false;\0A                    }\0A                }\0A                none => { return true; }\0A            }\0A        }\0A        return true;\0A    }\0A\0A    // The first value of which `test` says true, or `none`.\0A    T? find(move mut self, copy function<bool(ref T)> test) {\0A        while true {\0A            switch by (borrow self).next() {\0A                some value => {\0A                    if test(ref value) {\0A                        return value;\0A                    }\0A                }\0A                none => { return none; }\0A            }\0A        }\0A        return none;\0A    }\0A\0A    // How many values there are. They are released as they come.\0A    int count(move mut self) {\0A        mut int n = 0;\0A        while true {\0A            switch by (borrow self).next() {\0A                some value => { n += 1; }\0A                none => { return n; }\0A            }\0A        }\0A        return n;\0A    }\0A\0A    // All values in a list, in their order.\0A    List<T> collect(move mut self) {\0A        mut List<T> out = new List<T>();\0A        while true {\0A            switch by (borrow self).next() {\0A                some value => { (borrow out).push(move value); }\0A                none => { return out; }\0A            }\0A        }\0A        return out;\0A    }\0A}\0A\0A// The smallest and the largest value an iterator hands out, by `<`, or `none` if it\0A// hands out none. Of equal ones, the first.\0Apublic T? smallest<T: Ordered, I: Iterator<T>>(move mut I source) {\0A    mut T? best = (borrow source).next();\0A    while true {\0A        switch by (borrow source).next() {\0A            some value => {\0A                switch by borrow best {\0A                    some held => {\0A                        if value < held {\0A                            held = move value;\0A                        }\0A                    }\0A                    none => {}\0A                }\0A            }\0A            none => { return best; }\0A        }\0A    }\0A    return best;\0A}\0A\0Apublic T? largest<T: Ordered, I: Iterator<T>>(move mut I source) {\0A    mut T? best = (borrow source).next();\0A    while true {\0A        switch by (borrow source).next() {\0A            some value => {\0A                switch by borrow best {\0A                    some held => {\0A                        if held < value {\0A                            held = move value;\0A                        }\0A                    }\0A                    none => {}\0A                }\0A            }\0A            none => { return best; }\0A        }\0A    }\0A    return best;\0A}\0A\0A// All values added up with `+`, the first one first, or `none` if there are none.\0Apublic T? total<T: Add, I: Iterator<T>>(move mut I source) {\0A    mut T? sum = (borrow source).next();\0A    while true {\0A        switch by (borrow source).next() {\0A            some value => {\0A                switch by borrow sum {\0A                    some held => { held = held + value; }\0A                    none => {}\0A                }\0A            }\0A            none => { return sum; }\0A        }\0A    }\0A    return sum;\0A}\0A\0A// ----- the steps of a chain -----\0A//\0A// Each is what the method of the same meaning gives. A program names these types\0A// only where it keeps a chain in a variable.\0A\0A// What `map` gives.\0Apublic type Mapped<I, T, U> {\0A    private I source;\0A    private function<U(move T)> step;\0A}\0A\0Aextend<I, T, U> Mapped<I, T, U> {\0A    Mapped<I, T, U> over(move I source, copy function<U(move T)> step) {\0A        return Mapped<I, T, U> { source = move source; step = copy step; };\0A    }\0A}\0A\0Aextend<T, U, I: Iterator<T>> Mapped<I, T, U> with Iterator<U> {\0A    U? next(borrow self) {\0A        switch by (borrow self.source).next() {\0A            some value => { return (self.step)(move value); }\0A            none => { return none; }\0A        }\0A    }\0A}\0A\0A// What `filter` gives.\0Apublic type Filtered<I, T> {\0A    private I source;\0A    private function<bool(ref T)> keep;\0A}\0A\0Aextend<I, T> Filtered<I, T> {\0A    Filtered<I, T> over(move I source, copy function<bool(ref T)> keep) {\0A        return Filtered<I, T> { source = move source; keep = copy keep; };\0A    }\0A}\0A\0Aextend<T, I: Iterator<T>> Filtered<I, T> with Iterator<T> {\0A    T? next(borrow self) {\0A        while true {\0A            switch by (borrow self.source).next() {\0A                some value => {\0A                    if (self.keep)(ref value) {\0A                        return value;\0A                    }\0A                }\0A                none => { return none; }\0A            }\0A        }\0A        return none;\0A    }\0A}\0A\0A// What `enumerate` gives.\0Apublic type Enumerated<I, T> {\0A    private I source;\0A    private int number;\0A}\0A\0Aextend<I, T> Enumerated<I, T> {\0A    Enumerated<I, T> over(move I source) {\0A        return Enumerated<I, T> { source = move source; number = 0; };\0A    }\0A}\0A\0Aextend<T, I: Iterator<T>> Enumerated<I, T> with Iterator<(int, T)> {\0A    (int, T)? next(borrow self) {\0A        switch by (borrow self.source).next() {\0A            some value => {\0A                self.number += 1;\0A                return (self.number - 1, move value);\0A            }\0A            none => { return none; }\0A        }\0A    }\0A}\0A\0A// What `zip` gives.\0Apublic type Zipped<I, J, T, U> {\0A    private I first;\0A    private J second;\0A}\0A\0Aextend<I, J, T, U> Zipped<I, J, T, U> {\0A    Zipped<I, J, T, U> over(move I first, move J second) {\0A        return Zipped<I, J, T, U> { first = move first; second = move second; };\0A    }\0A}\0A\0Aextend<T, U, I: Iterator<T>, J: Iterator<U>> Zipped<I, J, T, U> with Iterator<(T, U)> {\0A    (T, U)? next(borrow self) {\0A        switch by (borrow self.first).next() {\0A            some left => {\0A                switch by (borrow self.second).next() {\0A                    some right => { return (move left, move right); }\0A                    none => { return none; }\0A                }\0A            }\0A            none => { return none; }\0A        }\0A    }\0A}\0A\0A// What `take` gives.\0Apublic type Taken<I, T> {\0A    private I source;\0A    private int left;\0A}\0A\0Aextend<I, T> Taken<I, T> {\0A    Taken<I, T> over(move I source, copy int count) {\0A        return Taken<I, T> { source = move source; left = copy count; };\0A    }\0A}\0A\0Aextend<T, I: Iterator<T>> Taken<I, T> with Iterator<T> {\0A    T? next(borrow self) {\0A        if self.left <= 0 {\0A            return none;\0A        }\0A        self.left -= 1;\0A        return (borrow self.source).next();\0A    }\0A}\0A\0A// What `skip` gives.\0Apublic type Skipped<I, T> {\0A    private I source;\0A    private int left;\0A}\0A\0Aextend<I, T> Skipped<I, T> {\0A    Skipped<I, T> over(move I source, copy int count) {\0A        return Skipped<I, T> { source = move source; left = copy count; };\0A    }\0A}\0A\0Aextend<T, I: Iterator<T>> Skipped<I, T> with Iterator<T> {\0A    T? next(borrow self) {\0A        while self.left > 0 {\0A            self.left -= 1;\0A            switch by (borrow self.source).next() {\0A                some value => {}\0A                none => { return none; }\0A            }\0A        }\0A        return (borrow self.source).next();\0A    }\0A}\0A\0A// What `chain` gives.\0Apublic type Chained<I, J, T> {\0A    private I first;\0A    private J second;\0A    private bool first_done;\0A}\0A\0Aextend<I, J, T> Chained<I, J, T> {\0A    Chained<I, J, T> over(move I first, move J second) {\0A        return Chained<I, J, T> { first = move first; second = move second; first_done = false; };\0A    }\0A}\0A\0Aextend<T, I: Iterator<T>, J: Iterator<T>> Chained<I, J, T> with Iterator<T> {\0A    T? next(borrow self) {\0A        if !self.first_done {\0A            switch by (borrow self.first).next() {\0A                some value => { return value; }\0A                none => { self.first_done = true; }\0A            }\0A        }\0A        return (borrow self.second).next();\0A    }\0A}\0A\0A// ----- walking what stays where it is -----\0A\0A// A look at a value that stays where it is: what an iterator hands out when the\0A// container keeps its elements. `view.value` is the value, to read.\0Apublic type View<T> {\0A    public ref T value;\0A}\0A\0A// Looks at the elements of a slice one by one: what `each` gives, and `each()` of a\0A// `List`.\0Apublic type SliceEach<T> {\0A    private T[] items;\0A    private int place;\0A}\0A\0A// An iterator over the elements of a slice, which stay where they are. It hands out\0A// a `View` of each: `each(ref numbers[2..5])`, or `each((ref list).as_slice())`.\0Apublic SliceEach<T> each<T>(copy T[] items) {\0A    return SliceEach<T>::over(copy items);\0A}\0A\0Aextend<T> SliceEach<T> {\0A    SliceEach<T> over(copy T[] items) {\0A        return SliceEach<T> { items = copy items; place = 0; };\0A    }\0A}\0A\0Aextend<T> SliceEach<T> with Iterator<View<T>> {\0A    View<T>? next(borrow self) {\0A        if self.place >= (ref self.items).len() {\0A            return none;\0A        }\0A        self.place += 1;\0A        return new View<T>(ref self.items[self.place - 1]);\0A    }\0A}\0A\0A// Looks at the elements of a sequence one by one, by their places: what `each()` of\0A// a `Deque` and of a `Set` gives.\0Apublic type SequenceEach<C, T> {\0A    private ref C source;\0A    private int place;\0A}\0A\0Aextend<T, C: Sequence<T>> SequenceEach<C, T> {\0A    // An iterator over the elements of any sequence, which stay where they are:\0A    // `SequenceEach<Ring, int>::over(ref ring)`.\0A    public SequenceEach<C, T> over(ref C source) {\0A        return SequenceEach<C, T> { source = ref source; place = 0; };\0A    }\0A}\0A\0Aextend<T, C: Sequence<T>> SequenceEach<C, T> with Iterator<View<T>> {\0A    View<T>? next(borrow self) {\0A        if self.place >= (ref self.source).len() {\0A            return none;\0A        }\0A        self.place += 1;\0A        return new View<T>(ref self.source[self.place - 1]);\0A    }\0A}\0A\0A// The values that the views of `source` look at, copied: for values that can be\0A// copied, like numbers. `copied((ref numbers).each())` hands out the numbers\0A// themselves.\0Apublic Copied<I, T> copied<T, I: Iterator<View<T>>>(move I source) {\0A    return Copied<I, T>::over(move source);\0A}\0A\0A// What `copied` gives.\0Apublic type Copied<I, T> {\0A    private I source;\0A}\0A\0Aextend<I, T> Copied<I, T> {\0A    Copied<I, T> over(move I source) {\0A        return Copied<I, T> { source = move source; };\0A    }\0A}\0A\0Aextend<T, I: Iterator<View<T>>> Copied<I, T> with Iterator<T> {\0A    T? next(borrow self) {\0A        switch by (borrow self.source).next() {\0A            some view => { return copy view.value; }\0A            none => { return none; }\0A        }\0A    }\0A}\0A\00"
 @.str.0eaf831f6d089523 = private unnamed_addr constant [6 x i8] c"std::\00"
 @.str.0ed0cd23c08f755b = private unnamed_addr constant [3 x i8] c" ]\00"
+@.str.0ed4efc0630fc1ba = private unnamed_addr constant [12 x i8] c"builtin.hkl\00"
 @.str.0edda6a07a524534 = private unnamed_addr constant [80 x i8] c"every parameter needs a passing mode: `copy`, `deep`, `ref`, `borrow` or `move`\00"
 @.str.0ee9fa99540ffec9 = private unnamed_addr constant [92 x i8] c"       --no-info leaves out the infos: what the compiler did where the program left it open\00"
 @.str.0f25bf9175b3a1c9 = private unnamed_addr constant [15 x i8] c"`as` turns a `\00"
@@ -461049,6 +461050,283 @@ end_13:
   ret void
 }
 
+define internal %hkl_std.string.String @hkl_f_hklc.load.absolute_path(ptr %arg_1) {
+entry:
+  %slot_2 = alloca ptr
+  %slot_5 = alloca %hkl_std.string.String
+  %live_6 = alloca i1
+  store i1 false, ptr %live_6
+  %slot_8 = alloca %hkl_std.string.String
+  %live_9 = alloca i1
+  store i1 false, ptr %live_9
+  %slot_11 = alloca { ptr, i64 }
+  %slot_13 = alloca i1
+  %slot_19 = alloca { ptr, i64 }
+  %slot_21 = alloca %hkl_std.string.String
+  %live_22 = alloca i1
+  store i1 false, ptr %live_22
+  %slot_38 = alloca { i1, %hkl_std.string.String, %hkl_Error }
+  %live_39 = alloca i1
+  store i1 false, ptr %live_39
+  %slot_47 = alloca %hkl_std.string.String
+  %live_48 = alloca i1
+  store i1 false, ptr %live_48
+  %slot_51 = alloca { ptr, i64 }
+  %slot_53 = alloca %hkl_std.string.String
+  %live_54 = alloca i1
+  store i1 false, ptr %live_54
+  %slot_56 = alloca { ptr, i64 }
+  %slot_58 = alloca { ptr, i64 }
+  %slot_60 = alloca %hkl_std.string.String
+  %live_61 = alloca i1
+  store i1 false, ptr %live_61
+  %slot_63 = alloca { ptr, i64 }
+  %slot_65 = alloca %hkl_std.string.String
+  %live_66 = alloca i1
+  store i1 false, ptr %live_66
+  %slot_112 = alloca { ptr, i64 }
+  %slot_114 = alloca %hkl_std.string.String
+  %live_115 = alloca i1
+  store i1 false, ptr %live_115
+  store ptr %arg_1, ptr %slot_2
+  %t_3 = load ptr, ptr %slot_2
+  %t_4 = call %hkl_std.string.String @hkl_f_hklc.load.slashes(ptr %t_3)
+  store %hkl_std.string.String %t_4, ptr %slot_5
+  store i1 true, ptr %live_6
+  store i1 false, ptr %live_6
+  %t_7 = load %hkl_std.string.String, ptr %slot_5
+  store %hkl_std.string.String %t_7, ptr %slot_8
+  store i1 true, ptr %live_9
+  %t_10 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_8)
+  store { ptr, i64 } %t_10, ptr %slot_11
+  %t_12 = call i1 @hkl_f_hklc.load.is_absolute(ptr %slot_11)
+  store i1 %t_12, ptr %slot_13
+  %t_14 = load i1, ptr %slot_13
+  br i1 %t_14, label %then_15, label %end_17
+then_15:
+  %t_18 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_8)
+  store { ptr, i64 } %t_18, ptr %slot_19
+  %t_20 = call %hkl_std.string.String @hkl_f_hklc.load.plain_path(ptr %slot_19)
+  store %hkl_std.string.String %t_20, ptr %slot_21
+  store i1 true, ptr %live_22
+  store i1 false, ptr %live_22
+  %t_23 = load %hkl_std.string.String, ptr %slot_21
+  %t_24 = load i1, ptr %live_22
+  br i1 %t_24, label %then_25, label %end_26
+then_25:
+  call void @hkl_drop_std.string.String(ptr %slot_21)
+  store i1 false, ptr %live_22
+  br label %end_26
+end_26:
+  %t_27 = load i1, ptr %live_9
+  br i1 %t_27, label %then_28, label %end_29
+then_28:
+  call void @hkl_drop_std.string.String(ptr %slot_8)
+  store i1 false, ptr %live_9
+  br label %end_29
+end_29:
+  %t_30 = load i1, ptr %live_6
+  br i1 %t_30, label %then_31, label %end_32
+then_31:
+  call void @hkl_drop_std.string.String(ptr %slot_5)
+  store i1 false, ptr %live_6
+  br label %end_32
+end_32:
+  ret %hkl_std.string.String %t_23
+dead_34:
+  %t_33 = load i1, ptr %live_22
+  br i1 %t_33, label %then_35, label %end_36
+then_35:
+  call void @hkl_drop_std.string.String(ptr %slot_21)
+  store i1 false, ptr %live_22
+  br label %end_36
+end_36:
+  br label %end_17
+end_17:
+  %t_37 = call { i1, %hkl_std.string.String, %hkl_Error } @hkl_f_std.fs.current_dir()
+  store { i1, %hkl_std.string.String, %hkl_Error } %t_37, ptr %slot_38
+  store i1 true, ptr %live_39
+  store i1 false, ptr %live_39
+  %t_42 = getelementptr { i1, %hkl_std.string.String, %hkl_Error }, ptr %slot_38, i32 0, i32 0
+  %t_43 = load i1, ptr %t_42
+  br i1 %t_43, label %match_44, label %arm_41
+match_44:
+  %t_45 = getelementptr { i1, %hkl_std.string.String, %hkl_Error }, ptr %slot_38, i32 0, i32 1
+  %t_46 = load %hkl_std.string.String, ptr %t_45
+  store %hkl_std.string.String %t_46, ptr %slot_47
+  store i1 true, ptr %live_48
+  %t_49 = getelementptr { i1, %hkl_std.string.String, %hkl_Error }, ptr %slot_38, i32 0, i32 1
+  %t_50 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_47)
+  store { ptr, i64 } %t_50, ptr %slot_51
+  %t_52 = call %hkl_std.string.String @hkl_f_hklc.load.slashes(ptr %slot_51)
+  store %hkl_std.string.String %t_52, ptr %slot_53
+  store i1 true, ptr %live_54
+  %t_55 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_53)
+  store { ptr, i64 } %t_55, ptr %slot_56
+  %t_57 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_8)
+  store { ptr, i64 } %t_57, ptr %slot_58
+  %t_59 = call %hkl_std.string.String @hkl_f_hklc.load.join_path(ptr %slot_56, ptr %slot_58)
+  store %hkl_std.string.String %t_59, ptr %slot_60
+  store i1 true, ptr %live_61
+  %t_62 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_60)
+  store { ptr, i64 } %t_62, ptr %slot_63
+  %t_64 = call %hkl_std.string.String @hkl_f_hklc.load.plain_path(ptr %slot_63)
+  store %hkl_std.string.String %t_64, ptr %slot_65
+  store i1 true, ptr %live_66
+  store i1 false, ptr %live_66
+  %t_67 = load %hkl_std.string.String, ptr %slot_65
+  %t_68 = load i1, ptr %live_66
+  br i1 %t_68, label %then_69, label %end_70
+then_69:
+  call void @hkl_drop_std.string.String(ptr %slot_65)
+  store i1 false, ptr %live_66
+  br label %end_70
+end_70:
+  %t_71 = load i1, ptr %live_61
+  br i1 %t_71, label %then_72, label %end_73
+then_72:
+  call void @hkl_drop_std.string.String(ptr %slot_60)
+  store i1 false, ptr %live_61
+  br label %end_73
+end_73:
+  %t_74 = load i1, ptr %live_54
+  br i1 %t_74, label %then_75, label %end_76
+then_75:
+  call void @hkl_drop_std.string.String(ptr %slot_53)
+  store i1 false, ptr %live_54
+  br label %end_76
+end_76:
+  %t_77 = load i1, ptr %live_48
+  br i1 %t_77, label %then_78, label %end_79
+then_78:
+  call void @hkl_drop_std.string.String(ptr %slot_47)
+  store i1 false, ptr %live_48
+  br label %end_79
+end_79:
+  %t_80 = load i1, ptr %live_39
+  br i1 %t_80, label %then_81, label %end_82
+then_81:
+  call void @hkl_drop_res_std.string.String_Error(ptr %slot_38)
+  store i1 false, ptr %live_39
+  br label %end_82
+end_82:
+  %t_83 = load i1, ptr %live_9
+  br i1 %t_83, label %then_84, label %end_85
+then_84:
+  call void @hkl_drop_std.string.String(ptr %slot_8)
+  store i1 false, ptr %live_9
+  br label %end_85
+end_85:
+  %t_86 = load i1, ptr %live_6
+  br i1 %t_86, label %then_87, label %end_88
+then_87:
+  call void @hkl_drop_std.string.String(ptr %slot_5)
+  store i1 false, ptr %live_6
+  br label %end_88
+end_88:
+  ret %hkl_std.string.String %t_67
+dead_90:
+  %t_89 = load i1, ptr %live_66
+  br i1 %t_89, label %then_91, label %end_92
+then_91:
+  call void @hkl_drop_std.string.String(ptr %slot_65)
+  store i1 false, ptr %live_66
+  br label %end_92
+end_92:
+  %t_93 = load i1, ptr %live_61
+  br i1 %t_93, label %then_94, label %end_95
+then_94:
+  call void @hkl_drop_std.string.String(ptr %slot_60)
+  store i1 false, ptr %live_61
+  br label %end_95
+end_95:
+  %t_96 = load i1, ptr %live_54
+  br i1 %t_96, label %then_97, label %end_98
+then_97:
+  call void @hkl_drop_std.string.String(ptr %slot_53)
+  store i1 false, ptr %live_54
+  br label %end_98
+end_98:
+  %t_99 = load i1, ptr %live_48
+  br i1 %t_99, label %then_100, label %end_101
+then_100:
+  call void @hkl_drop_std.string.String(ptr %slot_47)
+  store i1 false, ptr %live_48
+  br label %end_101
+end_101:
+  br label %end_40
+arm_41:
+  %t_103 = getelementptr { i1, %hkl_std.string.String, %hkl_Error }, ptr %slot_38, i32 0, i32 0
+  %t_104 = load i1, ptr %t_103
+  %t_105 = xor i1 %t_104, true
+  br i1 %t_105, label %match_106, label %arm_102
+match_106:
+  %t_107 = getelementptr { i1, %hkl_std.string.String, %hkl_Error }, ptr %slot_38, i32 0, i32 2
+  br label %end_40
+arm_102:
+  br label %end_40
+end_40:
+  %t_108 = load i1, ptr %live_39
+  br i1 %t_108, label %then_109, label %end_110
+then_109:
+  call void @hkl_drop_res_std.string.String_Error(ptr %slot_38)
+  store i1 false, ptr %live_39
+  br label %end_110
+end_110:
+  %t_111 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_8)
+  store { ptr, i64 } %t_111, ptr %slot_112
+  %t_113 = call %hkl_std.string.String @hkl_f_hklc.load.plain_path(ptr %slot_112)
+  store %hkl_std.string.String %t_113, ptr %slot_114
+  store i1 true, ptr %live_115
+  store i1 false, ptr %live_115
+  %t_116 = load %hkl_std.string.String, ptr %slot_114
+  %t_117 = load i1, ptr %live_115
+  br i1 %t_117, label %then_118, label %end_119
+then_118:
+  call void @hkl_drop_std.string.String(ptr %slot_114)
+  store i1 false, ptr %live_115
+  br label %end_119
+end_119:
+  %t_120 = load i1, ptr %live_9
+  br i1 %t_120, label %then_121, label %end_122
+then_121:
+  call void @hkl_drop_std.string.String(ptr %slot_8)
+  store i1 false, ptr %live_9
+  br label %end_122
+end_122:
+  %t_123 = load i1, ptr %live_6
+  br i1 %t_123, label %then_124, label %end_125
+then_124:
+  call void @hkl_drop_std.string.String(ptr %slot_5)
+  store i1 false, ptr %live_6
+  br label %end_125
+end_125:
+  ret %hkl_std.string.String %t_116
+dead_127:
+  %t_126 = load i1, ptr %live_115
+  br i1 %t_126, label %then_128, label %end_129
+then_128:
+  call void @hkl_drop_std.string.String(ptr %slot_114)
+  store i1 false, ptr %live_115
+  br label %end_129
+end_129:
+  %t_130 = load i1, ptr %live_9
+  br i1 %t_130, label %then_131, label %end_132
+then_131:
+  call void @hkl_drop_std.string.String(ptr %slot_8)
+  store i1 false, ptr %live_9
+  br label %end_132
+end_132:
+  %t_133 = load i1, ptr %live_6
+  br i1 %t_133, label %then_134, label %end_135
+then_134:
+  call void @hkl_drop_std.string.String(ptr %slot_5)
+  store i1 false, ptr %live_6
+  br label %end_135
+end_135:
+  ret %hkl_std.string.String zeroinitializer
+}
+
 define internal { i1, %hkl_std.list.List__std.string.String } @hkl_f_hklc.load.copy_listed(ptr %arg_1) {
 entry:
   %slot_2 = alloca ptr
@@ -462144,7 +462422,7 @@ end_431:
   ret %hkl_std.string.String zeroinitializer
 }
 
-define internal %hkl_std.string.String @hkl_f_hklc.load.find_module(ptr %arg_1, i64 %arg_3, ptr %arg_5, ptr %arg_7, ptr %arg_9, ptr %arg_11, ptr %arg_13) {
+define internal %hkl_std.string.String @hkl_f_hklc.load.find_module(ptr %arg_1, i64 %arg_3, ptr %arg_5, ptr %arg_7, ptr %arg_9, ptr %arg_11, ptr %arg_13, ptr %arg_15) {
 entry:
   %slot_2 = alloca ptr
   %slot_4 = alloca i64
@@ -462153,219 +462431,220 @@ entry:
   %slot_10 = alloca ptr
   %slot_12 = alloca ptr
   %slot_14 = alloca ptr
-  %slot_15 = alloca { ptr, i64 }
-  %slot_17 = alloca %hkl_std.string.String
-  %live_18 = alloca i1
-  store i1 false, ptr %live_18
-  %slot_20 = alloca %hkl_std.string.String
-  %live_21 = alloca i1
-  store i1 false, ptr %live_21
-  %slot_24 = alloca i64
+  %slot_16 = alloca ptr
+  %slot_17 = alloca { ptr, i64 }
+  %slot_19 = alloca %hkl_std.string.String
+  %live_20 = alloca i1
+  store i1 false, ptr %live_20
+  %slot_22 = alloca %hkl_std.string.String
+  %live_23 = alloca i1
+  store i1 false, ptr %live_23
   %slot_26 = alloca i64
-  %slot_38 = alloca { ptr, i64 }
-  %slot_43 = alloca { ptr, i64 }
-  %slot_48 = alloca { ptr, i64 }
-  %slot_50 = alloca i1
-  %slot_55 = alloca { ptr, i64 }
-  %slot_57 = alloca %hkl_std.string.String
-  %live_58 = alloca i1
-  store i1 false, ptr %live_58
-  %slot_60 = alloca %hkl_std.string.String
-  %live_61 = alloca i1
-  store i1 false, ptr %live_61
-  %slot_64 = alloca i64
+  %slot_28 = alloca i64
+  %slot_40 = alloca { ptr, i64 }
+  %slot_45 = alloca { ptr, i64 }
+  %slot_50 = alloca { ptr, i64 }
+  %slot_52 = alloca i1
+  %slot_57 = alloca { ptr, i64 }
+  %slot_59 = alloca %hkl_std.string.String
+  %live_60 = alloca i1
+  store i1 false, ptr %live_60
+  %slot_62 = alloca %hkl_std.string.String
+  %live_63 = alloca i1
+  store i1 false, ptr %live_63
   %slot_66 = alloca i64
-  %slot_78 = alloca { ptr, i64 }
-  %slot_83 = alloca { ptr, i64 }
-  %slot_86 = alloca i64
-  %slot_94 = alloca i64
-  %slot_97 = alloca i1
-  %slot_102 = alloca { ptr, i64 }
-  %slot_104 = alloca i1
-  %slot_111 = alloca %hkl_std.string.String
-  %slot_112 = alloca { ptr, i64 }
-  %slot_114 = alloca %hkl_std.string.String
-  %live_115 = alloca i1
-  store i1 false, ptr %live_115
-  %slot_117 = alloca %hkl_std.string.String
-  %live_118 = alloca i1
-  store i1 false, ptr %live_118
-  %slot_119 = alloca { ptr, i64 }
-  %live_127 = alloca i1
-  store i1 false, ptr %live_127
-  %slot_129 = alloca { ptr, i64 }
-  %slot_136 = alloca { ptr, i64 }
+  %slot_68 = alloca i64
+  %slot_80 = alloca { ptr, i64 }
+  %slot_85 = alloca { ptr, i64 }
+  %slot_88 = alloca i64
+  %slot_96 = alloca i64
+  %slot_99 = alloca i1
+  %slot_104 = alloca { ptr, i64 }
+  %slot_106 = alloca i1
+  %slot_113 = alloca %hkl_std.string.String
+  %slot_114 = alloca { ptr, i64 }
+  %slot_116 = alloca %hkl_std.string.String
+  %live_117 = alloca i1
+  store i1 false, ptr %live_117
+  %slot_119 = alloca %hkl_std.string.String
+  %live_120 = alloca i1
+  store i1 false, ptr %live_120
+  %slot_121 = alloca { ptr, i64 }
+  %live_129 = alloca i1
+  store i1 false, ptr %live_129
+  %slot_131 = alloca { ptr, i64 }
   %slot_138 = alloca { ptr, i64 }
-  %slot_140 = alloca %hkl_hklc.load.Pending
-  %live_141 = alloca i1
-  store i1 false, ptr %live_141
-  %slot_146 = alloca { ptr, i64 }
-  %slot_148 = alloca %hkl_std.string.String
-  %live_149 = alloca i1
-  store i1 false, ptr %live_149
-  %slot_172 = alloca { ptr, i64 }
-  %slot_174 = alloca %hkl_std.string.String
-  %live_175 = alloca i1
-  store i1 false, ptr %live_175
+  %slot_140 = alloca { ptr, i64 }
+  %slot_143 = alloca %hkl_hklc.load.Pending
+  %live_144 = alloca i1
+  store i1 false, ptr %live_144
+  %slot_149 = alloca { ptr, i64 }
+  %slot_151 = alloca %hkl_std.string.String
+  %live_152 = alloca i1
+  store i1 false, ptr %live_152
+  %slot_175 = alloca { ptr, i64 }
   %slot_177 = alloca %hkl_std.string.String
   %live_178 = alloca i1
   store i1 false, ptr %live_178
-  %slot_179 = alloca i64
-  %slot_191 = alloca { ptr, i64 }
+  %slot_180 = alloca %hkl_std.string.String
+  %live_181 = alloca i1
+  store i1 false, ptr %live_181
+  %slot_182 = alloca i64
   %slot_194 = alloca { ptr, i64 }
-  %slot_196 = alloca { ptr, i64 }
-  %slot_197 = alloca %hkl_std.string.String
-  %slot_198 = alloca { ptr, i64 }
+  %slot_197 = alloca { ptr, i64 }
+  %slot_199 = alloca { ptr, i64 }
   %slot_200 = alloca %hkl_std.string.String
-  %live_201 = alloca i1
-  store i1 false, ptr %live_201
+  %slot_201 = alloca { ptr, i64 }
   %slot_203 = alloca %hkl_std.string.String
   %live_204 = alloca i1
   store i1 false, ptr %live_204
-  %slot_205 = alloca { ptr, i64 }
-  %slot_206 = alloca { ptr, i64 }
-  %live_214 = alloca i1
-  store i1 false, ptr %live_214
-  %slot_216 = alloca { ptr, i64 }
-  %slot_222 = alloca %hkl_std.string.String
-  %slot_223 = alloca { ptr, i64 }
+  %slot_206 = alloca %hkl_std.string.String
+  %live_207 = alloca i1
+  store i1 false, ptr %live_207
+  %slot_208 = alloca { ptr, i64 }
+  %slot_209 = alloca { ptr, i64 }
+  %live_217 = alloca i1
+  store i1 false, ptr %live_217
+  %slot_219 = alloca { ptr, i64 }
   %slot_225 = alloca %hkl_std.string.String
-  %live_226 = alloca i1
-  store i1 false, ptr %live_226
+  %slot_226 = alloca { ptr, i64 }
   %slot_228 = alloca %hkl_std.string.String
   %live_229 = alloca i1
   store i1 false, ptr %live_229
-  %slot_230 = alloca { ptr, i64 }
-  %slot_231 = alloca { ptr, i64 }
-  %live_239 = alloca i1
-  store i1 false, ptr %live_239
-  %slot_283 = alloca %hkl_std.string.String
-  %slot_284 = alloca { ptr, i64 }
+  %slot_231 = alloca %hkl_std.string.String
+  %live_232 = alloca i1
+  store i1 false, ptr %live_232
+  %slot_233 = alloca { ptr, i64 }
+  %slot_234 = alloca { ptr, i64 }
+  %live_242 = alloca i1
+  store i1 false, ptr %live_242
   %slot_286 = alloca %hkl_std.string.String
-  %live_287 = alloca i1
-  store i1 false, ptr %live_287
+  %slot_287 = alloca { ptr, i64 }
   %slot_289 = alloca %hkl_std.string.String
   %live_290 = alloca i1
   store i1 false, ptr %live_290
-  %slot_291 = alloca { ptr, i64 }
-  %slot_292 = alloca { ptr, i64 }
-  %live_300 = alloca i1
-  store i1 false, ptr %live_300
-  %slot_316 = alloca i64
-  %slot_317 = alloca i64
-  %slot_318 = alloca { ptr, i64 }
-  %slot_320 = alloca %hkl_std.string.String
-  %live_321 = alloca i1
-  store i1 false, ptr %live_321
+  %slot_292 = alloca %hkl_std.string.String
+  %live_293 = alloca i1
+  store i1 false, ptr %live_293
+  %slot_294 = alloca { ptr, i64 }
+  %slot_295 = alloca { ptr, i64 }
+  %live_303 = alloca i1
+  store i1 false, ptr %live_303
+  %slot_319 = alloca i64
+  %slot_320 = alloca i64
+  %slot_321 = alloca { ptr, i64 }
   %slot_323 = alloca %hkl_std.string.String
   %live_324 = alloca i1
   store i1 false, ptr %live_324
-  %slot_325 = alloca i1
-  %slot_331 = alloca i64
-  %slot_333 = alloca i64
-  %slot_350 = alloca %hkl_std.string.String
-  %slot_352 = alloca %hkl_std.string.String
-  %slot_365 = alloca { ptr, i64 }
-  %slot_367 = alloca %hkl_std.string.String
-  %live_368 = alloca i1
-  store i1 false, ptr %live_368
+  %slot_326 = alloca %hkl_std.string.String
+  %live_327 = alloca i1
+  store i1 false, ptr %live_327
+  %slot_328 = alloca i1
+  %slot_334 = alloca i64
+  %slot_336 = alloca i64
+  %slot_353 = alloca %hkl_std.string.String
+  %slot_355 = alloca %hkl_std.string.String
+  %slot_368 = alloca { ptr, i64 }
   %slot_370 = alloca %hkl_std.string.String
   %live_371 = alloca i1
   store i1 false, ptr %live_371
-  %slot_391 = alloca i64
-  %slot_393 = alloca i64
-  %slot_402 = alloca i1
-  %slot_410 = alloca %hkl_std.string.String
-  %slot_412 = alloca %hkl_std.string.String
-  %slot_430 = alloca %hkl_hklc.load.Package
-  %live_431 = alloca i1
-  store i1 false, ptr %live_431
-  %slot_438 = alloca i64
-  %slot_446 = alloca { ptr, i64 }
-  %slot_448 = alloca %hkl_std.string.String
-  %live_449 = alloca i1
-  store i1 false, ptr %live_449
+  %slot_373 = alloca %hkl_std.string.String
+  %live_374 = alloca i1
+  store i1 false, ptr %live_374
+  %slot_394 = alloca i64
+  %slot_396 = alloca i64
+  %slot_405 = alloca i1
+  %slot_413 = alloca %hkl_std.string.String
+  %slot_415 = alloca %hkl_std.string.String
+  %slot_433 = alloca %hkl_hklc.load.Package
+  %live_434 = alloca i1
+  store i1 false, ptr %live_434
+  %slot_441 = alloca i64
+  %slot_449 = alloca { ptr, i64 }
   %slot_451 = alloca %hkl_std.string.String
   %live_452 = alloca i1
   store i1 false, ptr %live_452
-  %slot_456 = alloca i64
-  %slot_463 = alloca { ptr, i64 }
-  %slot_464 = alloca { ptr, i64 }
-  %slot_466 = alloca %hkl_std.string.String
-  %live_467 = alloca i1
-  store i1 false, ptr %live_467
+  %slot_454 = alloca %hkl_std.string.String
+  %live_455 = alloca i1
+  store i1 false, ptr %live_455
+  %slot_459 = alloca i64
+  %slot_466 = alloca { ptr, i64 }
+  %slot_467 = alloca { ptr, i64 }
   %slot_469 = alloca %hkl_std.string.String
   %live_470 = alloca i1
   store i1 false, ptr %live_470
-  %slot_484 = alloca i64
-  %slot_486 = alloca i64
-  %slot_494 = alloca { ptr, i64 }
-  %slot_499 = alloca { ptr, i64 }
-  %slot_501 = alloca %hkl_std.string.String
-  %live_502 = alloca i1
-  store i1 false, ptr %live_502
+  %slot_472 = alloca %hkl_std.string.String
+  %live_473 = alloca i1
+  store i1 false, ptr %live_473
+  %slot_487 = alloca i64
+  %slot_489 = alloca i64
+  %slot_497 = alloca { ptr, i64 }
+  %slot_502 = alloca { ptr, i64 }
   %slot_504 = alloca %hkl_std.string.String
   %live_505 = alloca i1
   store i1 false, ptr %live_505
-  %slot_518 = alloca { ptr, i64 }
-  %slot_520 = alloca { ptr, i64 }
-  %slot_522 = alloca %hkl_std.string.String
-  %live_523 = alloca i1
-  store i1 false, ptr %live_523
+  %slot_507 = alloca %hkl_std.string.String
+  %live_508 = alloca i1
+  store i1 false, ptr %live_508
+  %slot_521 = alloca { ptr, i64 }
+  %slot_523 = alloca { ptr, i64 }
   %slot_525 = alloca %hkl_std.string.String
   %live_526 = alloca i1
   store i1 false, ptr %live_526
-  %slot_528 = alloca { ptr, i64 }
-  %slot_530 = alloca %hkl_std.string.String
-  %live_531 = alloca i1
-  store i1 false, ptr %live_531
+  %slot_528 = alloca %hkl_std.string.String
+  %live_529 = alloca i1
+  store i1 false, ptr %live_529
+  %slot_531 = alloca { ptr, i64 }
   %slot_533 = alloca %hkl_std.string.String
   %live_534 = alloca i1
   store i1 false, ptr %live_534
-  %slot_537 = alloca i64
-  %slot_540 = alloca i1
-  %slot_544 = alloca { ptr, i64 }
-  %slot_546 = alloca { ptr, i64 }
-  %slot_548 = alloca i1
-  %slot_555 = alloca { ptr, i64 }
-  %slot_557 = alloca { ptr, i64 }
-  %slot_559 = alloca i64
+  %slot_536 = alloca %hkl_std.string.String
+  %live_537 = alloca i1
+  store i1 false, ptr %live_537
+  %slot_540 = alloca i64
+  %slot_543 = alloca i1
+  %slot_547 = alloca { ptr, i64 }
+  %slot_549 = alloca { ptr, i64 }
+  %slot_551 = alloca i1
+  %slot_558 = alloca { ptr, i64 }
+  %slot_560 = alloca { ptr, i64 }
   %slot_562 = alloca i64
-  %slot_572 = alloca { ptr, i64 }
-  %slot_574 = alloca %hkl_std.string.String
-  %live_575 = alloca i1
-  store i1 false, ptr %live_575
+  %slot_565 = alloca i64
+  %slot_575 = alloca { ptr, i64 }
   %slot_577 = alloca %hkl_std.string.String
   %live_578 = alloca i1
   store i1 false, ptr %live_578
-  %slot_590 = alloca { ptr, i64 }
-  %slot_592 = alloca i1
-  %slot_598 = alloca %hkl_std.string.String
-  %slot_599 = alloca { ptr, i64 }
+  %slot_580 = alloca %hkl_std.string.String
+  %live_581 = alloca i1
+  store i1 false, ptr %live_581
+  %slot_593 = alloca { ptr, i64 }
+  %slot_595 = alloca i1
   %slot_601 = alloca %hkl_std.string.String
-  %live_602 = alloca i1
-  store i1 false, ptr %live_602
+  %slot_602 = alloca { ptr, i64 }
   %slot_604 = alloca %hkl_std.string.String
   %live_605 = alloca i1
   store i1 false, ptr %live_605
-  %slot_606 = alloca { ptr, i64 }
-  %slot_607 = alloca { ptr, i64 }
-  %slot_608 = alloca { ptr, i64 }
-  %live_616 = alloca i1
-  store i1 false, ptr %live_616
-  %slot_657 = alloca { ptr, i64 }
-  %slot_659 = alloca %hkl_std.string.String
-  %live_660 = alloca i1
-  store i1 false, ptr %live_660
-  %slot_662 = alloca { ptr, i64 }
-  %slot_669 = alloca { ptr, i64 }
-  %slot_671 = alloca %hkl_std.string.String
-  %live_672 = alloca i1
-  store i1 false, ptr %live_672
-  %slot_685 = alloca { ptr, i64 }
-  %slot_687 = alloca %hkl_std.string.String
-  %live_688 = alloca i1
-  store i1 false, ptr %live_688
+  %slot_607 = alloca %hkl_std.string.String
+  %live_608 = alloca i1
+  store i1 false, ptr %live_608
+  %slot_609 = alloca { ptr, i64 }
+  %slot_610 = alloca { ptr, i64 }
+  %slot_611 = alloca { ptr, i64 }
+  %live_619 = alloca i1
+  store i1 false, ptr %live_619
+  %slot_660 = alloca { ptr, i64 }
+  %slot_662 = alloca %hkl_std.string.String
+  %live_663 = alloca i1
+  store i1 false, ptr %live_663
+  %slot_665 = alloca { ptr, i64 }
+  %slot_672 = alloca { ptr, i64 }
+  %slot_674 = alloca %hkl_std.string.String
+  %live_675 = alloca i1
+  store i1 false, ptr %live_675
+  %slot_688 = alloca { ptr, i64 }
+  %slot_690 = alloca %hkl_std.string.String
+  %live_691 = alloca i1
+  store i1 false, ptr %live_691
   store ptr %arg_1, ptr %slot_2
   store i64 %arg_3, ptr %slot_4
   store ptr %arg_5, ptr %slot_6
@@ -462373,1221 +462652,1223 @@ entry:
   store ptr %arg_9, ptr %slot_10
   store ptr %arg_11, ptr %slot_12
   store ptr %arg_13, ptr %slot_14
-  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_15
-  %t_16 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_15)
-  store %hkl_std.string.String %t_16, ptr %slot_17
-  store i1 true, ptr %live_18
-  store i1 false, ptr %live_18
-  %t_19 = load %hkl_std.string.String, ptr %slot_17
-  store %hkl_std.string.String %t_19, ptr %slot_20
-  store i1 true, ptr %live_21
-  %t_22 = load ptr, ptr %slot_2
-  %t_23 = call i64 @hkl_m_std.list.List__std.string.String_len(ptr %t_22)
-  store i64 %t_23, ptr %slot_24
-  %t_25 = load i64, ptr %slot_24
-  store i64 0, ptr %slot_26
-  br label %for_27
-for_27:
-  %t_31 = load i64, ptr %slot_26
-  %t_32 = icmp slt i64 %t_31, %t_25
-  br i1 %t_32, label %body_28, label %end_30
-body_28:
-  %t_33 = load i64, ptr %slot_26
-  %t_34 = icmp sgt i64 %t_33, 0
-  br i1 %t_34, label %then_35, label %end_37
-then_35:
-  store { ptr, i64 } { ptr @.str.7119adb50b1303c1, i64 2 }, ptr %slot_38
-  call void @hkl_m_std.string.String_push_str(ptr %slot_20, ptr %slot_38)
-  br label %end_37
-end_37:
-  %t_39 = load ptr, ptr %slot_2
-  %t_40 = load i64, ptr %slot_26
-  %t_41 = call ptr @hkl_m_std.list.List__std.string.String_at(ptr %t_39, i64 %t_40)
-  %t_42 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_41)
-  store { ptr, i64 } %t_42, ptr %slot_43
-  call void @hkl_m_std.string.String_push_str(ptr %slot_20, ptr %slot_43)
-  br label %step_29
-step_29:
-  %t_44 = load i64, ptr %slot_26
-  %t_45 = add i64 %t_44, 1
-  store i64 %t_45, ptr %slot_26
-  br label %for_27
-end_30:
-  %t_46 = load ptr, ptr %slot_2
-  %t_47 = call ptr @hkl_m_std.list.List__std.string.String_at(ptr %t_46, i64 0)
-  store { ptr, i64 } { ptr @.str.c4820a37e2cbf156, i64 3 }, ptr %slot_48
-  %t_49 = call i1 @hkl_m_std.string.String_equals(ptr %t_47, ptr %slot_48)
-  store i1 %t_49, ptr %slot_50
-  %t_51 = load i1, ptr %slot_50
-  br i1 %t_51, label %then_52, label %end_54
-then_52:
-  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_55
-  %t_56 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_55)
-  store %hkl_std.string.String %t_56, ptr %slot_57
-  store i1 true, ptr %live_58
-  store i1 false, ptr %live_58
-  %t_59 = load %hkl_std.string.String, ptr %slot_57
-  store %hkl_std.string.String %t_59, ptr %slot_60
-  store i1 true, ptr %live_61
-  %t_62 = load ptr, ptr %slot_2
-  %t_63 = call i64 @hkl_m_std.list.List__std.string.String_len(ptr %t_62)
-  store i64 %t_63, ptr %slot_64
-  %t_65 = load i64, ptr %slot_64
-  store i64 1, ptr %slot_66
-  br label %for_67
-for_67:
-  %t_71 = load i64, ptr %slot_66
-  %t_72 = icmp slt i64 %t_71, %t_65
-  br i1 %t_72, label %body_68, label %end_70
-body_68:
-  %t_73 = load i64, ptr %slot_66
-  %t_74 = icmp sgt i64 %t_73, 1
-  br i1 %t_74, label %then_75, label %end_77
-then_75:
-  store { ptr, i64 } { ptr @.str.9db8ff02b8eab465, i64 1 }, ptr %slot_78
-  call void @hkl_m_std.string.String_push_str(ptr %slot_60, ptr %slot_78)
-  br label %end_77
-end_77:
-  %t_79 = load ptr, ptr %slot_2
-  %t_80 = load i64, ptr %slot_66
-  %t_81 = call ptr @hkl_m_std.list.List__std.string.String_at(ptr %t_79, i64 %t_80)
-  %t_82 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_81)
-  store { ptr, i64 } %t_82, ptr %slot_83
-  call void @hkl_m_std.string.String_push_str(ptr %slot_60, ptr %slot_83)
-  br label %step_69
-step_69:
-  %t_84 = load i64, ptr %slot_66
-  %t_85 = add i64 %t_84, 1
-  store i64 %t_85, ptr %slot_66
-  br label %for_67
-end_70:
-  store i64 0, ptr %slot_86
-  br label %for_87
-for_87:
-  %t_91 = load i64, ptr %slot_86
-  %t_92 = icmp slt i64 %t_91, 26
-  br i1 %t_92, label %body_88, label %end_90
-body_88:
-  %t_93 = call i64 @hkl_m_std.string.String_len(ptr %slot_60)
-  store i64 %t_93, ptr %slot_94
-  %t_95 = load i64, ptr %slot_94
-  %t_96 = icmp sgt i64 %t_95, 0
-  store i1 %t_96, ptr %slot_97
-  br i1 %t_96, label %rhs_98, label %end_99
-rhs_98:
-  %t_100 = load i64, ptr %slot_86
-  %t_101 = call { ptr, i64 } @hkl_f_hklc.load.std_name(i64 %t_100)
-  store { ptr, i64 } %t_101, ptr %slot_102
-  %t_103 = call i1 @hkl_m_std.string.String_equals(ptr %slot_60, ptr %slot_102)
-  store i1 %t_103, ptr %slot_104
-  %t_105 = load i1, ptr %slot_104
-  store i1 %t_105, ptr %slot_97
-  br label %end_99
-end_99:
-  %t_106 = load i1, ptr %slot_97
-  br i1 %t_106, label %then_107, label %end_109
-then_107:
-  %t_110 = load ptr, ptr %slot_14
-  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_112
-  %t_113 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_112)
-  store %hkl_std.string.String %t_113, ptr %slot_114
-  store i1 true, ptr %live_115
-  store i1 false, ptr %live_115
-  %t_116 = load %hkl_std.string.String, ptr %slot_114
-  store %hkl_std.string.String %t_116, ptr %slot_117
-  store i1 true, ptr %live_118
-  store { ptr, i64 } { ptr @.str.45f5fc1ffd71ae54, i64 4 }, ptr %slot_119
-  call void @hkl_m_std.string.String_push_str(ptr %slot_117, ptr %slot_119)
-  call void @hkl_m_std.string.String_show(ptr %slot_60, ptr %slot_117)
-  %t_120 = load %hkl_std.string.String, ptr %slot_117
-  store %hkl_std.string.String %t_120, ptr %slot_111
-  store i1 false, ptr %live_118
-  %t_121 = load i1, ptr %live_118
-  br i1 %t_121, label %then_122, label %end_123
-then_122:
-  call void @hkl_drop_std.string.String(ptr %slot_117)
-  store i1 false, ptr %live_118
-  br label %end_123
-end_123:
-  %t_124 = load i1, ptr %live_115
-  br i1 %t_124, label %then_125, label %end_126
-then_125:
-  call void @hkl_drop_std.string.String(ptr %slot_114)
-  store i1 false, ptr %live_115
-  br label %end_126
-end_126:
-  store i1 true, ptr %live_127
-  %t_128 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_111)
-  store { ptr, i64 } %t_128, ptr %slot_129
-  call void @hkl_m_std.string.String_push_str(ptr %t_110, ptr %slot_129)
-  %t_130 = load i1, ptr %live_127
-  br i1 %t_130, label %then_131, label %end_132
-then_131:
-  call void @hkl_drop_std.string.String(ptr %slot_111)
-  store i1 false, ptr %live_127
-  br label %end_132
-end_132:
-  %t_133 = load ptr, ptr %slot_12
-  %t_134 = load ptr, ptr %slot_14
-  %t_135 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_134)
-  store { ptr, i64 } %t_135, ptr %slot_136
-  %t_137 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_60)
+  store ptr %arg_15, ptr %slot_16
+  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_17
+  %t_18 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_17)
+  store %hkl_std.string.String %t_18, ptr %slot_19
+  store i1 true, ptr %live_20
+  store i1 false, ptr %live_20
+  %t_21 = load %hkl_std.string.String, ptr %slot_19
+  store %hkl_std.string.String %t_21, ptr %slot_22
+  store i1 true, ptr %live_23
+  %t_24 = load ptr, ptr %slot_2
+  %t_25 = call i64 @hkl_m_std.list.List__std.string.String_len(ptr %t_24)
+  store i64 %t_25, ptr %slot_26
+  %t_27 = load i64, ptr %slot_26
+  store i64 0, ptr %slot_28
+  br label %for_29
+for_29:
+  %t_33 = load i64, ptr %slot_28
+  %t_34 = icmp slt i64 %t_33, %t_27
+  br i1 %t_34, label %body_30, label %end_32
+body_30:
+  %t_35 = load i64, ptr %slot_28
+  %t_36 = icmp sgt i64 %t_35, 0
+  br i1 %t_36, label %then_37, label %end_39
+then_37:
+  store { ptr, i64 } { ptr @.str.7119adb50b1303c1, i64 2 }, ptr %slot_40
+  call void @hkl_m_std.string.String_push_str(ptr %slot_22, ptr %slot_40)
+  br label %end_39
+end_39:
+  %t_41 = load ptr, ptr %slot_2
+  %t_42 = load i64, ptr %slot_28
+  %t_43 = call ptr @hkl_m_std.list.List__std.string.String_at(ptr %t_41, i64 %t_42)
+  %t_44 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_43)
+  store { ptr, i64 } %t_44, ptr %slot_45
+  call void @hkl_m_std.string.String_push_str(ptr %slot_22, ptr %slot_45)
+  br label %step_31
+step_31:
+  %t_46 = load i64, ptr %slot_28
+  %t_47 = add i64 %t_46, 1
+  store i64 %t_47, ptr %slot_28
+  br label %for_29
+end_32:
+  %t_48 = load ptr, ptr %slot_2
+  %t_49 = call ptr @hkl_m_std.list.List__std.string.String_at(ptr %t_48, i64 0)
+  store { ptr, i64 } { ptr @.str.c4820a37e2cbf156, i64 3 }, ptr %slot_50
+  %t_51 = call i1 @hkl_m_std.string.String_equals(ptr %t_49, ptr %slot_50)
+  store i1 %t_51, ptr %slot_52
+  %t_53 = load i1, ptr %slot_52
+  br i1 %t_53, label %then_54, label %end_56
+then_54:
+  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_57
+  %t_58 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_57)
+  store %hkl_std.string.String %t_58, ptr %slot_59
+  store i1 true, ptr %live_60
+  store i1 false, ptr %live_60
+  %t_61 = load %hkl_std.string.String, ptr %slot_59
+  store %hkl_std.string.String %t_61, ptr %slot_62
+  store i1 true, ptr %live_63
+  %t_64 = load ptr, ptr %slot_2
+  %t_65 = call i64 @hkl_m_std.list.List__std.string.String_len(ptr %t_64)
+  store i64 %t_65, ptr %slot_66
+  %t_67 = load i64, ptr %slot_66
+  store i64 1, ptr %slot_68
+  br label %for_69
+for_69:
+  %t_73 = load i64, ptr %slot_68
+  %t_74 = icmp slt i64 %t_73, %t_67
+  br i1 %t_74, label %body_70, label %end_72
+body_70:
+  %t_75 = load i64, ptr %slot_68
+  %t_76 = icmp sgt i64 %t_75, 1
+  br i1 %t_76, label %then_77, label %end_79
+then_77:
+  store { ptr, i64 } { ptr @.str.9db8ff02b8eab465, i64 1 }, ptr %slot_80
+  call void @hkl_m_std.string.String_push_str(ptr %slot_62, ptr %slot_80)
+  br label %end_79
+end_79:
+  %t_81 = load ptr, ptr %slot_2
+  %t_82 = load i64, ptr %slot_68
+  %t_83 = call ptr @hkl_m_std.list.List__std.string.String_at(ptr %t_81, i64 %t_82)
+  %t_84 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_83)
+  store { ptr, i64 } %t_84, ptr %slot_85
+  call void @hkl_m_std.string.String_push_str(ptr %slot_62, ptr %slot_85)
+  br label %step_71
+step_71:
+  %t_86 = load i64, ptr %slot_68
+  %t_87 = add i64 %t_86, 1
+  store i64 %t_87, ptr %slot_68
+  br label %for_69
+end_72:
+  store i64 0, ptr %slot_88
+  br label %for_89
+for_89:
+  %t_93 = load i64, ptr %slot_88
+  %t_94 = icmp slt i64 %t_93, 26
+  br i1 %t_94, label %body_90, label %end_92
+body_90:
+  %t_95 = call i64 @hkl_m_std.string.String_len(ptr %slot_62)
+  store i64 %t_95, ptr %slot_96
+  %t_97 = load i64, ptr %slot_96
+  %t_98 = icmp sgt i64 %t_97, 0
+  store i1 %t_98, ptr %slot_99
+  br i1 %t_98, label %rhs_100, label %end_101
+rhs_100:
+  %t_102 = load i64, ptr %slot_88
+  %t_103 = call { ptr, i64 } @hkl_f_hklc.load.std_name(i64 %t_102)
+  store { ptr, i64 } %t_103, ptr %slot_104
+  %t_105 = call i1 @hkl_m_std.string.String_equals(ptr %slot_62, ptr %slot_104)
+  store i1 %t_105, ptr %slot_106
+  %t_107 = load i1, ptr %slot_106
+  store i1 %t_107, ptr %slot_99
+  br label %end_101
+end_101:
+  %t_108 = load i1, ptr %slot_99
+  br i1 %t_108, label %then_109, label %end_111
+then_109:
+  %t_112 = load ptr, ptr %slot_16
+  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_114
+  %t_115 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_114)
+  store %hkl_std.string.String %t_115, ptr %slot_116
+  store i1 true, ptr %live_117
+  store i1 false, ptr %live_117
+  %t_118 = load %hkl_std.string.String, ptr %slot_116
+  store %hkl_std.string.String %t_118, ptr %slot_119
+  store i1 true, ptr %live_120
+  store { ptr, i64 } { ptr @.str.45f5fc1ffd71ae54, i64 4 }, ptr %slot_121
+  call void @hkl_m_std.string.String_push_str(ptr %slot_119, ptr %slot_121)
+  call void @hkl_m_std.string.String_show(ptr %slot_62, ptr %slot_119)
+  %t_122 = load %hkl_std.string.String, ptr %slot_119
+  store %hkl_std.string.String %t_122, ptr %slot_113
+  store i1 false, ptr %live_120
+  %t_123 = load i1, ptr %live_120
+  br i1 %t_123, label %then_124, label %end_125
+then_124:
+  call void @hkl_drop_std.string.String(ptr %slot_119)
+  store i1 false, ptr %live_120
+  br label %end_125
+end_125:
+  %t_126 = load i1, ptr %live_117
+  br i1 %t_126, label %then_127, label %end_128
+then_127:
+  call void @hkl_drop_std.string.String(ptr %slot_116)
+  store i1 false, ptr %live_117
+  br label %end_128
+end_128:
+  store i1 true, ptr %live_129
+  %t_130 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_113)
+  store { ptr, i64 } %t_130, ptr %slot_131
+  call void @hkl_m_std.string.String_push_str(ptr %t_112, ptr %slot_131)
+  %t_132 = load i1, ptr %live_129
+  br i1 %t_132, label %then_133, label %end_134
+then_133:
+  call void @hkl_drop_std.string.String(ptr %slot_113)
+  store i1 false, ptr %live_129
+  br label %end_134
+end_134:
+  %t_135 = load ptr, ptr %slot_14
+  %t_136 = load ptr, ptr %slot_16
+  %t_137 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_136)
   store { ptr, i64 } %t_137, ptr %slot_138
-  %t_139 = call %hkl_hklc.load.Pending @hkl_f_hklc.load.std_pending(ptr %slot_136, ptr %slot_138)
-  store %hkl_hklc.load.Pending %t_139, ptr %slot_140
-  store i1 true, ptr %live_141
-  %t_142 = load %hkl_hklc.load.Pending, ptr %slot_140
-  store i1 false, ptr %live_141
-  call void @hkl_m_std.list.List__hklc.load.Pending_push(ptr %t_133, %hkl_hklc.load.Pending %t_142)
-  %t_143 = load i1, ptr %live_141
-  br i1 %t_143, label %then_144, label %end_145
-then_144:
-  call void @hkl_drop_hklc.load.Pending(ptr %slot_140)
-  store i1 false, ptr %live_141
-  br label %end_145
-end_145:
-  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_146
-  %t_147 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_146)
-  store %hkl_std.string.String %t_147, ptr %slot_148
-  store i1 true, ptr %live_149
-  store i1 false, ptr %live_149
-  %t_150 = load %hkl_std.string.String, ptr %slot_148
-  %t_151 = load i1, ptr %live_149
-  br i1 %t_151, label %then_152, label %end_153
-then_152:
-  call void @hkl_drop_std.string.String(ptr %slot_148)
-  store i1 false, ptr %live_149
-  br label %end_153
-end_153:
-  %t_154 = load i1, ptr %live_61
+  %t_139 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_62)
+  store { ptr, i64 } %t_139, ptr %slot_140
+  %t_141 = load ptr, ptr %slot_12
+  %t_142 = call %hkl_hklc.load.Pending @hkl_f_hklc.load.std_pending(ptr %slot_138, ptr %slot_140, ptr %t_141)
+  store %hkl_hklc.load.Pending %t_142, ptr %slot_143
+  store i1 true, ptr %live_144
+  %t_145 = load %hkl_hklc.load.Pending, ptr %slot_143
+  store i1 false, ptr %live_144
+  call void @hkl_m_std.list.List__hklc.load.Pending_push(ptr %t_135, %hkl_hklc.load.Pending %t_145)
+  %t_146 = load i1, ptr %live_144
+  br i1 %t_146, label %then_147, label %end_148
+then_147:
+  call void @hkl_drop_hklc.load.Pending(ptr %slot_143)
+  store i1 false, ptr %live_144
+  br label %end_148
+end_148:
+  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_149
+  %t_150 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_149)
+  store %hkl_std.string.String %t_150, ptr %slot_151
+  store i1 true, ptr %live_152
+  store i1 false, ptr %live_152
+  %t_153 = load %hkl_std.string.String, ptr %slot_151
+  %t_154 = load i1, ptr %live_152
   br i1 %t_154, label %then_155, label %end_156
 then_155:
-  call void @hkl_drop_std.string.String(ptr %slot_60)
-  store i1 false, ptr %live_61
+  call void @hkl_drop_std.string.String(ptr %slot_151)
+  store i1 false, ptr %live_152
   br label %end_156
 end_156:
-  %t_157 = load i1, ptr %live_58
+  %t_157 = load i1, ptr %live_63
   br i1 %t_157, label %then_158, label %end_159
 then_158:
-  call void @hkl_drop_std.string.String(ptr %slot_57)
-  store i1 false, ptr %live_58
+  call void @hkl_drop_std.string.String(ptr %slot_62)
+  store i1 false, ptr %live_63
   br label %end_159
 end_159:
-  %t_160 = load i1, ptr %live_21
+  %t_160 = load i1, ptr %live_60
   br i1 %t_160, label %then_161, label %end_162
 then_161:
-  call void @hkl_drop_std.string.String(ptr %slot_20)
-  store i1 false, ptr %live_21
+  call void @hkl_drop_std.string.String(ptr %slot_59)
+  store i1 false, ptr %live_60
   br label %end_162
 end_162:
-  %t_163 = load i1, ptr %live_18
+  %t_163 = load i1, ptr %live_23
   br i1 %t_163, label %then_164, label %end_165
 then_164:
-  call void @hkl_drop_std.string.String(ptr %slot_17)
-  store i1 false, ptr %live_18
+  call void @hkl_drop_std.string.String(ptr %slot_22)
+  store i1 false, ptr %live_23
   br label %end_165
 end_165:
-  ret %hkl_std.string.String %t_150
-dead_167:
-  %t_166 = load i1, ptr %live_149
-  br i1 %t_166, label %then_168, label %end_169
-then_168:
-  call void @hkl_drop_std.string.String(ptr %slot_148)
-  store i1 false, ptr %live_149
-  br label %end_169
-end_169:
-  br label %end_109
-end_109:
-  br label %step_89
-step_89:
-  %t_170 = load i64, ptr %slot_86
-  %t_171 = add i64 %t_170, 1
-  store i64 %t_171, ptr %slot_86
-  br label %for_87
-end_90:
-  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_172
-  %t_173 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_172)
-  store %hkl_std.string.String %t_173, ptr %slot_174
-  store i1 true, ptr %live_175
-  store i1 false, ptr %live_175
-  %t_176 = load %hkl_std.string.String, ptr %slot_174
+  %t_166 = load i1, ptr %live_20
+  br i1 %t_166, label %then_167, label %end_168
+then_167:
+  call void @hkl_drop_std.string.String(ptr %slot_19)
+  store i1 false, ptr %live_20
+  br label %end_168
+end_168:
+  ret %hkl_std.string.String %t_153
+dead_170:
+  %t_169 = load i1, ptr %live_152
+  br i1 %t_169, label %then_171, label %end_172
+then_171:
+  call void @hkl_drop_std.string.String(ptr %slot_151)
+  store i1 false, ptr %live_152
+  br label %end_172
+end_172:
+  br label %end_111
+end_111:
+  br label %step_91
+step_91:
+  %t_173 = load i64, ptr %slot_88
+  %t_174 = add i64 %t_173, 1
+  store i64 %t_174, ptr %slot_88
+  br label %for_89
+end_92:
+  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_175
+  %t_176 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_175)
   store %hkl_std.string.String %t_176, ptr %slot_177
   store i1 true, ptr %live_178
-  store i64 0, ptr %slot_179
-  br label %for_180
-for_180:
-  %t_184 = load i64, ptr %slot_179
-  %t_185 = icmp slt i64 %t_184, 26
-  br i1 %t_185, label %body_181, label %end_183
-body_181:
-  %t_186 = load i64, ptr %slot_179
-  %t_187 = icmp sgt i64 %t_186, 0
-  br i1 %t_187, label %then_188, label %end_190
-then_188:
-  store { ptr, i64 } { ptr @.str.59e0494e3338440b, i64 2 }, ptr %slot_191
-  call void @hkl_m_std.string.String_push_str(ptr %slot_177, ptr %slot_191)
-  br label %end_190
-end_190:
-  %t_192 = load i64, ptr %slot_179
-  %t_193 = call { ptr, i64 } @hkl_f_hklc.load.std_name(i64 %t_192)
-  store { ptr, i64 } %t_193, ptr %slot_194
-  %t_195 = load { ptr, i64 }, ptr %slot_194
-  store { ptr, i64 } %t_195, ptr %slot_196
-  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_198
-  %t_199 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_198)
-  store %hkl_std.string.String %t_199, ptr %slot_200
-  store i1 true, ptr %live_201
-  store i1 false, ptr %live_201
-  %t_202 = load %hkl_std.string.String, ptr %slot_200
+  store i1 false, ptr %live_178
+  %t_179 = load %hkl_std.string.String, ptr %slot_177
+  store %hkl_std.string.String %t_179, ptr %slot_180
+  store i1 true, ptr %live_181
+  store i64 0, ptr %slot_182
+  br label %for_183
+for_183:
+  %t_187 = load i64, ptr %slot_182
+  %t_188 = icmp slt i64 %t_187, 26
+  br i1 %t_188, label %body_184, label %end_186
+body_184:
+  %t_189 = load i64, ptr %slot_182
+  %t_190 = icmp sgt i64 %t_189, 0
+  br i1 %t_190, label %then_191, label %end_193
+then_191:
+  store { ptr, i64 } { ptr @.str.59e0494e3338440b, i64 2 }, ptr %slot_194
+  call void @hkl_m_std.string.String_push_str(ptr %slot_180, ptr %slot_194)
+  br label %end_193
+end_193:
+  %t_195 = load i64, ptr %slot_182
+  %t_196 = call { ptr, i64 } @hkl_f_hklc.load.std_name(i64 %t_195)
+  store { ptr, i64 } %t_196, ptr %slot_197
+  %t_198 = load { ptr, i64 }, ptr %slot_197
+  store { ptr, i64 } %t_198, ptr %slot_199
+  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_201
+  %t_202 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_201)
   store %hkl_std.string.String %t_202, ptr %slot_203
   store i1 true, ptr %live_204
-  store { ptr, i64 } { ptr @.str.26619281b47c4207, i64 6 }, ptr %slot_205
-  call void @hkl_m_std.string.String_push_str(ptr %slot_203, ptr %slot_205)
-  call void @hkl_m_str_show(ptr %slot_196, ptr %slot_203)
-  store { ptr, i64 } { ptr @.str.2224a83b9e008033, i64 1 }, ptr %slot_206
-  call void @hkl_m_std.string.String_push_str(ptr %slot_203, ptr %slot_206)
-  %t_207 = load %hkl_std.string.String, ptr %slot_203
-  store %hkl_std.string.String %t_207, ptr %slot_197
   store i1 false, ptr %live_204
-  %t_208 = load i1, ptr %live_204
-  br i1 %t_208, label %then_209, label %end_210
-then_209:
-  call void @hkl_drop_std.string.String(ptr %slot_203)
-  store i1 false, ptr %live_204
-  br label %end_210
-end_210:
-  %t_211 = load i1, ptr %live_201
+  %t_205 = load %hkl_std.string.String, ptr %slot_203
+  store %hkl_std.string.String %t_205, ptr %slot_206
+  store i1 true, ptr %live_207
+  store { ptr, i64 } { ptr @.str.26619281b47c4207, i64 6 }, ptr %slot_208
+  call void @hkl_m_std.string.String_push_str(ptr %slot_206, ptr %slot_208)
+  call void @hkl_m_str_show(ptr %slot_199, ptr %slot_206)
+  store { ptr, i64 } { ptr @.str.2224a83b9e008033, i64 1 }, ptr %slot_209
+  call void @hkl_m_std.string.String_push_str(ptr %slot_206, ptr %slot_209)
+  %t_210 = load %hkl_std.string.String, ptr %slot_206
+  store %hkl_std.string.String %t_210, ptr %slot_200
+  store i1 false, ptr %live_207
+  %t_211 = load i1, ptr %live_207
   br i1 %t_211, label %then_212, label %end_213
 then_212:
-  call void @hkl_drop_std.string.String(ptr %slot_200)
-  store i1 false, ptr %live_201
+  call void @hkl_drop_std.string.String(ptr %slot_206)
+  store i1 false, ptr %live_207
   br label %end_213
 end_213:
-  store i1 true, ptr %live_214
-  %t_215 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_197)
-  store { ptr, i64 } %t_215, ptr %slot_216
-  call void @hkl_m_std.string.String_push_str(ptr %slot_177, ptr %slot_216)
-  %t_217 = load i1, ptr %live_214
-  br i1 %t_217, label %then_218, label %end_219
-then_218:
-  call void @hkl_drop_std.string.String(ptr %slot_197)
-  store i1 false, ptr %live_214
-  br label %end_219
-end_219:
-  br label %step_182
-step_182:
-  %t_220 = load i64, ptr %slot_179
-  %t_221 = add i64 %t_220, 1
-  store i64 %t_221, ptr %slot_179
-  br label %for_180
-end_183:
-  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_223
-  %t_224 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_223)
-  store %hkl_std.string.String %t_224, ptr %slot_225
-  store i1 true, ptr %live_226
-  store i1 false, ptr %live_226
-  %t_227 = load %hkl_std.string.String, ptr %slot_225
+  %t_214 = load i1, ptr %live_204
+  br i1 %t_214, label %then_215, label %end_216
+then_215:
+  call void @hkl_drop_std.string.String(ptr %slot_203)
+  store i1 false, ptr %live_204
+  br label %end_216
+end_216:
+  store i1 true, ptr %live_217
+  %t_218 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_200)
+  store { ptr, i64 } %t_218, ptr %slot_219
+  call void @hkl_m_std.string.String_push_str(ptr %slot_180, ptr %slot_219)
+  %t_220 = load i1, ptr %live_217
+  br i1 %t_220, label %then_221, label %end_222
+then_221:
+  call void @hkl_drop_std.string.String(ptr %slot_200)
+  store i1 false, ptr %live_217
+  br label %end_222
+end_222:
+  br label %step_185
+step_185:
+  %t_223 = load i64, ptr %slot_182
+  %t_224 = add i64 %t_223, 1
+  store i64 %t_224, ptr %slot_182
+  br label %for_183
+end_186:
+  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_226
+  %t_227 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_226)
   store %hkl_std.string.String %t_227, ptr %slot_228
   store i1 true, ptr %live_229
-  store { ptr, i64 } { ptr @.str.ddf206dd520cb895, i64 20 }, ptr %slot_230
-  call void @hkl_m_std.string.String_push_str(ptr %slot_228, ptr %slot_230)
-  call void @hkl_m_std.string.String_show(ptr %slot_20, ptr %slot_228)
-  store { ptr, i64 } { ptr @.str.fccfd199ba07d98e, i64 28 }, ptr %slot_231
-  call void @hkl_m_std.string.String_push_str(ptr %slot_228, ptr %slot_231)
-  call void @hkl_m_std.string.String_show(ptr %slot_177, ptr %slot_228)
-  %t_232 = load %hkl_std.string.String, ptr %slot_228
-  store %hkl_std.string.String %t_232, ptr %slot_222
   store i1 false, ptr %live_229
-  %t_233 = load i1, ptr %live_229
-  br i1 %t_233, label %then_234, label %end_235
-then_234:
-  call void @hkl_drop_std.string.String(ptr %slot_228)
-  store i1 false, ptr %live_229
-  br label %end_235
-end_235:
-  %t_236 = load i1, ptr %live_226
+  %t_230 = load %hkl_std.string.String, ptr %slot_228
+  store %hkl_std.string.String %t_230, ptr %slot_231
+  store i1 true, ptr %live_232
+  store { ptr, i64 } { ptr @.str.ddf206dd520cb895, i64 20 }, ptr %slot_233
+  call void @hkl_m_std.string.String_push_str(ptr %slot_231, ptr %slot_233)
+  call void @hkl_m_std.string.String_show(ptr %slot_22, ptr %slot_231)
+  store { ptr, i64 } { ptr @.str.fccfd199ba07d98e, i64 28 }, ptr %slot_234
+  call void @hkl_m_std.string.String_push_str(ptr %slot_231, ptr %slot_234)
+  call void @hkl_m_std.string.String_show(ptr %slot_180, ptr %slot_231)
+  %t_235 = load %hkl_std.string.String, ptr %slot_231
+  store %hkl_std.string.String %t_235, ptr %slot_225
+  store i1 false, ptr %live_232
+  %t_236 = load i1, ptr %live_232
   br i1 %t_236, label %then_237, label %end_238
 then_237:
-  call void @hkl_drop_std.string.String(ptr %slot_225)
-  store i1 false, ptr %live_226
+  call void @hkl_drop_std.string.String(ptr %slot_231)
+  store i1 false, ptr %live_232
   br label %end_238
 end_238:
-  store i1 true, ptr %live_239
-  store i1 false, ptr %live_239
-  %t_240 = load %hkl_std.string.String, ptr %slot_222
-  %t_241 = load i1, ptr %live_239
-  br i1 %t_241, label %then_242, label %end_243
-then_242:
-  call void @hkl_drop_std.string.String(ptr %slot_222)
-  store i1 false, ptr %live_239
-  br label %end_243
-end_243:
-  %t_244 = load i1, ptr %live_178
+  %t_239 = load i1, ptr %live_229
+  br i1 %t_239, label %then_240, label %end_241
+then_240:
+  call void @hkl_drop_std.string.String(ptr %slot_228)
+  store i1 false, ptr %live_229
+  br label %end_241
+end_241:
+  store i1 true, ptr %live_242
+  store i1 false, ptr %live_242
+  %t_243 = load %hkl_std.string.String, ptr %slot_225
+  %t_244 = load i1, ptr %live_242
   br i1 %t_244, label %then_245, label %end_246
 then_245:
-  call void @hkl_drop_std.string.String(ptr %slot_177)
-  store i1 false, ptr %live_178
+  call void @hkl_drop_std.string.String(ptr %slot_225)
+  store i1 false, ptr %live_242
   br label %end_246
 end_246:
-  %t_247 = load i1, ptr %live_175
+  %t_247 = load i1, ptr %live_181
   br i1 %t_247, label %then_248, label %end_249
 then_248:
-  call void @hkl_drop_std.string.String(ptr %slot_174)
-  store i1 false, ptr %live_175
+  call void @hkl_drop_std.string.String(ptr %slot_180)
+  store i1 false, ptr %live_181
   br label %end_249
 end_249:
-  %t_250 = load i1, ptr %live_61
+  %t_250 = load i1, ptr %live_178
   br i1 %t_250, label %then_251, label %end_252
 then_251:
-  call void @hkl_drop_std.string.String(ptr %slot_60)
-  store i1 false, ptr %live_61
-  br label %end_252
-end_252:
-  %t_253 = load i1, ptr %live_58
-  br i1 %t_253, label %then_254, label %end_255
-then_254:
-  call void @hkl_drop_std.string.String(ptr %slot_57)
-  store i1 false, ptr %live_58
-  br label %end_255
-end_255:
-  %t_256 = load i1, ptr %live_21
-  br i1 %t_256, label %then_257, label %end_258
-then_257:
-  call void @hkl_drop_std.string.String(ptr %slot_20)
-  store i1 false, ptr %live_21
-  br label %end_258
-end_258:
-  %t_259 = load i1, ptr %live_18
-  br i1 %t_259, label %then_260, label %end_261
-then_260:
-  call void @hkl_drop_std.string.String(ptr %slot_17)
-  store i1 false, ptr %live_18
-  br label %end_261
-end_261:
-  ret %hkl_std.string.String %t_240
-dead_263:
-  %t_262 = load i1, ptr %live_239
-  br i1 %t_262, label %then_264, label %end_265
-then_264:
-  call void @hkl_drop_std.string.String(ptr %slot_222)
-  store i1 false, ptr %live_239
-  br label %end_265
-end_265:
-  %t_266 = load i1, ptr %live_178
-  br i1 %t_266, label %then_267, label %end_268
-then_267:
   call void @hkl_drop_std.string.String(ptr %slot_177)
   store i1 false, ptr %live_178
+  br label %end_252
+end_252:
+  %t_253 = load i1, ptr %live_63
+  br i1 %t_253, label %then_254, label %end_255
+then_254:
+  call void @hkl_drop_std.string.String(ptr %slot_62)
+  store i1 false, ptr %live_63
+  br label %end_255
+end_255:
+  %t_256 = load i1, ptr %live_60
+  br i1 %t_256, label %then_257, label %end_258
+then_257:
+  call void @hkl_drop_std.string.String(ptr %slot_59)
+  store i1 false, ptr %live_60
+  br label %end_258
+end_258:
+  %t_259 = load i1, ptr %live_23
+  br i1 %t_259, label %then_260, label %end_261
+then_260:
+  call void @hkl_drop_std.string.String(ptr %slot_22)
+  store i1 false, ptr %live_23
+  br label %end_261
+end_261:
+  %t_262 = load i1, ptr %live_20
+  br i1 %t_262, label %then_263, label %end_264
+then_263:
+  call void @hkl_drop_std.string.String(ptr %slot_19)
+  store i1 false, ptr %live_20
+  br label %end_264
+end_264:
+  ret %hkl_std.string.String %t_243
+dead_266:
+  %t_265 = load i1, ptr %live_242
+  br i1 %t_265, label %then_267, label %end_268
+then_267:
+  call void @hkl_drop_std.string.String(ptr %slot_225)
+  store i1 false, ptr %live_242
   br label %end_268
 end_268:
-  %t_269 = load i1, ptr %live_175
+  %t_269 = load i1, ptr %live_181
   br i1 %t_269, label %then_270, label %end_271
 then_270:
-  call void @hkl_drop_std.string.String(ptr %slot_174)
-  store i1 false, ptr %live_175
+  call void @hkl_drop_std.string.String(ptr %slot_180)
+  store i1 false, ptr %live_181
   br label %end_271
 end_271:
-  %t_272 = load i1, ptr %live_61
+  %t_272 = load i1, ptr %live_178
   br i1 %t_272, label %then_273, label %end_274
 then_273:
-  call void @hkl_drop_std.string.String(ptr %slot_60)
-  store i1 false, ptr %live_61
+  call void @hkl_drop_std.string.String(ptr %slot_177)
+  store i1 false, ptr %live_178
   br label %end_274
 end_274:
-  %t_275 = load i1, ptr %live_58
+  %t_275 = load i1, ptr %live_63
   br i1 %t_275, label %then_276, label %end_277
 then_276:
-  call void @hkl_drop_std.string.String(ptr %slot_57)
-  store i1 false, ptr %live_58
+  call void @hkl_drop_std.string.String(ptr %slot_62)
+  store i1 false, ptr %live_63
   br label %end_277
 end_277:
-  br label %end_54
-end_54:
-  %t_278 = load i64, ptr %slot_4
-  %t_279 = icmp slt i64 %t_278, 0
-  br i1 %t_279, label %then_280, label %end_282
-then_280:
-  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_284
-  %t_285 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_284)
-  store %hkl_std.string.String %t_285, ptr %slot_286
-  store i1 true, ptr %live_287
-  store i1 false, ptr %live_287
-  %t_288 = load %hkl_std.string.String, ptr %slot_286
+  %t_278 = load i1, ptr %live_60
+  br i1 %t_278, label %then_279, label %end_280
+then_279:
+  call void @hkl_drop_std.string.String(ptr %slot_59)
+  store i1 false, ptr %live_60
+  br label %end_280
+end_280:
+  br label %end_56
+end_56:
+  %t_281 = load i64, ptr %slot_4
+  %t_282 = icmp slt i64 %t_281, 0
+  br i1 %t_282, label %then_283, label %end_285
+then_283:
+  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_287
+  %t_288 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_287)
   store %hkl_std.string.String %t_288, ptr %slot_289
   store i1 true, ptr %live_290
-  store { ptr, i64 } { ptr @.str.ddf206dd520cb895, i64 20 }, ptr %slot_291
-  call void @hkl_m_std.string.String_push_str(ptr %slot_289, ptr %slot_291)
-  call void @hkl_m_std.string.String_show(ptr %slot_20, ptr %slot_289)
-  store { ptr, i64 } { ptr @.str.37c5162dbd538ed5, i64 50 }, ptr %slot_292
-  call void @hkl_m_std.string.String_push_str(ptr %slot_289, ptr %slot_292)
-  %t_293 = load %hkl_std.string.String, ptr %slot_289
-  store %hkl_std.string.String %t_293, ptr %slot_283
   store i1 false, ptr %live_290
-  %t_294 = load i1, ptr %live_290
-  br i1 %t_294, label %then_295, label %end_296
-then_295:
-  call void @hkl_drop_std.string.String(ptr %slot_289)
-  store i1 false, ptr %live_290
-  br label %end_296
-end_296:
-  %t_297 = load i1, ptr %live_287
+  %t_291 = load %hkl_std.string.String, ptr %slot_289
+  store %hkl_std.string.String %t_291, ptr %slot_292
+  store i1 true, ptr %live_293
+  store { ptr, i64 } { ptr @.str.ddf206dd520cb895, i64 20 }, ptr %slot_294
+  call void @hkl_m_std.string.String_push_str(ptr %slot_292, ptr %slot_294)
+  call void @hkl_m_std.string.String_show(ptr %slot_22, ptr %slot_292)
+  store { ptr, i64 } { ptr @.str.37c5162dbd538ed5, i64 50 }, ptr %slot_295
+  call void @hkl_m_std.string.String_push_str(ptr %slot_292, ptr %slot_295)
+  %t_296 = load %hkl_std.string.String, ptr %slot_292
+  store %hkl_std.string.String %t_296, ptr %slot_286
+  store i1 false, ptr %live_293
+  %t_297 = load i1, ptr %live_293
   br i1 %t_297, label %then_298, label %end_299
 then_298:
-  call void @hkl_drop_std.string.String(ptr %slot_286)
-  store i1 false, ptr %live_287
+  call void @hkl_drop_std.string.String(ptr %slot_292)
+  store i1 false, ptr %live_293
   br label %end_299
 end_299:
-  store i1 true, ptr %live_300
-  store i1 false, ptr %live_300
-  %t_301 = load %hkl_std.string.String, ptr %slot_283
-  %t_302 = load i1, ptr %live_300
-  br i1 %t_302, label %then_303, label %end_304
-then_303:
-  call void @hkl_drop_std.string.String(ptr %slot_283)
-  store i1 false, ptr %live_300
-  br label %end_304
-end_304:
-  %t_305 = load i1, ptr %live_21
+  %t_300 = load i1, ptr %live_290
+  br i1 %t_300, label %then_301, label %end_302
+then_301:
+  call void @hkl_drop_std.string.String(ptr %slot_289)
+  store i1 false, ptr %live_290
+  br label %end_302
+end_302:
+  store i1 true, ptr %live_303
+  store i1 false, ptr %live_303
+  %t_304 = load %hkl_std.string.String, ptr %slot_286
+  %t_305 = load i1, ptr %live_303
   br i1 %t_305, label %then_306, label %end_307
 then_306:
-  call void @hkl_drop_std.string.String(ptr %slot_20)
-  store i1 false, ptr %live_21
+  call void @hkl_drop_std.string.String(ptr %slot_286)
+  store i1 false, ptr %live_303
   br label %end_307
 end_307:
-  %t_308 = load i1, ptr %live_18
+  %t_308 = load i1, ptr %live_23
   br i1 %t_308, label %then_309, label %end_310
 then_309:
-  call void @hkl_drop_std.string.String(ptr %slot_17)
-  store i1 false, ptr %live_18
+  call void @hkl_drop_std.string.String(ptr %slot_22)
+  store i1 false, ptr %live_23
   br label %end_310
 end_310:
-  ret %hkl_std.string.String %t_301
-dead_312:
-  %t_311 = load i1, ptr %live_300
-  br i1 %t_311, label %then_313, label %end_314
-then_313:
-  call void @hkl_drop_std.string.String(ptr %slot_283)
-  store i1 false, ptr %live_300
-  br label %end_314
-end_314:
-  br label %end_282
-end_282:
-  %t_315 = load i64, ptr %slot_4
-  store i64 %t_315, ptr %slot_316
-  store i64 0, ptr %slot_317
-  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_318
-  %t_319 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_318)
-  store %hkl_std.string.String %t_319, ptr %slot_320
-  store i1 true, ptr %live_321
-  store i1 false, ptr %live_321
-  %t_322 = load %hkl_std.string.String, ptr %slot_320
+  %t_311 = load i1, ptr %live_20
+  br i1 %t_311, label %then_312, label %end_313
+then_312:
+  call void @hkl_drop_std.string.String(ptr %slot_19)
+  store i1 false, ptr %live_20
+  br label %end_313
+end_313:
+  ret %hkl_std.string.String %t_304
+dead_315:
+  %t_314 = load i1, ptr %live_303
+  br i1 %t_314, label %then_316, label %end_317
+then_316:
+  call void @hkl_drop_std.string.String(ptr %slot_286)
+  store i1 false, ptr %live_303
+  br label %end_317
+end_317:
+  br label %end_285
+end_285:
+  %t_318 = load i64, ptr %slot_4
+  store i64 %t_318, ptr %slot_319
+  store i64 0, ptr %slot_320
+  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_321
+  %t_322 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_321)
   store %hkl_std.string.String %t_322, ptr %slot_323
   store i1 true, ptr %live_324
-  store i1 false, ptr %slot_325
-  %t_326 = load ptr, ptr %slot_6
-  %t_327 = load i64, ptr %slot_4
-  %t_328 = call ptr @hkl_m_std.list.List__hklc.load.Package_at(ptr %t_326, i64 %t_327)
-  %t_329 = getelementptr %hkl_hklc.load.Package, ptr %t_328, i32 0, i32 2
-  %t_330 = call i64 @hkl_m_std.list.List__hklc.packages.DependencyRoot_len(ptr %t_329)
-  store i64 %t_330, ptr %slot_331
-  %t_332 = load i64, ptr %slot_331
-  store i64 0, ptr %slot_333
-  br label %for_334
-for_334:
-  %t_338 = load i64, ptr %slot_333
-  %t_339 = icmp slt i64 %t_338, %t_332
-  br i1 %t_339, label %body_335, label %end_337
-body_335:
-  %t_340 = load ptr, ptr %slot_6
-  %t_341 = load i64, ptr %slot_4
-  %t_342 = call ptr @hkl_m_std.list.List__hklc.load.Package_at(ptr %t_340, i64 %t_341)
-  %t_343 = getelementptr %hkl_hklc.load.Package, ptr %t_342, i32 0, i32 2
-  %t_344 = load i64, ptr %slot_333
-  %t_345 = call ptr @hkl_m_std.list.List__hklc.packages.DependencyRoot_at(ptr %t_343, i64 %t_344)
-  %t_346 = getelementptr %hkl_hklc.packages.DependencyRoot, ptr %t_345, i32 0, i32 0
-  %t_347 = load ptr, ptr %slot_2
-  %t_348 = call ptr @hkl_m_std.list.List__std.string.String_at(ptr %t_347, i64 0)
-  %t_349 = load %hkl_std.string.String, ptr %t_346
-  store %hkl_std.string.String %t_349, ptr %slot_350
-  %t_351 = load %hkl_std.string.String, ptr %t_348
-  store %hkl_std.string.String %t_351, ptr %slot_352
-  %t_353 = call i1 @hkl_eq_std.string.String(ptr %slot_350, ptr %slot_352)
-  br i1 %t_353, label %then_354, label %end_356
-then_354:
-  %t_357 = load ptr, ptr %slot_6
-  %t_358 = load i64, ptr %slot_4
-  %t_359 = call ptr @hkl_m_std.list.List__hklc.load.Package_at(ptr %t_357, i64 %t_358)
-  %t_360 = getelementptr %hkl_hklc.load.Package, ptr %t_359, i32 0, i32 2
-  %t_361 = load i64, ptr %slot_333
-  %t_362 = call ptr @hkl_m_std.list.List__hklc.packages.DependencyRoot_at(ptr %t_360, i64 %t_361)
-  %t_363 = getelementptr %hkl_hklc.packages.DependencyRoot, ptr %t_362, i32 0, i32 1
-  %t_364 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_363)
-  store { ptr, i64 } %t_364, ptr %slot_365
-  %t_366 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_365)
-  store %hkl_std.string.String %t_366, ptr %slot_367
-  store i1 true, ptr %live_368
-  store i1 false, ptr %live_368
-  %t_369 = load %hkl_std.string.String, ptr %slot_367
+  store i1 false, ptr %live_324
+  %t_325 = load %hkl_std.string.String, ptr %slot_323
+  store %hkl_std.string.String %t_325, ptr %slot_326
+  store i1 true, ptr %live_327
+  store i1 false, ptr %slot_328
+  %t_329 = load ptr, ptr %slot_6
+  %t_330 = load i64, ptr %slot_4
+  %t_331 = call ptr @hkl_m_std.list.List__hklc.load.Package_at(ptr %t_329, i64 %t_330)
+  %t_332 = getelementptr %hkl_hklc.load.Package, ptr %t_331, i32 0, i32 2
+  %t_333 = call i64 @hkl_m_std.list.List__hklc.packages.DependencyRoot_len(ptr %t_332)
+  store i64 %t_333, ptr %slot_334
+  %t_335 = load i64, ptr %slot_334
+  store i64 0, ptr %slot_336
+  br label %for_337
+for_337:
+  %t_341 = load i64, ptr %slot_336
+  %t_342 = icmp slt i64 %t_341, %t_335
+  br i1 %t_342, label %body_338, label %end_340
+body_338:
+  %t_343 = load ptr, ptr %slot_6
+  %t_344 = load i64, ptr %slot_4
+  %t_345 = call ptr @hkl_m_std.list.List__hklc.load.Package_at(ptr %t_343, i64 %t_344)
+  %t_346 = getelementptr %hkl_hklc.load.Package, ptr %t_345, i32 0, i32 2
+  %t_347 = load i64, ptr %slot_336
+  %t_348 = call ptr @hkl_m_std.list.List__hklc.packages.DependencyRoot_at(ptr %t_346, i64 %t_347)
+  %t_349 = getelementptr %hkl_hklc.packages.DependencyRoot, ptr %t_348, i32 0, i32 0
+  %t_350 = load ptr, ptr %slot_2
+  %t_351 = call ptr @hkl_m_std.list.List__std.string.String_at(ptr %t_350, i64 0)
+  %t_352 = load %hkl_std.string.String, ptr %t_349
+  store %hkl_std.string.String %t_352, ptr %slot_353
+  %t_354 = load %hkl_std.string.String, ptr %t_351
+  store %hkl_std.string.String %t_354, ptr %slot_355
+  %t_356 = call i1 @hkl_eq_std.string.String(ptr %slot_353, ptr %slot_355)
+  br i1 %t_356, label %then_357, label %end_359
+then_357:
+  %t_360 = load ptr, ptr %slot_6
+  %t_361 = load i64, ptr %slot_4
+  %t_362 = call ptr @hkl_m_std.list.List__hklc.load.Package_at(ptr %t_360, i64 %t_361)
+  %t_363 = getelementptr %hkl_hklc.load.Package, ptr %t_362, i32 0, i32 2
+  %t_364 = load i64, ptr %slot_336
+  %t_365 = call ptr @hkl_m_std.list.List__hklc.packages.DependencyRoot_at(ptr %t_363, i64 %t_364)
+  %t_366 = getelementptr %hkl_hklc.packages.DependencyRoot, ptr %t_365, i32 0, i32 1
+  %t_367 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_366)
+  store { ptr, i64 } %t_367, ptr %slot_368
+  %t_369 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_368)
   store %hkl_std.string.String %t_369, ptr %slot_370
   store i1 true, ptr %live_371
-  %t_372 = load %hkl_std.string.String, ptr %slot_370
   store i1 false, ptr %live_371
-  %t_373 = load i1, ptr %live_324
-  br i1 %t_373, label %then_374, label %end_375
-then_374:
-  call void @hkl_drop_std.string.String(ptr %slot_323)
-  br label %end_375
-end_375:
-  store %hkl_std.string.String %t_372, ptr %slot_323
-  store i1 true, ptr %live_324
-  %t_376 = load i1, ptr %live_371
+  %t_372 = load %hkl_std.string.String, ptr %slot_370
+  store %hkl_std.string.String %t_372, ptr %slot_373
+  store i1 true, ptr %live_374
+  %t_375 = load %hkl_std.string.String, ptr %slot_373
+  store i1 false, ptr %live_374
+  %t_376 = load i1, ptr %live_327
   br i1 %t_376, label %then_377, label %end_378
 then_377:
-  call void @hkl_drop_std.string.String(ptr %slot_370)
-  store i1 false, ptr %live_371
+  call void @hkl_drop_std.string.String(ptr %slot_326)
   br label %end_378
 end_378:
-  %t_379 = load i1, ptr %live_368
+  store %hkl_std.string.String %t_375, ptr %slot_326
+  store i1 true, ptr %live_327
+  %t_379 = load i1, ptr %live_374
   br i1 %t_379, label %then_380, label %end_381
 then_380:
-  call void @hkl_drop_std.string.String(ptr %slot_367)
-  store i1 false, ptr %live_368
+  call void @hkl_drop_std.string.String(ptr %slot_373)
+  store i1 false, ptr %live_374
   br label %end_381
 end_381:
-  store i1 true, ptr %slot_325
-  br label %end_356
-end_356:
-  br label %step_336
-step_336:
-  %t_382 = load i64, ptr %slot_333
-  %t_383 = add i64 %t_382, 1
-  store i64 %t_383, ptr %slot_333
-  br label %for_334
-end_337:
-  %t_384 = load i1, ptr %slot_325
-  br i1 %t_384, label %then_385, label %end_387
-then_385:
-  %t_388 = sub i64 0, 1
-  store i64 %t_388, ptr %slot_316
-  %t_389 = load ptr, ptr %slot_6
-  %t_390 = call i64 @hkl_m_std.list.List__hklc.load.Package_len(ptr %t_389)
-  store i64 %t_390, ptr %slot_391
-  %t_392 = load i64, ptr %slot_391
-  store i64 0, ptr %slot_393
-  br label %for_394
-for_394:
-  %t_398 = load i64, ptr %slot_393
-  %t_399 = icmp slt i64 %t_398, %t_392
-  br i1 %t_399, label %body_395, label %end_397
-body_395:
-  %t_400 = load i64, ptr %slot_316
-  %t_401 = icmp slt i64 %t_400, 0
-  store i1 %t_401, ptr %slot_402
-  br i1 %t_401, label %rhs_403, label %end_404
-rhs_403:
-  %t_405 = load ptr, ptr %slot_6
-  %t_406 = load i64, ptr %slot_393
-  %t_407 = call ptr @hkl_m_std.list.List__hklc.load.Package_at(ptr %t_405, i64 %t_406)
-  %t_408 = getelementptr %hkl_hklc.load.Package, ptr %t_407, i32 0, i32 0
-  %t_409 = load %hkl_std.string.String, ptr %t_408
-  store %hkl_std.string.String %t_409, ptr %slot_410
-  %t_411 = load %hkl_std.string.String, ptr %slot_323
-  store %hkl_std.string.String %t_411, ptr %slot_412
-  %t_413 = call i1 @hkl_eq_std.string.String(ptr %slot_410, ptr %slot_412)
-  store i1 %t_413, ptr %slot_402
-  br label %end_404
-end_404:
-  %t_414 = load i1, ptr %slot_402
-  br i1 %t_414, label %then_415, label %end_417
-then_415:
-  %t_418 = load i64, ptr %slot_393
-  store i64 %t_418, ptr %slot_316
-  br label %end_417
-end_417:
-  br label %step_396
-step_396:
-  %t_419 = load i64, ptr %slot_393
-  %t_420 = add i64 %t_419, 1
-  store i64 %t_420, ptr %slot_393
-  br label %for_394
-end_397:
-  %t_421 = load i64, ptr %slot_316
-  %t_422 = icmp slt i64 %t_421, 0
-  br i1 %t_422, label %then_423, label %end_425
-then_423:
-  %t_426 = load ptr, ptr %slot_6
-  store i1 false, ptr %live_324
-  %t_427 = load %hkl_std.string.String, ptr %slot_323
-  %t_428 = load ptr, ptr %slot_8
-  %t_429 = call %hkl_hklc.load.Package @hkl_f_hklc.load.open_package(%hkl_std.string.String %t_427, ptr %t_428)
-  store %hkl_hklc.load.Package %t_429, ptr %slot_430
-  store i1 true, ptr %live_431
-  %t_432 = load %hkl_hklc.load.Package, ptr %slot_430
-  store i1 false, ptr %live_431
-  call void @hkl_m_std.list.List__hklc.load.Package_push(ptr %t_426, %hkl_hklc.load.Package %t_432)
-  %t_433 = load i1, ptr %live_431
-  br i1 %t_433, label %then_434, label %end_435
-then_434:
-  call void @hkl_drop_hklc.load.Package(ptr %slot_430)
-  store i1 false, ptr %live_431
-  br label %end_435
-end_435:
-  %t_436 = load ptr, ptr %slot_6
-  %t_437 = call i64 @hkl_m_std.list.List__hklc.load.Package_len(ptr %t_436)
-  store i64 %t_437, ptr %slot_438
-  %t_439 = load i64, ptr %slot_438
-  %t_440 = call i64 @hkl_sub_int64(i64 %t_439, i64 1)
-  store i64 %t_440, ptr %slot_316
-  br label %end_425
-end_425:
-  store i64 1, ptr %slot_317
-  br label %end_387
-end_387:
-  %t_441 = load ptr, ptr %slot_6
-  %t_442 = load i64, ptr %slot_316
-  %t_443 = call ptr @hkl_m_std.list.List__hklc.load.Package_at(ptr %t_441, i64 %t_442)
-  %t_444 = getelementptr %hkl_hklc.load.Package, ptr %t_443, i32 0, i32 0
-  %t_445 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_444)
-  store { ptr, i64 } %t_445, ptr %slot_446
-  %t_447 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_446)
-  store %hkl_std.string.String %t_447, ptr %slot_448
-  store i1 true, ptr %live_449
-  store i1 false, ptr %live_449
-  %t_450 = load %hkl_std.string.String, ptr %slot_448
+  %t_382 = load i1, ptr %live_371
+  br i1 %t_382, label %then_383, label %end_384
+then_383:
+  call void @hkl_drop_std.string.String(ptr %slot_370)
+  store i1 false, ptr %live_371
+  br label %end_384
+end_384:
+  store i1 true, ptr %slot_328
+  br label %end_359
+end_359:
+  br label %step_339
+step_339:
+  %t_385 = load i64, ptr %slot_336
+  %t_386 = add i64 %t_385, 1
+  store i64 %t_386, ptr %slot_336
+  br label %for_337
+end_340:
+  %t_387 = load i1, ptr %slot_328
+  br i1 %t_387, label %then_388, label %end_390
+then_388:
+  %t_391 = sub i64 0, 1
+  store i64 %t_391, ptr %slot_319
+  %t_392 = load ptr, ptr %slot_6
+  %t_393 = call i64 @hkl_m_std.list.List__hklc.load.Package_len(ptr %t_392)
+  store i64 %t_393, ptr %slot_394
+  %t_395 = load i64, ptr %slot_394
+  store i64 0, ptr %slot_396
+  br label %for_397
+for_397:
+  %t_401 = load i64, ptr %slot_396
+  %t_402 = icmp slt i64 %t_401, %t_395
+  br i1 %t_402, label %body_398, label %end_400
+body_398:
+  %t_403 = load i64, ptr %slot_319
+  %t_404 = icmp slt i64 %t_403, 0
+  store i1 %t_404, ptr %slot_405
+  br i1 %t_404, label %rhs_406, label %end_407
+rhs_406:
+  %t_408 = load ptr, ptr %slot_6
+  %t_409 = load i64, ptr %slot_396
+  %t_410 = call ptr @hkl_m_std.list.List__hklc.load.Package_at(ptr %t_408, i64 %t_409)
+  %t_411 = getelementptr %hkl_hklc.load.Package, ptr %t_410, i32 0, i32 0
+  %t_412 = load %hkl_std.string.String, ptr %t_411
+  store %hkl_std.string.String %t_412, ptr %slot_413
+  %t_414 = load %hkl_std.string.String, ptr %slot_326
+  store %hkl_std.string.String %t_414, ptr %slot_415
+  %t_416 = call i1 @hkl_eq_std.string.String(ptr %slot_413, ptr %slot_415)
+  store i1 %t_416, ptr %slot_405
+  br label %end_407
+end_407:
+  %t_417 = load i1, ptr %slot_405
+  br i1 %t_417, label %then_418, label %end_420
+then_418:
+  %t_421 = load i64, ptr %slot_396
+  store i64 %t_421, ptr %slot_319
+  br label %end_420
+end_420:
+  br label %step_399
+step_399:
+  %t_422 = load i64, ptr %slot_396
+  %t_423 = add i64 %t_422, 1
+  store i64 %t_423, ptr %slot_396
+  br label %for_397
+end_400:
+  %t_424 = load i64, ptr %slot_319
+  %t_425 = icmp slt i64 %t_424, 0
+  br i1 %t_425, label %then_426, label %end_428
+then_426:
+  %t_429 = load ptr, ptr %slot_6
+  store i1 false, ptr %live_327
+  %t_430 = load %hkl_std.string.String, ptr %slot_326
+  %t_431 = load ptr, ptr %slot_8
+  %t_432 = call %hkl_hklc.load.Package @hkl_f_hklc.load.open_package(%hkl_std.string.String %t_430, ptr %t_431)
+  store %hkl_hklc.load.Package %t_432, ptr %slot_433
+  store i1 true, ptr %live_434
+  %t_435 = load %hkl_hklc.load.Package, ptr %slot_433
+  store i1 false, ptr %live_434
+  call void @hkl_m_std.list.List__hklc.load.Package_push(ptr %t_429, %hkl_hklc.load.Package %t_435)
+  %t_436 = load i1, ptr %live_434
+  br i1 %t_436, label %then_437, label %end_438
+then_437:
+  call void @hkl_drop_hklc.load.Package(ptr %slot_433)
+  store i1 false, ptr %live_434
+  br label %end_438
+end_438:
+  %t_439 = load ptr, ptr %slot_6
+  %t_440 = call i64 @hkl_m_std.list.List__hklc.load.Package_len(ptr %t_439)
+  store i64 %t_440, ptr %slot_441
+  %t_442 = load i64, ptr %slot_441
+  %t_443 = call i64 @hkl_sub_int64(i64 %t_442, i64 1)
+  store i64 %t_443, ptr %slot_319
+  br label %end_428
+end_428:
+  store i64 1, ptr %slot_320
+  br label %end_390
+end_390:
+  %t_444 = load ptr, ptr %slot_6
+  %t_445 = load i64, ptr %slot_319
+  %t_446 = call ptr @hkl_m_std.list.List__hklc.load.Package_at(ptr %t_444, i64 %t_445)
+  %t_447 = getelementptr %hkl_hklc.load.Package, ptr %t_446, i32 0, i32 0
+  %t_448 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_447)
+  store { ptr, i64 } %t_448, ptr %slot_449
+  %t_450 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_449)
   store %hkl_std.string.String %t_450, ptr %slot_451
   store i1 true, ptr %live_452
-  %t_453 = load i64, ptr %slot_317
-  %t_454 = load ptr, ptr %slot_2
-  %t_455 = call i64 @hkl_m_std.list.List__std.string.String_len(ptr %t_454)
-  store i64 %t_455, ptr %slot_456
-  %t_457 = load i64, ptr %slot_456
-  %t_458 = icmp eq i64 %t_453, %t_457
-  br i1 %t_458, label %then_459, label %end_461
-then_459:
-  %t_462 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_451)
-  store { ptr, i64 } %t_462, ptr %slot_463
-  store { ptr, i64 } { ptr @.str.9e9c4e059469034b, i64 3 }, ptr %slot_464
-  %t_465 = call %hkl_std.string.String @hkl_f_hklc.load.join_path(ptr %slot_463, ptr %slot_464)
-  store %hkl_std.string.String %t_465, ptr %slot_466
-  store i1 true, ptr %live_467
-  store i1 false, ptr %live_467
-  %t_468 = load %hkl_std.string.String, ptr %slot_466
+  store i1 false, ptr %live_452
+  %t_453 = load %hkl_std.string.String, ptr %slot_451
+  store %hkl_std.string.String %t_453, ptr %slot_454
+  store i1 true, ptr %live_455
+  %t_456 = load i64, ptr %slot_320
+  %t_457 = load ptr, ptr %slot_2
+  %t_458 = call i64 @hkl_m_std.list.List__std.string.String_len(ptr %t_457)
+  store i64 %t_458, ptr %slot_459
+  %t_460 = load i64, ptr %slot_459
+  %t_461 = icmp eq i64 %t_456, %t_460
+  br i1 %t_461, label %then_462, label %end_464
+then_462:
+  %t_465 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_454)
+  store { ptr, i64 } %t_465, ptr %slot_466
+  store { ptr, i64 } { ptr @.str.9e9c4e059469034b, i64 3 }, ptr %slot_467
+  %t_468 = call %hkl_std.string.String @hkl_f_hklc.load.join_path(ptr %slot_466, ptr %slot_467)
   store %hkl_std.string.String %t_468, ptr %slot_469
   store i1 true, ptr %live_470
-  %t_471 = load %hkl_std.string.String, ptr %slot_469
   store i1 false, ptr %live_470
-  %t_472 = load i1, ptr %live_452
-  br i1 %t_472, label %then_473, label %end_474
-then_473:
-  call void @hkl_drop_std.string.String(ptr %slot_451)
-  br label %end_474
-end_474:
-  store %hkl_std.string.String %t_471, ptr %slot_451
-  store i1 true, ptr %live_452
-  %t_475 = load i1, ptr %live_470
+  %t_471 = load %hkl_std.string.String, ptr %slot_469
+  store %hkl_std.string.String %t_471, ptr %slot_472
+  store i1 true, ptr %live_473
+  %t_474 = load %hkl_std.string.String, ptr %slot_472
+  store i1 false, ptr %live_473
+  %t_475 = load i1, ptr %live_455
   br i1 %t_475, label %then_476, label %end_477
 then_476:
-  call void @hkl_drop_std.string.String(ptr %slot_469)
-  store i1 false, ptr %live_470
+  call void @hkl_drop_std.string.String(ptr %slot_454)
   br label %end_477
 end_477:
-  %t_478 = load i1, ptr %live_467
+  store %hkl_std.string.String %t_474, ptr %slot_454
+  store i1 true, ptr %live_455
+  %t_478 = load i1, ptr %live_473
   br i1 %t_478, label %then_479, label %end_480
 then_479:
-  call void @hkl_drop_std.string.String(ptr %slot_466)
-  store i1 false, ptr %live_467
+  call void @hkl_drop_std.string.String(ptr %slot_472)
+  store i1 false, ptr %live_473
   br label %end_480
 end_480:
-  br label %end_461
-end_461:
-  %t_481 = load i64, ptr %slot_317
-  %t_482 = load ptr, ptr %slot_2
-  %t_483 = call i64 @hkl_m_std.list.List__std.string.String_len(ptr %t_482)
-  store i64 %t_483, ptr %slot_484
-  %t_485 = load i64, ptr %slot_484
-  store i64 %t_481, ptr %slot_486
-  br label %for_487
-for_487:
-  %t_491 = load i64, ptr %slot_486
-  %t_492 = icmp slt i64 %t_491, %t_485
-  br i1 %t_492, label %body_488, label %end_490
-body_488:
-  %t_493 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_451)
-  store { ptr, i64 } %t_493, ptr %slot_494
-  %t_495 = load ptr, ptr %slot_2
-  %t_496 = load i64, ptr %slot_486
-  %t_497 = call ptr @hkl_m_std.list.List__std.string.String_at(ptr %t_495, i64 %t_496)
-  %t_498 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_497)
-  store { ptr, i64 } %t_498, ptr %slot_499
-  %t_500 = call %hkl_std.string.String @hkl_f_hklc.load.join_path(ptr %slot_494, ptr %slot_499)
-  store %hkl_std.string.String %t_500, ptr %slot_501
-  store i1 true, ptr %live_502
-  store i1 false, ptr %live_502
-  %t_503 = load %hkl_std.string.String, ptr %slot_501
+  %t_481 = load i1, ptr %live_470
+  br i1 %t_481, label %then_482, label %end_483
+then_482:
+  call void @hkl_drop_std.string.String(ptr %slot_469)
+  store i1 false, ptr %live_470
+  br label %end_483
+end_483:
+  br label %end_464
+end_464:
+  %t_484 = load i64, ptr %slot_320
+  %t_485 = load ptr, ptr %slot_2
+  %t_486 = call i64 @hkl_m_std.list.List__std.string.String_len(ptr %t_485)
+  store i64 %t_486, ptr %slot_487
+  %t_488 = load i64, ptr %slot_487
+  store i64 %t_484, ptr %slot_489
+  br label %for_490
+for_490:
+  %t_494 = load i64, ptr %slot_489
+  %t_495 = icmp slt i64 %t_494, %t_488
+  br i1 %t_495, label %body_491, label %end_493
+body_491:
+  %t_496 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_454)
+  store { ptr, i64 } %t_496, ptr %slot_497
+  %t_498 = load ptr, ptr %slot_2
+  %t_499 = load i64, ptr %slot_489
+  %t_500 = call ptr @hkl_m_std.list.List__std.string.String_at(ptr %t_498, i64 %t_499)
+  %t_501 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_500)
+  store { ptr, i64 } %t_501, ptr %slot_502
+  %t_503 = call %hkl_std.string.String @hkl_f_hklc.load.join_path(ptr %slot_497, ptr %slot_502)
   store %hkl_std.string.String %t_503, ptr %slot_504
   store i1 true, ptr %live_505
-  %t_506 = load %hkl_std.string.String, ptr %slot_504
   store i1 false, ptr %live_505
-  %t_507 = load i1, ptr %live_452
-  br i1 %t_507, label %then_508, label %end_509
-then_508:
-  call void @hkl_drop_std.string.String(ptr %slot_451)
-  br label %end_509
-end_509:
-  store %hkl_std.string.String %t_506, ptr %slot_451
-  store i1 true, ptr %live_452
-  %t_510 = load i1, ptr %live_505
+  %t_506 = load %hkl_std.string.String, ptr %slot_504
+  store %hkl_std.string.String %t_506, ptr %slot_507
+  store i1 true, ptr %live_508
+  %t_509 = load %hkl_std.string.String, ptr %slot_507
+  store i1 false, ptr %live_508
+  %t_510 = load i1, ptr %live_455
   br i1 %t_510, label %then_511, label %end_512
 then_511:
-  call void @hkl_drop_std.string.String(ptr %slot_504)
-  store i1 false, ptr %live_505
+  call void @hkl_drop_std.string.String(ptr %slot_454)
   br label %end_512
 end_512:
-  %t_513 = load i1, ptr %live_502
+  store %hkl_std.string.String %t_509, ptr %slot_454
+  store i1 true, ptr %live_455
+  %t_513 = load i1, ptr %live_508
   br i1 %t_513, label %then_514, label %end_515
 then_514:
-  call void @hkl_drop_std.string.String(ptr %slot_501)
-  store i1 false, ptr %live_502
+  call void @hkl_drop_std.string.String(ptr %slot_507)
+  store i1 false, ptr %live_508
   br label %end_515
 end_515:
-  br label %step_489
-step_489:
-  %t_516 = load i64, ptr %slot_486
-  %t_517 = add i64 %t_516, 1
-  store i64 %t_517, ptr %slot_486
-  br label %for_487
-end_490:
-  store { ptr, i64 } { ptr @.str.1bc7f851db56f2ef, i64 4 }, ptr %slot_518
-  call void @hkl_m_std.string.String_push_str(ptr %slot_451, ptr %slot_518)
-  %t_519 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_451)
-  store { ptr, i64 } %t_519, ptr %slot_520
-  %t_521 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_520)
-  store %hkl_std.string.String %t_521, ptr %slot_522
-  store i1 true, ptr %live_523
-  store i1 false, ptr %live_523
-  %t_524 = load %hkl_std.string.String, ptr %slot_522
+  %t_516 = load i1, ptr %live_505
+  br i1 %t_516, label %then_517, label %end_518
+then_517:
+  call void @hkl_drop_std.string.String(ptr %slot_504)
+  store i1 false, ptr %live_505
+  br label %end_518
+end_518:
+  br label %step_492
+step_492:
+  %t_519 = load i64, ptr %slot_489
+  %t_520 = add i64 %t_519, 1
+  store i64 %t_520, ptr %slot_489
+  br label %for_490
+end_493:
+  store { ptr, i64 } { ptr @.str.1bc7f851db56f2ef, i64 4 }, ptr %slot_521
+  call void @hkl_m_std.string.String_push_str(ptr %slot_454, ptr %slot_521)
+  %t_522 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_454)
+  store { ptr, i64 } %t_522, ptr %slot_523
+  %t_524 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_523)
   store %hkl_std.string.String %t_524, ptr %slot_525
   store i1 true, ptr %live_526
-  %t_527 = load ptr, ptr %slot_10
-  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_528
-  %t_529 = call %hkl_std.string.String @hkl_f_hklc.load.join_path(ptr %t_527, ptr %slot_528)
-  store %hkl_std.string.String %t_529, ptr %slot_530
-  store i1 true, ptr %live_531
-  store i1 false, ptr %live_531
-  %t_532 = load %hkl_std.string.String, ptr %slot_530
+  store i1 false, ptr %live_526
+  %t_527 = load %hkl_std.string.String, ptr %slot_525
+  store %hkl_std.string.String %t_527, ptr %slot_528
+  store i1 true, ptr %live_529
+  %t_530 = load ptr, ptr %slot_10
+  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_531
+  %t_532 = call %hkl_std.string.String @hkl_f_hklc.load.join_path(ptr %t_530, ptr %slot_531)
   store %hkl_std.string.String %t_532, ptr %slot_533
   store i1 true, ptr %live_534
-  %t_535 = load ptr, ptr %slot_10
-  %t_536 = call i64 @hkl_m_str_len(ptr %t_535)
-  store i64 %t_536, ptr %slot_537
-  %t_538 = load i64, ptr %slot_537
-  %t_539 = icmp sgt i64 %t_538, 0
-  store i1 %t_539, ptr %slot_540
-  br i1 %t_539, label %rhs_541, label %end_542
-rhs_541:
-  %t_543 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_451)
-  store { ptr, i64 } %t_543, ptr %slot_544
-  %t_545 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_533)
-  store { ptr, i64 } %t_545, ptr %slot_546
-  %t_547 = call i1 @hkl_f_std.text.starts_with(ptr %slot_544, ptr %slot_546)
-  store i1 %t_547, ptr %slot_548
-  %t_549 = load i1, ptr %slot_548
-  store i1 %t_549, ptr %slot_540
-  br label %end_542
-end_542:
-  %t_550 = load i1, ptr %slot_540
-  br i1 %t_550, label %then_551, label %end_553
-then_551:
-  %t_554 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_451)
-  store { ptr, i64 } %t_554, ptr %slot_555
-  %t_556 = load { ptr, i64 }, ptr %slot_555
-  store { ptr, i64 } %t_556, ptr %slot_557
-  %t_558 = call i64 @hkl_m_std.string.String_len(ptr %slot_533)
-  store i64 %t_558, ptr %slot_559
-  %t_560 = load i64, ptr %slot_559
-  %t_561 = call i64 @hkl_m_str_len(ptr %slot_557)
+  store i1 false, ptr %live_534
+  %t_535 = load %hkl_std.string.String, ptr %slot_533
+  store %hkl_std.string.String %t_535, ptr %slot_536
+  store i1 true, ptr %live_537
+  %t_538 = load ptr, ptr %slot_10
+  %t_539 = call i64 @hkl_m_str_len(ptr %t_538)
+  store i64 %t_539, ptr %slot_540
+  %t_541 = load i64, ptr %slot_540
+  %t_542 = icmp sgt i64 %t_541, 0
+  store i1 %t_542, ptr %slot_543
+  br i1 %t_542, label %rhs_544, label %end_545
+rhs_544:
+  %t_546 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_454)
+  store { ptr, i64 } %t_546, ptr %slot_547
+  %t_548 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_536)
+  store { ptr, i64 } %t_548, ptr %slot_549
+  %t_550 = call i1 @hkl_f_std.text.starts_with(ptr %slot_547, ptr %slot_549)
+  store i1 %t_550, ptr %slot_551
+  %t_552 = load i1, ptr %slot_551
+  store i1 %t_552, ptr %slot_543
+  br label %end_545
+end_545:
+  %t_553 = load i1, ptr %slot_543
+  br i1 %t_553, label %then_554, label %end_556
+then_554:
+  %t_557 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_454)
+  store { ptr, i64 } %t_557, ptr %slot_558
+  %t_559 = load { ptr, i64 }, ptr %slot_558
+  store { ptr, i64 } %t_559, ptr %slot_560
+  %t_561 = call i64 @hkl_m_std.string.String_len(ptr %slot_536)
   store i64 %t_561, ptr %slot_562
   %t_563 = load i64, ptr %slot_562
-  %t_564 = getelementptr { ptr, i64 }, ptr %slot_557, i32 0, i32 0
-  %t_565 = getelementptr { ptr, i64 }, ptr %slot_557, i32 0, i32 1
-  %t_566 = load ptr, ptr %t_564
-  %t_567 = load i64, ptr %t_565
-  call void @hkl_f_hkl_range(i64 %t_560, i64 %t_563, i64 %t_567)
-  %t_568 = getelementptr i8, ptr %t_566, i64 %t_560
-  %t_569 = sub i64 %t_563, %t_560
-  %t_570 = insertvalue { ptr, i64 } zeroinitializer, ptr %t_568, 0
-  %t_571 = insertvalue { ptr, i64 } %t_570, i64 %t_569, 1
-  store { ptr, i64 } %t_571, ptr %slot_572
-  %t_573 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_572)
-  store %hkl_std.string.String %t_573, ptr %slot_574
-  store i1 true, ptr %live_575
-  store i1 false, ptr %live_575
-  %t_576 = load %hkl_std.string.String, ptr %slot_574
+  %t_564 = call i64 @hkl_m_str_len(ptr %slot_560)
+  store i64 %t_564, ptr %slot_565
+  %t_566 = load i64, ptr %slot_565
+  %t_567 = getelementptr { ptr, i64 }, ptr %slot_560, i32 0, i32 0
+  %t_568 = getelementptr { ptr, i64 }, ptr %slot_560, i32 0, i32 1
+  %t_569 = load ptr, ptr %t_567
+  %t_570 = load i64, ptr %t_568
+  call void @hkl_f_hkl_range(i64 %t_563, i64 %t_566, i64 %t_570)
+  %t_571 = getelementptr i8, ptr %t_569, i64 %t_563
+  %t_572 = sub i64 %t_566, %t_563
+  %t_573 = insertvalue { ptr, i64 } zeroinitializer, ptr %t_571, 0
+  %t_574 = insertvalue { ptr, i64 } %t_573, i64 %t_572, 1
+  store { ptr, i64 } %t_574, ptr %slot_575
+  %t_576 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_575)
   store %hkl_std.string.String %t_576, ptr %slot_577
   store i1 true, ptr %live_578
-  %t_579 = load %hkl_std.string.String, ptr %slot_577
   store i1 false, ptr %live_578
-  %t_580 = load i1, ptr %live_526
-  br i1 %t_580, label %then_581, label %end_582
-then_581:
-  call void @hkl_drop_std.string.String(ptr %slot_525)
-  br label %end_582
-end_582:
-  store %hkl_std.string.String %t_579, ptr %slot_525
-  store i1 true, ptr %live_526
-  %t_583 = load i1, ptr %live_578
+  %t_579 = load %hkl_std.string.String, ptr %slot_577
+  store %hkl_std.string.String %t_579, ptr %slot_580
+  store i1 true, ptr %live_581
+  %t_582 = load %hkl_std.string.String, ptr %slot_580
+  store i1 false, ptr %live_581
+  %t_583 = load i1, ptr %live_529
   br i1 %t_583, label %then_584, label %end_585
 then_584:
-  call void @hkl_drop_std.string.String(ptr %slot_577)
-  store i1 false, ptr %live_578
+  call void @hkl_drop_std.string.String(ptr %slot_528)
   br label %end_585
 end_585:
-  %t_586 = load i1, ptr %live_575
+  store %hkl_std.string.String %t_582, ptr %slot_528
+  store i1 true, ptr %live_529
+  %t_586 = load i1, ptr %live_581
   br i1 %t_586, label %then_587, label %end_588
 then_587:
-  call void @hkl_drop_std.string.String(ptr %slot_574)
-  store i1 false, ptr %live_575
+  call void @hkl_drop_std.string.String(ptr %slot_580)
+  store i1 false, ptr %live_581
   br label %end_588
 end_588:
-  br label %end_553
-end_553:
-  %t_589 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_451)
-  store { ptr, i64 } %t_589, ptr %slot_590
-  %t_591 = call i1 @hkl_f_std.fs.file_exists(ptr %slot_590)
-  store i1 %t_591, ptr %slot_592
-  %t_593 = load i1, ptr %slot_592
-  %t_594 = xor i1 %t_593, true
-  br i1 %t_594, label %then_595, label %end_597
-then_595:
-  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_599
-  %t_600 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_599)
-  store %hkl_std.string.String %t_600, ptr %slot_601
-  store i1 true, ptr %live_602
-  store i1 false, ptr %live_602
-  %t_603 = load %hkl_std.string.String, ptr %slot_601
+  %t_589 = load i1, ptr %live_578
+  br i1 %t_589, label %then_590, label %end_591
+then_590:
+  call void @hkl_drop_std.string.String(ptr %slot_577)
+  store i1 false, ptr %live_578
+  br label %end_591
+end_591:
+  br label %end_556
+end_556:
+  %t_592 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_454)
+  store { ptr, i64 } %t_592, ptr %slot_593
+  %t_594 = call i1 @hkl_f_std.fs.file_exists(ptr %slot_593)
+  store i1 %t_594, ptr %slot_595
+  %t_596 = load i1, ptr %slot_595
+  %t_597 = xor i1 %t_596, true
+  br i1 %t_597, label %then_598, label %end_600
+then_598:
+  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_602
+  %t_603 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_602)
   store %hkl_std.string.String %t_603, ptr %slot_604
   store i1 true, ptr %live_605
-  store { ptr, i64 } { ptr @.str.ddf206dd520cb895, i64 20 }, ptr %slot_606
-  call void @hkl_m_std.string.String_push_str(ptr %slot_604, ptr %slot_606)
-  call void @hkl_m_std.string.String_show(ptr %slot_20, ptr %slot_604)
-  store { ptr, i64 } { ptr @.str.c2bbfabb1d80dc78, i64 21 }, ptr %slot_607
-  call void @hkl_m_std.string.String_push_str(ptr %slot_604, ptr %slot_607)
-  call void @hkl_m_std.string.String_show(ptr %slot_525, ptr %slot_604)
-  store { ptr, i64 } { ptr @.str.2224a83b9e008033, i64 1 }, ptr %slot_608
-  call void @hkl_m_std.string.String_push_str(ptr %slot_604, ptr %slot_608)
-  %t_609 = load %hkl_std.string.String, ptr %slot_604
-  store %hkl_std.string.String %t_609, ptr %slot_598
   store i1 false, ptr %live_605
-  %t_610 = load i1, ptr %live_605
-  br i1 %t_610, label %then_611, label %end_612
-then_611:
-  call void @hkl_drop_std.string.String(ptr %slot_604)
-  store i1 false, ptr %live_605
-  br label %end_612
-end_612:
-  %t_613 = load i1, ptr %live_602
+  %t_606 = load %hkl_std.string.String, ptr %slot_604
+  store %hkl_std.string.String %t_606, ptr %slot_607
+  store i1 true, ptr %live_608
+  store { ptr, i64 } { ptr @.str.ddf206dd520cb895, i64 20 }, ptr %slot_609
+  call void @hkl_m_std.string.String_push_str(ptr %slot_607, ptr %slot_609)
+  call void @hkl_m_std.string.String_show(ptr %slot_22, ptr %slot_607)
+  store { ptr, i64 } { ptr @.str.c2bbfabb1d80dc78, i64 21 }, ptr %slot_610
+  call void @hkl_m_std.string.String_push_str(ptr %slot_607, ptr %slot_610)
+  call void @hkl_m_std.string.String_show(ptr %slot_528, ptr %slot_607)
+  store { ptr, i64 } { ptr @.str.2224a83b9e008033, i64 1 }, ptr %slot_611
+  call void @hkl_m_std.string.String_push_str(ptr %slot_607, ptr %slot_611)
+  %t_612 = load %hkl_std.string.String, ptr %slot_607
+  store %hkl_std.string.String %t_612, ptr %slot_601
+  store i1 false, ptr %live_608
+  %t_613 = load i1, ptr %live_608
   br i1 %t_613, label %then_614, label %end_615
 then_614:
-  call void @hkl_drop_std.string.String(ptr %slot_601)
-  store i1 false, ptr %live_602
+  call void @hkl_drop_std.string.String(ptr %slot_607)
+  store i1 false, ptr %live_608
   br label %end_615
 end_615:
-  store i1 true, ptr %live_616
-  store i1 false, ptr %live_616
-  %t_617 = load %hkl_std.string.String, ptr %slot_598
-  %t_618 = load i1, ptr %live_616
-  br i1 %t_618, label %then_619, label %end_620
-then_619:
-  call void @hkl_drop_std.string.String(ptr %slot_598)
-  store i1 false, ptr %live_616
-  br label %end_620
-end_620:
-  %t_621 = load i1, ptr %live_534
+  %t_616 = load i1, ptr %live_605
+  br i1 %t_616, label %then_617, label %end_618
+then_617:
+  call void @hkl_drop_std.string.String(ptr %slot_604)
+  store i1 false, ptr %live_605
+  br label %end_618
+end_618:
+  store i1 true, ptr %live_619
+  store i1 false, ptr %live_619
+  %t_620 = load %hkl_std.string.String, ptr %slot_601
+  %t_621 = load i1, ptr %live_619
   br i1 %t_621, label %then_622, label %end_623
 then_622:
-  call void @hkl_drop_std.string.String(ptr %slot_533)
-  store i1 false, ptr %live_534
+  call void @hkl_drop_std.string.String(ptr %slot_601)
+  store i1 false, ptr %live_619
   br label %end_623
 end_623:
-  %t_624 = load i1, ptr %live_531
+  %t_624 = load i1, ptr %live_537
   br i1 %t_624, label %then_625, label %end_626
 then_625:
-  call void @hkl_drop_std.string.String(ptr %slot_530)
-  store i1 false, ptr %live_531
+  call void @hkl_drop_std.string.String(ptr %slot_536)
+  store i1 false, ptr %live_537
   br label %end_626
 end_626:
-  %t_627 = load i1, ptr %live_526
+  %t_627 = load i1, ptr %live_534
   br i1 %t_627, label %then_628, label %end_629
 then_628:
-  call void @hkl_drop_std.string.String(ptr %slot_525)
-  store i1 false, ptr %live_526
+  call void @hkl_drop_std.string.String(ptr %slot_533)
+  store i1 false, ptr %live_534
   br label %end_629
 end_629:
-  %t_630 = load i1, ptr %live_523
+  %t_630 = load i1, ptr %live_529
   br i1 %t_630, label %then_631, label %end_632
 then_631:
-  call void @hkl_drop_std.string.String(ptr %slot_522)
-  store i1 false, ptr %live_523
+  call void @hkl_drop_std.string.String(ptr %slot_528)
+  store i1 false, ptr %live_529
   br label %end_632
 end_632:
-  %t_633 = load i1, ptr %live_452
+  %t_633 = load i1, ptr %live_526
   br i1 %t_633, label %then_634, label %end_635
 then_634:
-  call void @hkl_drop_std.string.String(ptr %slot_451)
-  store i1 false, ptr %live_452
+  call void @hkl_drop_std.string.String(ptr %slot_525)
+  store i1 false, ptr %live_526
   br label %end_635
 end_635:
-  %t_636 = load i1, ptr %live_449
+  %t_636 = load i1, ptr %live_455
   br i1 %t_636, label %then_637, label %end_638
 then_637:
-  call void @hkl_drop_std.string.String(ptr %slot_448)
-  store i1 false, ptr %live_449
+  call void @hkl_drop_std.string.String(ptr %slot_454)
+  store i1 false, ptr %live_455
   br label %end_638
 end_638:
-  %t_639 = load i1, ptr %live_324
+  %t_639 = load i1, ptr %live_452
   br i1 %t_639, label %then_640, label %end_641
 then_640:
-  call void @hkl_drop_std.string.String(ptr %slot_323)
-  store i1 false, ptr %live_324
+  call void @hkl_drop_std.string.String(ptr %slot_451)
+  store i1 false, ptr %live_452
   br label %end_641
 end_641:
-  %t_642 = load i1, ptr %live_321
+  %t_642 = load i1, ptr %live_327
   br i1 %t_642, label %then_643, label %end_644
 then_643:
-  call void @hkl_drop_std.string.String(ptr %slot_320)
-  store i1 false, ptr %live_321
+  call void @hkl_drop_std.string.String(ptr %slot_326)
+  store i1 false, ptr %live_327
   br label %end_644
 end_644:
-  %t_645 = load i1, ptr %live_21
+  %t_645 = load i1, ptr %live_324
   br i1 %t_645, label %then_646, label %end_647
 then_646:
-  call void @hkl_drop_std.string.String(ptr %slot_20)
-  store i1 false, ptr %live_21
+  call void @hkl_drop_std.string.String(ptr %slot_323)
+  store i1 false, ptr %live_324
   br label %end_647
 end_647:
-  %t_648 = load i1, ptr %live_18
+  %t_648 = load i1, ptr %live_23
   br i1 %t_648, label %then_649, label %end_650
 then_649:
-  call void @hkl_drop_std.string.String(ptr %slot_17)
-  store i1 false, ptr %live_18
+  call void @hkl_drop_std.string.String(ptr %slot_22)
+  store i1 false, ptr %live_23
   br label %end_650
 end_650:
-  ret %hkl_std.string.String %t_617
-dead_652:
-  %t_651 = load i1, ptr %live_616
-  br i1 %t_651, label %then_653, label %end_654
-then_653:
-  call void @hkl_drop_std.string.String(ptr %slot_598)
-  store i1 false, ptr %live_616
-  br label %end_654
-end_654:
-  br label %end_597
-end_597:
-  %t_655 = load ptr, ptr %slot_14
-  %t_656 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_451)
-  store { ptr, i64 } %t_656, ptr %slot_657
-  %t_658 = call %hkl_std.string.String @hkl_f_hklc.load.plain_path(ptr %slot_657)
-  store %hkl_std.string.String %t_658, ptr %slot_659
-  store i1 true, ptr %live_660
-  %t_661 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_659)
-  store { ptr, i64 } %t_661, ptr %slot_662
-  call void @hkl_m_std.string.String_push_str(ptr %t_655, ptr %slot_662)
-  %t_663 = load i1, ptr %live_660
-  br i1 %t_663, label %then_664, label %end_665
-then_664:
-  call void @hkl_drop_std.string.String(ptr %slot_659)
-  store i1 false, ptr %live_660
-  br label %end_665
-end_665:
-  %t_666 = load ptr, ptr %slot_12
-  %t_667 = load ptr, ptr %slot_14
-  %t_668 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_667)
-  store { ptr, i64 } %t_668, ptr %slot_669
-  %t_670 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_669)
-  store %hkl_std.string.String %t_670, ptr %slot_671
-  store i1 true, ptr %live_672
-  %t_673 = load %hkl_std.string.String, ptr %slot_671
-  store i1 false, ptr %live_526
-  %t_674 = load %hkl_std.string.String, ptr %slot_525
-  store i1 false, ptr %live_452
-  %t_675 = load %hkl_std.string.String, ptr %slot_451
-  %t_676 = load i64, ptr %slot_316
-  store i1 false, ptr %live_672
-  %t_677 = insertvalue %hkl_hklc.load.Pending zeroinitializer, %hkl_std.string.String %t_673, 0
-  %t_678 = insertvalue %hkl_hklc.load.Pending %t_677, %hkl_std.string.String %t_674, 1
-  %t_679 = insertvalue %hkl_hklc.load.Pending %t_678, %hkl_std.string.String %t_675, 2
-  %t_680 = insertvalue %hkl_hklc.load.Pending %t_679, i1 false, 3
-  %t_681 = insertvalue %hkl_hklc.load.Pending %t_680, i64 %t_676, 4
-  call void @hkl_m_std.list.List__hklc.load.Pending_push(ptr %t_666, %hkl_hklc.load.Pending %t_681)
-  %t_682 = load i1, ptr %live_672
-  br i1 %t_682, label %then_683, label %end_684
-then_683:
-  call void @hkl_drop_std.string.String(ptr %slot_671)
-  store i1 false, ptr %live_672
-  br label %end_684
-end_684:
-  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_685
-  %t_686 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_685)
-  store %hkl_std.string.String %t_686, ptr %slot_687
-  store i1 true, ptr %live_688
-  store i1 false, ptr %live_688
-  %t_689 = load %hkl_std.string.String, ptr %slot_687
-  %t_690 = load i1, ptr %live_688
-  br i1 %t_690, label %then_691, label %end_692
-then_691:
-  call void @hkl_drop_std.string.String(ptr %slot_687)
-  store i1 false, ptr %live_688
-  br label %end_692
-end_692:
-  %t_693 = load i1, ptr %live_534
+  %t_651 = load i1, ptr %live_20
+  br i1 %t_651, label %then_652, label %end_653
+then_652:
+  call void @hkl_drop_std.string.String(ptr %slot_19)
+  store i1 false, ptr %live_20
+  br label %end_653
+end_653:
+  ret %hkl_std.string.String %t_620
+dead_655:
+  %t_654 = load i1, ptr %live_619
+  br i1 %t_654, label %then_656, label %end_657
+then_656:
+  call void @hkl_drop_std.string.String(ptr %slot_601)
+  store i1 false, ptr %live_619
+  br label %end_657
+end_657:
+  br label %end_600
+end_600:
+  %t_658 = load ptr, ptr %slot_16
+  %t_659 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_454)
+  store { ptr, i64 } %t_659, ptr %slot_660
+  %t_661 = call %hkl_std.string.String @hkl_f_hklc.load.plain_path(ptr %slot_660)
+  store %hkl_std.string.String %t_661, ptr %slot_662
+  store i1 true, ptr %live_663
+  %t_664 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_662)
+  store { ptr, i64 } %t_664, ptr %slot_665
+  call void @hkl_m_std.string.String_push_str(ptr %t_658, ptr %slot_665)
+  %t_666 = load i1, ptr %live_663
+  br i1 %t_666, label %then_667, label %end_668
+then_667:
+  call void @hkl_drop_std.string.String(ptr %slot_662)
+  store i1 false, ptr %live_663
+  br label %end_668
+end_668:
+  %t_669 = load ptr, ptr %slot_14
+  %t_670 = load ptr, ptr %slot_16
+  %t_671 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_670)
+  store { ptr, i64 } %t_671, ptr %slot_672
+  %t_673 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_672)
+  store %hkl_std.string.String %t_673, ptr %slot_674
+  store i1 true, ptr %live_675
+  %t_676 = load %hkl_std.string.String, ptr %slot_674
+  store i1 false, ptr %live_529
+  %t_677 = load %hkl_std.string.String, ptr %slot_528
+  store i1 false, ptr %live_455
+  %t_678 = load %hkl_std.string.String, ptr %slot_454
+  %t_679 = load i64, ptr %slot_319
+  store i1 false, ptr %live_675
+  %t_680 = insertvalue %hkl_hklc.load.Pending zeroinitializer, %hkl_std.string.String %t_676, 0
+  %t_681 = insertvalue %hkl_hklc.load.Pending %t_680, %hkl_std.string.String %t_677, 1
+  %t_682 = insertvalue %hkl_hklc.load.Pending %t_681, %hkl_std.string.String %t_678, 2
+  %t_683 = insertvalue %hkl_hklc.load.Pending %t_682, i1 false, 3
+  %t_684 = insertvalue %hkl_hklc.load.Pending %t_683, i64 %t_679, 4
+  call void @hkl_m_std.list.List__hklc.load.Pending_push(ptr %t_669, %hkl_hklc.load.Pending %t_684)
+  %t_685 = load i1, ptr %live_675
+  br i1 %t_685, label %then_686, label %end_687
+then_686:
+  call void @hkl_drop_std.string.String(ptr %slot_674)
+  store i1 false, ptr %live_675
+  br label %end_687
+end_687:
+  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_688
+  %t_689 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_688)
+  store %hkl_std.string.String %t_689, ptr %slot_690
+  store i1 true, ptr %live_691
+  store i1 false, ptr %live_691
+  %t_692 = load %hkl_std.string.String, ptr %slot_690
+  %t_693 = load i1, ptr %live_691
   br i1 %t_693, label %then_694, label %end_695
 then_694:
-  call void @hkl_drop_std.string.String(ptr %slot_533)
-  store i1 false, ptr %live_534
+  call void @hkl_drop_std.string.String(ptr %slot_690)
+  store i1 false, ptr %live_691
   br label %end_695
 end_695:
-  %t_696 = load i1, ptr %live_531
+  %t_696 = load i1, ptr %live_537
   br i1 %t_696, label %then_697, label %end_698
 then_697:
-  call void @hkl_drop_std.string.String(ptr %slot_530)
-  store i1 false, ptr %live_531
+  call void @hkl_drop_std.string.String(ptr %slot_536)
+  store i1 false, ptr %live_537
   br label %end_698
 end_698:
-  %t_699 = load i1, ptr %live_526
+  %t_699 = load i1, ptr %live_534
   br i1 %t_699, label %then_700, label %end_701
 then_700:
-  call void @hkl_drop_std.string.String(ptr %slot_525)
-  store i1 false, ptr %live_526
-  br label %end_701
-end_701:
-  %t_702 = load i1, ptr %live_523
-  br i1 %t_702, label %then_703, label %end_704
-then_703:
-  call void @hkl_drop_std.string.String(ptr %slot_522)
-  store i1 false, ptr %live_523
-  br label %end_704
-end_704:
-  %t_705 = load i1, ptr %live_452
-  br i1 %t_705, label %then_706, label %end_707
-then_706:
-  call void @hkl_drop_std.string.String(ptr %slot_451)
-  store i1 false, ptr %live_452
-  br label %end_707
-end_707:
-  %t_708 = load i1, ptr %live_449
-  br i1 %t_708, label %then_709, label %end_710
-then_709:
-  call void @hkl_drop_std.string.String(ptr %slot_448)
-  store i1 false, ptr %live_449
-  br label %end_710
-end_710:
-  %t_711 = load i1, ptr %live_324
-  br i1 %t_711, label %then_712, label %end_713
-then_712:
-  call void @hkl_drop_std.string.String(ptr %slot_323)
-  store i1 false, ptr %live_324
-  br label %end_713
-end_713:
-  %t_714 = load i1, ptr %live_321
-  br i1 %t_714, label %then_715, label %end_716
-then_715:
-  call void @hkl_drop_std.string.String(ptr %slot_320)
-  store i1 false, ptr %live_321
-  br label %end_716
-end_716:
-  %t_717 = load i1, ptr %live_21
-  br i1 %t_717, label %then_718, label %end_719
-then_718:
-  call void @hkl_drop_std.string.String(ptr %slot_20)
-  store i1 false, ptr %live_21
-  br label %end_719
-end_719:
-  %t_720 = load i1, ptr %live_18
-  br i1 %t_720, label %then_721, label %end_722
-then_721:
-  call void @hkl_drop_std.string.String(ptr %slot_17)
-  store i1 false, ptr %live_18
-  br label %end_722
-end_722:
-  ret %hkl_std.string.String %t_689
-dead_724:
-  %t_723 = load i1, ptr %live_688
-  br i1 %t_723, label %then_725, label %end_726
-then_725:
-  call void @hkl_drop_std.string.String(ptr %slot_687)
-  store i1 false, ptr %live_688
-  br label %end_726
-end_726:
-  %t_727 = load i1, ptr %live_534
-  br i1 %t_727, label %then_728, label %end_729
-then_728:
   call void @hkl_drop_std.string.String(ptr %slot_533)
   store i1 false, ptr %live_534
-  br label %end_729
-end_729:
-  %t_730 = load i1, ptr %live_531
-  br i1 %t_730, label %then_731, label %end_732
-then_731:
-  call void @hkl_drop_std.string.String(ptr %slot_530)
-  store i1 false, ptr %live_531
-  br label %end_732
-end_732:
-  %t_733 = load i1, ptr %live_526
-  br i1 %t_733, label %then_734, label %end_735
-then_734:
+  br label %end_701
+end_701:
+  %t_702 = load i1, ptr %live_529
+  br i1 %t_702, label %then_703, label %end_704
+then_703:
+  call void @hkl_drop_std.string.String(ptr %slot_528)
+  store i1 false, ptr %live_529
+  br label %end_704
+end_704:
+  %t_705 = load i1, ptr %live_526
+  br i1 %t_705, label %then_706, label %end_707
+then_706:
   call void @hkl_drop_std.string.String(ptr %slot_525)
   store i1 false, ptr %live_526
-  br label %end_735
-end_735:
-  %t_736 = load i1, ptr %live_523
-  br i1 %t_736, label %then_737, label %end_738
-then_737:
-  call void @hkl_drop_std.string.String(ptr %slot_522)
-  store i1 false, ptr %live_523
-  br label %end_738
-end_738:
-  %t_739 = load i1, ptr %live_452
-  br i1 %t_739, label %then_740, label %end_741
-then_740:
+  br label %end_707
+end_707:
+  %t_708 = load i1, ptr %live_455
+  br i1 %t_708, label %then_709, label %end_710
+then_709:
+  call void @hkl_drop_std.string.String(ptr %slot_454)
+  store i1 false, ptr %live_455
+  br label %end_710
+end_710:
+  %t_711 = load i1, ptr %live_452
+  br i1 %t_711, label %then_712, label %end_713
+then_712:
   call void @hkl_drop_std.string.String(ptr %slot_451)
   store i1 false, ptr %live_452
-  br label %end_741
-end_741:
-  %t_742 = load i1, ptr %live_449
-  br i1 %t_742, label %then_743, label %end_744
-then_743:
-  call void @hkl_drop_std.string.String(ptr %slot_448)
-  store i1 false, ptr %live_449
-  br label %end_744
-end_744:
-  %t_745 = load i1, ptr %live_324
-  br i1 %t_745, label %then_746, label %end_747
-then_746:
+  br label %end_713
+end_713:
+  %t_714 = load i1, ptr %live_327
+  br i1 %t_714, label %then_715, label %end_716
+then_715:
+  call void @hkl_drop_std.string.String(ptr %slot_326)
+  store i1 false, ptr %live_327
+  br label %end_716
+end_716:
+  %t_717 = load i1, ptr %live_324
+  br i1 %t_717, label %then_718, label %end_719
+then_718:
   call void @hkl_drop_std.string.String(ptr %slot_323)
   store i1 false, ptr %live_324
+  br label %end_719
+end_719:
+  %t_720 = load i1, ptr %live_23
+  br i1 %t_720, label %then_721, label %end_722
+then_721:
+  call void @hkl_drop_std.string.String(ptr %slot_22)
+  store i1 false, ptr %live_23
+  br label %end_722
+end_722:
+  %t_723 = load i1, ptr %live_20
+  br i1 %t_723, label %then_724, label %end_725
+then_724:
+  call void @hkl_drop_std.string.String(ptr %slot_19)
+  store i1 false, ptr %live_20
+  br label %end_725
+end_725:
+  ret %hkl_std.string.String %t_692
+dead_727:
+  %t_726 = load i1, ptr %live_691
+  br i1 %t_726, label %then_728, label %end_729
+then_728:
+  call void @hkl_drop_std.string.String(ptr %slot_690)
+  store i1 false, ptr %live_691
+  br label %end_729
+end_729:
+  %t_730 = load i1, ptr %live_537
+  br i1 %t_730, label %then_731, label %end_732
+then_731:
+  call void @hkl_drop_std.string.String(ptr %slot_536)
+  store i1 false, ptr %live_537
+  br label %end_732
+end_732:
+  %t_733 = load i1, ptr %live_534
+  br i1 %t_733, label %then_734, label %end_735
+then_734:
+  call void @hkl_drop_std.string.String(ptr %slot_533)
+  store i1 false, ptr %live_534
+  br label %end_735
+end_735:
+  %t_736 = load i1, ptr %live_529
+  br i1 %t_736, label %then_737, label %end_738
+then_737:
+  call void @hkl_drop_std.string.String(ptr %slot_528)
+  store i1 false, ptr %live_529
+  br label %end_738
+end_738:
+  %t_739 = load i1, ptr %live_526
+  br i1 %t_739, label %then_740, label %end_741
+then_740:
+  call void @hkl_drop_std.string.String(ptr %slot_525)
+  store i1 false, ptr %live_526
+  br label %end_741
+end_741:
+  %t_742 = load i1, ptr %live_455
+  br i1 %t_742, label %then_743, label %end_744
+then_743:
+  call void @hkl_drop_std.string.String(ptr %slot_454)
+  store i1 false, ptr %live_455
+  br label %end_744
+end_744:
+  %t_745 = load i1, ptr %live_452
+  br i1 %t_745, label %then_746, label %end_747
+then_746:
+  call void @hkl_drop_std.string.String(ptr %slot_451)
+  store i1 false, ptr %live_452
   br label %end_747
 end_747:
-  %t_748 = load i1, ptr %live_321
+  %t_748 = load i1, ptr %live_327
   br i1 %t_748, label %then_749, label %end_750
 then_749:
-  call void @hkl_drop_std.string.String(ptr %slot_320)
-  store i1 false, ptr %live_321
+  call void @hkl_drop_std.string.String(ptr %slot_326)
+  store i1 false, ptr %live_327
   br label %end_750
 end_750:
-  %t_751 = load i1, ptr %live_21
+  %t_751 = load i1, ptr %live_324
   br i1 %t_751, label %then_752, label %end_753
 then_752:
-  call void @hkl_drop_std.string.String(ptr %slot_20)
-  store i1 false, ptr %live_21
+  call void @hkl_drop_std.string.String(ptr %slot_323)
+  store i1 false, ptr %live_324
   br label %end_753
 end_753:
-  %t_754 = load i1, ptr %live_18
+  %t_754 = load i1, ptr %live_23
   br i1 %t_754, label %then_755, label %end_756
 then_755:
-  call void @hkl_drop_std.string.String(ptr %slot_17)
-  store i1 false, ptr %live_18
+  call void @hkl_drop_std.string.String(ptr %slot_22)
+  store i1 false, ptr %live_23
   br label %end_756
 end_756:
+  %t_757 = load i1, ptr %live_20
+  br i1 %t_757, label %then_758, label %end_759
+then_758:
+  call void @hkl_drop_std.string.String(ptr %slot_19)
+  store i1 false, ptr %live_20
+  br label %end_759
+end_759:
   ret %hkl_std.string.String zeroinitializer
 }
 
@@ -465801,570 +466082,603 @@ entry:
   %slot_231 = alloca %hkl_std.string.String
   %live_232 = alloca i1
   store i1 false, ptr %live_232
-  %slot_234 = alloca { ptr, i64 }
-  %slot_237 = alloca %hkl_std.list.List__std.string.String
-  %live_238 = alloca i1
-  store i1 false, ptr %live_238
-  %slot_240 = alloca %hkl_hklc.packages.PackageGraph
-  %live_241 = alloca i1
-  store i1 false, ptr %live_241
-  %slot_243 = alloca %hkl_hklc.packages.PackageGraph
-  %live_244 = alloca i1
-  store i1 false, ptr %live_244
-  %slot_247 = alloca i64
-  %slot_254 = alloca %hkl_std.list.List__hklc.ast.Diag
+  %slot_234 = alloca i64
+  %slot_237 = alloca i1
+  %slot_239 = alloca { ptr, i64 }
+  %slot_241 = alloca %hkl_std.string.String
+  %live_242 = alloca i1
+  store i1 false, ptr %live_242
+  %slot_244 = alloca %hkl_std.string.String
+  %live_245 = alloca i1
+  store i1 false, ptr %live_245
+  %slot_252 = alloca { ptr, i64 }
+  %slot_254 = alloca %hkl_std.string.String
   %live_255 = alloca i1
   store i1 false, ptr %live_255
-  %slot_257 = alloca %hkl_std.list.List__hklc.ast.Diag
+  %slot_257 = alloca %hkl_std.string.String
   %live_258 = alloca i1
   store i1 false, ptr %live_258
-  %slot_261 = alloca i64
-  %slot_263 = alloca i64
-  %slot_274 = alloca { ptr, i64 }
-  %slot_278 = alloca %hkl_hklc.ast.Diag
-  %live_279 = alloca i1
-  store i1 false, ptr %live_279
-  %slot_287 = alloca %hkl_std.list.List__hklc.load.SourceFile
-  %live_288 = alloca i1
-  store i1 false, ptr %live_288
-  %slot_291 = alloca %hkl_std.list.List__hklc.ast.Item
-  %live_292 = alloca i1
-  store i1 false, ptr %live_292
-  %slot_295 = alloca %hkl_hklc.ast.Module
-  %live_296 = alloca i1
-  store i1 false, ptr %live_296
-  %slot_300 = alloca %hkl_hklc.load.Link
-  %live_301 = alloca i1
-  store i1 false, ptr %live_301
-  %slot_303 = alloca { ptr, i64 }
-  %slot_305 = alloca %hkl_std.string.String
-  %live_306 = alloca i1
-  store i1 false, ptr %live_306
-  %slot_309 = alloca %hkl_hklc.ast.CodeUnits
-  %live_310 = alloca i1
-  store i1 false, ptr %live_310
-  %slot_312 = alloca { ptr, i64 }
-  %slot_314 = alloca %hkl_std.string.String
+  %slot_270 = alloca { ptr, i64 }
+  %slot_273 = alloca %hkl_std.list.List__std.string.String
+  %live_274 = alloca i1
+  store i1 false, ptr %live_274
+  %slot_276 = alloca %hkl_hklc.packages.PackageGraph
+  %live_277 = alloca i1
+  store i1 false, ptr %live_277
+  %slot_279 = alloca %hkl_hklc.packages.PackageGraph
+  %live_280 = alloca i1
+  store i1 false, ptr %live_280
+  %slot_283 = alloca i64
+  %slot_290 = alloca %hkl_std.list.List__hklc.ast.Diag
+  %live_291 = alloca i1
+  store i1 false, ptr %live_291
+  %slot_293 = alloca %hkl_std.list.List__hklc.ast.Diag
+  %live_294 = alloca i1
+  store i1 false, ptr %live_294
+  %slot_297 = alloca i64
+  %slot_299 = alloca i64
+  %slot_310 = alloca { ptr, i64 }
+  %slot_314 = alloca %hkl_hklc.ast.Diag
   %live_315 = alloca i1
   store i1 false, ptr %live_315
-  %slot_317 = alloca { ptr, i64 }
-  %slot_319 = alloca %hkl_std.string.String
-  %live_320 = alloca i1
-  store i1 false, ptr %live_320
-  %slot_323 = alloca %hkl_std.list.List__std.string.String
+  %slot_323 = alloca %hkl_std.list.List__hklc.load.SourceFile
   %live_324 = alloca i1
   store i1 false, ptr %live_324
-  %slot_430 = alloca %hkl_std.list.List__hklc.load.SourceFile
-  %live_431 = alloca i1
-  store i1 false, ptr %live_431
-  %slot_433 = alloca %hkl_std.list.List__hklc.load.SourceFile
-  %live_434 = alloca i1
-  store i1 false, ptr %live_434
-  %slot_436 = alloca %hkl_std.list.List__hklc.ast.Diag
-  %live_437 = alloca i1
-  store i1 false, ptr %live_437
-  %slot_439 = alloca %hkl_std.list.List__hklc.ast.Diag
-  %live_440 = alloca i1
-  store i1 false, ptr %live_440
-  %slot_442 = alloca %hkl_std.list.List__hklc.load.Package
-  %live_443 = alloca i1
-  store i1 false, ptr %live_443
-  %slot_445 = alloca %hkl_std.list.List__hklc.load.Package
-  %live_446 = alloca i1
-  store i1 false, ptr %live_446
-  %slot_448 = alloca { ptr, i64 }
-  %slot_450 = alloca %hkl_std.string.String
-  %live_451 = alloca i1
-  store i1 false, ptr %live_451
-  %slot_454 = alloca %hkl_hklc.load.Package
-  %live_455 = alloca i1
-  store i1 false, ptr %live_455
-  %slot_464 = alloca %hkl_std.map.Map__std.string.String__int64
-  %live_465 = alloca i1
-  store i1 false, ptr %live_465
-  %slot_467 = alloca %hkl_std.map.Map__std.string.String__int64
-  %live_468 = alloca i1
-  store i1 false, ptr %live_468
-  %slot_470 = alloca %hkl_std.list.List__hklc.link.LinkFile
-  %live_471 = alloca i1
-  store i1 false, ptr %live_471
-  %slot_473 = alloca %hkl_std.list.List__hklc.link.LinkFile
-  %live_474 = alloca i1
-  store i1 false, ptr %live_474
-  %slot_476 = alloca %hkl_std.list.List__std.string.String
-  %live_477 = alloca i1
-  store i1 false, ptr %live_477
-  %slot_479 = alloca %hkl_std.list.List__std.string.String
-  %live_480 = alloca i1
-  store i1 false, ptr %live_480
-  %slot_482 = alloca %hkl_std.list.List__std.list.List__hklc.load.Wanted
-  %live_483 = alloca i1
-  store i1 false, ptr %live_483
-  %slot_485 = alloca %hkl_std.list.List__std.list.List__hklc.load.Wanted
-  %live_486 = alloca i1
-  store i1 false, ptr %live_486
-  %slot_488 = alloca %hkl_std.list.List__hklc.load.Pending
-  %live_489 = alloca i1
-  store i1 false, ptr %live_489
-  %slot_491 = alloca %hkl_std.list.List__hklc.load.Pending
-  %live_492 = alloca i1
-  store i1 false, ptr %live_492
-  %slot_493 = alloca { ptr, i64 }
-  %slot_495 = alloca %hkl_std.string.String
-  %live_496 = alloca i1
-  store i1 false, ptr %live_496
-  %slot_500 = alloca %hkl_std.string.String
-  %live_501 = alloca i1
-  store i1 false, ptr %live_501
-  %slot_504 = alloca { ptr, i64 }
-  %slot_506 = alloca %hkl_std.string.String
+  %slot_327 = alloca %hkl_std.list.List__hklc.ast.Item
+  %live_328 = alloca i1
+  store i1 false, ptr %live_328
+  %slot_331 = alloca %hkl_hklc.ast.Module
+  %live_332 = alloca i1
+  store i1 false, ptr %live_332
+  %slot_336 = alloca %hkl_hklc.load.Link
+  %live_337 = alloca i1
+  store i1 false, ptr %live_337
+  %slot_339 = alloca { ptr, i64 }
+  %slot_341 = alloca %hkl_std.string.String
+  %live_342 = alloca i1
+  store i1 false, ptr %live_342
+  %slot_345 = alloca %hkl_hklc.ast.CodeUnits
+  %live_346 = alloca i1
+  store i1 false, ptr %live_346
+  %slot_348 = alloca { ptr, i64 }
+  %slot_350 = alloca %hkl_std.string.String
+  %live_351 = alloca i1
+  store i1 false, ptr %live_351
+  %slot_353 = alloca { ptr, i64 }
+  %slot_355 = alloca %hkl_std.string.String
+  %live_356 = alloca i1
+  store i1 false, ptr %live_356
+  %slot_359 = alloca %hkl_std.list.List__std.string.String
+  %live_360 = alloca i1
+  store i1 false, ptr %live_360
+  %slot_472 = alloca %hkl_std.list.List__hklc.load.SourceFile
+  %live_473 = alloca i1
+  store i1 false, ptr %live_473
+  %slot_475 = alloca %hkl_std.list.List__hklc.load.SourceFile
+  %live_476 = alloca i1
+  store i1 false, ptr %live_476
+  %slot_478 = alloca %hkl_std.list.List__hklc.ast.Diag
+  %live_479 = alloca i1
+  store i1 false, ptr %live_479
+  %slot_481 = alloca %hkl_std.list.List__hklc.ast.Diag
+  %live_482 = alloca i1
+  store i1 false, ptr %live_482
+  %slot_484 = alloca %hkl_std.list.List__hklc.load.Package
+  %live_485 = alloca i1
+  store i1 false, ptr %live_485
+  %slot_487 = alloca %hkl_std.list.List__hklc.load.Package
+  %live_488 = alloca i1
+  store i1 false, ptr %live_488
+  %slot_490 = alloca { ptr, i64 }
+  %slot_492 = alloca %hkl_std.string.String
+  %live_493 = alloca i1
+  store i1 false, ptr %live_493
+  %slot_496 = alloca %hkl_hklc.load.Package
+  %live_497 = alloca i1
+  store i1 false, ptr %live_497
+  %slot_506 = alloca %hkl_std.map.Map__std.string.String__int64
   %live_507 = alloca i1
   store i1 false, ptr %live_507
-  %slot_523 = alloca { ptr, i64 }
-  %slot_524 = alloca { ptr, i64 }
-  %slot_526 = alloca %hkl_hklc.load.Pending
-  %live_527 = alloca i1
-  store i1 false, ptr %live_527
-  %slot_532 = alloca i64
-  %slot_534 = alloca %hkl_std.list.List__hklc.load.Pending
-  %live_535 = alloca i1
-  store i1 false, ptr %live_535
-  %slot_537 = alloca %hkl_std.list.List__hklc.load.Pending
+  %slot_509 = alloca %hkl_std.map.Map__std.string.String__int64
+  %live_510 = alloca i1
+  store i1 false, ptr %live_510
+  %slot_512 = alloca %hkl_std.list.List__hklc.link.LinkFile
+  %live_513 = alloca i1
+  store i1 false, ptr %live_513
+  %slot_515 = alloca %hkl_std.list.List__hklc.link.LinkFile
+  %live_516 = alloca i1
+  store i1 false, ptr %live_516
+  %slot_518 = alloca %hkl_std.list.List__std.string.String
+  %live_519 = alloca i1
+  store i1 false, ptr %live_519
+  %slot_521 = alloca %hkl_std.list.List__std.string.String
+  %live_522 = alloca i1
+  store i1 false, ptr %live_522
+  %slot_524 = alloca %hkl_std.list.List__std.list.List__hklc.load.Wanted
+  %live_525 = alloca i1
+  store i1 false, ptr %live_525
+  %slot_527 = alloca %hkl_std.list.List__std.list.List__hklc.load.Wanted
+  %live_528 = alloca i1
+  store i1 false, ptr %live_528
+  %slot_530 = alloca %hkl_std.list.List__hklc.load.Pending
+  %live_531 = alloca i1
+  store i1 false, ptr %live_531
+  %slot_533 = alloca %hkl_std.list.List__hklc.load.Pending
+  %live_534 = alloca i1
+  store i1 false, ptr %live_534
+  %slot_535 = alloca { ptr, i64 }
+  %slot_537 = alloca %hkl_std.string.String
   %live_538 = alloca i1
   store i1 false, ptr %live_538
-  %slot_544 = alloca i64
-  %slot_548 = alloca %hkl_hklc.load.Pending
-  %live_549 = alloca i1
-  store i1 false, ptr %live_549
-  %slot_551 = alloca %hkl_hklc.load.Pending
-  %live_552 = alloca i1
-  store i1 false, ptr %live_552
-  %slot_555 = alloca i1
-  %slot_566 = alloca { ptr, i64 }
-  %slot_568 = alloca %hkl_std.string.String
-  %live_569 = alloca i1
-  store i1 false, ptr %live_569
-  %slot_571 = alloca %hkl_std.string.String
-  %live_572 = alloca i1
-  store i1 false, ptr %live_572
-  %slot_580 = alloca { ptr, i64 }
-  %slot_582 = alloca { ptr, i64 }
-  %slot_585 = alloca { ptr, i64 }
-  %slot_587 = alloca i1
-  %slot_595 = alloca { ptr, i64 }
-  %slot_597 = alloca %hkl_std.string.String
-  %live_598 = alloca i1
-  store i1 false, ptr %live_598
-  %slot_600 = alloca %hkl_std.string.String
-  %live_601 = alloca i1
-  store i1 false, ptr %live_601
-  %slot_602 = alloca %hkl_std.string.String
-  %slot_603 = alloca { ptr, i64 }
-  %slot_605 = alloca %hkl_std.string.String
-  %live_606 = alloca i1
-  store i1 false, ptr %live_606
-  %slot_608 = alloca %hkl_std.string.String
-  %live_609 = alloca i1
-  store i1 false, ptr %live_609
-  %slot_610 = alloca { ptr, i64 }
-  %slot_611 = alloca { ptr, i64 }
-  %live_619 = alloca i1
-  store i1 false, ptr %live_619
-  %slot_621 = alloca { ptr, i64 }
-  %slot_625 = alloca %hkl_hklc.ast.Diag
+  %slot_540 = alloca %hkl_std.string.String
+  %live_541 = alloca i1
+  store i1 false, ptr %live_541
+  %slot_542 = alloca i64
+  %slot_548 = alloca { ptr, i64 }
+  %slot_550 = alloca %hkl_std.string.String
+  %live_551 = alloca i1
+  store i1 false, ptr %live_551
+  %slot_553 = alloca %hkl_std.string.String
+  %live_554 = alloca i1
+  store i1 false, ptr %live_554
+  %slot_567 = alloca { ptr, i64 }
+  %slot_569 = alloca %hkl_std.string.String
+  %live_570 = alloca i1
+  store i1 false, ptr %live_570
+  %slot_574 = alloca %hkl_std.string.String
+  %live_575 = alloca i1
+  store i1 false, ptr %live_575
+  %slot_578 = alloca { ptr, i64 }
+  %slot_580 = alloca %hkl_std.string.String
+  %live_581 = alloca i1
+  store i1 false, ptr %live_581
+  %slot_598 = alloca { ptr, i64 }
+  %slot_599 = alloca { ptr, i64 }
+  %slot_601 = alloca { ptr, i64 }
+  %slot_603 = alloca %hkl_hklc.load.Pending
+  %live_604 = alloca i1
+  store i1 false, ptr %live_604
+  %slot_609 = alloca i64
+  %slot_611 = alloca %hkl_std.list.List__hklc.load.Pending
+  %live_612 = alloca i1
+  store i1 false, ptr %live_612
+  %slot_614 = alloca %hkl_std.list.List__hklc.load.Pending
+  %live_615 = alloca i1
+  store i1 false, ptr %live_615
+  %slot_621 = alloca i64
+  %slot_625 = alloca %hkl_hklc.load.Pending
   %live_626 = alloca i1
   store i1 false, ptr %live_626
-  %slot_660 = alloca { ptr, i64 }
-  %slot_662 = alloca i1
-  %slot_669 = alloca i64
-  %slot_672 = alloca i64
-  %slot_677 = alloca %hkl_std.list.List__hklc.ast.Item
+  %slot_628 = alloca %hkl_hklc.load.Pending
+  %live_629 = alloca i1
+  store i1 false, ptr %live_629
+  %slot_632 = alloca i1
+  %slot_643 = alloca { ptr, i64 }
+  %slot_645 = alloca %hkl_std.string.String
+  %live_646 = alloca i1
+  store i1 false, ptr %live_646
+  %slot_648 = alloca %hkl_std.string.String
+  %live_649 = alloca i1
+  store i1 false, ptr %live_649
+  %slot_657 = alloca { ptr, i64 }
+  %slot_659 = alloca { ptr, i64 }
+  %slot_662 = alloca { ptr, i64 }
+  %slot_664 = alloca i1
+  %slot_672 = alloca { ptr, i64 }
+  %slot_674 = alloca %hkl_std.string.String
+  %live_675 = alloca i1
+  store i1 false, ptr %live_675
+  %slot_677 = alloca %hkl_std.string.String
   %live_678 = alloca i1
   store i1 false, ptr %live_678
-  %slot_680 = alloca %hkl_std.list.List__hklc.ast.Item
-  %live_681 = alloca i1
-  store i1 false, ptr %live_681
-  %slot_683 = alloca { ptr, i64 }
+  %slot_679 = alloca %hkl_std.string.String
+  %slot_680 = alloca { ptr, i64 }
+  %slot_682 = alloca %hkl_std.string.String
+  %live_683 = alloca i1
+  store i1 false, ptr %live_683
+  %slot_685 = alloca %hkl_std.string.String
+  %live_686 = alloca i1
+  store i1 false, ptr %live_686
   %slot_687 = alloca { ptr, i64 }
-  %slot_689 = alloca %hkl_std.string.String
-  %live_690 = alloca i1
-  store i1 false, ptr %live_690
-  %slot_692 = alloca { ptr, i64 }
-  %slot_701 = alloca { ptr, i64 }
-  %slot_703 = alloca %hkl_std.string.String
-  %live_704 = alloca i1
-  store i1 false, ptr %live_704
-  %slot_710 = alloca { ptr, i64 }
-  %slot_712 = alloca %hkl_std.string.String
-  %live_713 = alloca i1
-  store i1 false, ptr %live_713
-  %slot_731 = alloca { ptr, i64 }
-  %slot_733 = alloca %hkl_std.string.String
-  %live_734 = alloca i1
-  store i1 false, ptr %live_734
+  %slot_688 = alloca { ptr, i64 }
+  %live_696 = alloca i1
+  store i1 false, ptr %live_696
+  %slot_698 = alloca { ptr, i64 }
+  %slot_702 = alloca %hkl_hklc.ast.Diag
+  %live_703 = alloca i1
+  store i1 false, ptr %live_703
   %slot_738 = alloca { ptr, i64 }
-  %slot_740 = alloca %hkl_std.string.String
-  %live_741 = alloca i1
-  store i1 false, ptr %live_741
-  %slot_745 = alloca { ptr, i64 }
-  %slot_747 = alloca %hkl_std.string.String
-  %live_748 = alloca i1
-  store i1 false, ptr %live_748
+  %slot_740 = alloca i1
+  %slot_747 = alloca i64
+  %slot_750 = alloca i64
+  %slot_755 = alloca %hkl_std.list.List__hklc.ast.Item
+  %live_756 = alloca i1
+  store i1 false, ptr %live_756
+  %slot_758 = alloca %hkl_std.list.List__hklc.ast.Item
+  %live_759 = alloca i1
+  store i1 false, ptr %live_759
+  %slot_761 = alloca { ptr, i64 }
+  %slot_765 = alloca { ptr, i64 }
+  %slot_767 = alloca %hkl_std.string.String
+  %live_768 = alloca i1
+  store i1 false, ptr %live_768
   %slot_770 = alloca { ptr, i64 }
-  %slot_772 = alloca %hkl_std.string.String
-  %live_773 = alloca i1
-  store i1 false, ptr %live_773
-  %slot_776 = alloca i64
-  %slot_783 = alloca { ptr, i64 }
-  %slot_785 = alloca %hkl_std.string.String
-  %live_786 = alloca i1
-  store i1 false, ptr %live_786
-  %slot_792 = alloca %hkl_std.list.List__hklc.ast.Item
-  %live_793 = alloca i1
-  store i1 false, ptr %live_793
-  %slot_796 = alloca %hkl_std.list.List__hklc.link.LinkImport
-  %live_797 = alloca i1
-  store i1 false, ptr %live_797
-  %slot_804 = alloca %hkl_hklc.link.LinkFile
-  %live_805 = alloca i1
-  store i1 false, ptr %live_805
-  %slot_807 = alloca %hkl_std.list.List__hklc.load.Wanted
-  %live_808 = alloca i1
-  store i1 false, ptr %live_808
-  %slot_810 = alloca %hkl_std.list.List__hklc.load.Wanted
-  %live_811 = alloca i1
-  store i1 false, ptr %live_811
-  %slot_817 = alloca i64
-  %slot_821 = alloca i64
-  %slot_825 = alloca %hkl_hklc.ast.Item
+  %slot_779 = alloca { ptr, i64 }
+  %slot_781 = alloca %hkl_std.string.String
+  %live_782 = alloca i1
+  store i1 false, ptr %live_782
+  %slot_788 = alloca { ptr, i64 }
+  %slot_790 = alloca %hkl_std.string.String
+  %live_791 = alloca i1
+  store i1 false, ptr %live_791
+  %slot_809 = alloca { ptr, i64 }
+  %slot_811 = alloca %hkl_std.string.String
+  %live_812 = alloca i1
+  store i1 false, ptr %live_812
+  %slot_816 = alloca { ptr, i64 }
+  %slot_818 = alloca %hkl_std.string.String
+  %live_819 = alloca i1
+  store i1 false, ptr %live_819
+  %slot_823 = alloca { ptr, i64 }
+  %slot_825 = alloca %hkl_std.string.String
   %live_826 = alloca i1
   store i1 false, ptr %live_826
-  %slot_828 = alloca %hkl_hklc.ast.Item
-  %live_829 = alloca i1
-  store i1 false, ptr %live_829
-  %slot_839 = alloca ptr
-  %slot_840 = alloca { ptr, i64 }
-  %slot_842 = alloca %hkl_std.string.String
-  %live_843 = alloca i1
-  store i1 false, ptr %live_843
-  %slot_845 = alloca %hkl_std.string.String
-  %live_846 = alloca i1
-  store i1 false, ptr %live_846
-  %slot_852 = alloca { ptr, i64 }
-  %slot_854 = alloca %hkl_std.string.String
-  %live_855 = alloca i1
-  store i1 false, ptr %live_855
-  %slot_857 = alloca %hkl_std.string.String
-  %live_858 = alloca i1
-  store i1 false, ptr %live_858
-  %slot_860 = alloca i64
-  %slot_867 = alloca { ptr, i64 }
-  %slot_871 = alloca %hkl_hklc.ast.Diag
-  %live_872 = alloca i1
-  store i1 false, ptr %live_872
-  %slot_878 = alloca %hkl_std.list.List__std.string.String
-  %live_879 = alloca i1
-  store i1 false, ptr %live_879
-  %slot_881 = alloca %hkl_std.list.List__std.string.String
-  %live_882 = alloca i1
-  store i1 false, ptr %live_882
-  %slot_891 = alloca ptr
-  %slot_894 = alloca { ptr, i64 }
-  %slot_896 = alloca %hkl_std.string.String
-  %live_897 = alloca i1
-  store i1 false, ptr %live_897
-  %slot_910 = alloca i64
-  %slot_912 = alloca i64
-  %slot_924 = alloca { ptr, i64 }
-  %slot_926 = alloca %hkl_std.string.String
-  %live_927 = alloca i1
-  store i1 false, ptr %live_927
-  %slot_938 = alloca { i1, %hkl_std.list.List__std.string.String }
-  %live_939 = alloca i1
-  store i1 false, ptr %live_939
-  %slot_947 = alloca %hkl_hklc.ast.Visibility
-  %slot_948 = alloca %hkl_hklc.ast.Visibility
-  %slot_1040 = alloca i64
-  %slot_1042 = alloca i64
-  %slot_1052 = alloca i64
-  %slot_1054 = alloca i64
-  %slot_1065 = alloca ptr
-  %slot_1069 = alloca i1
-  %slot_1077 = alloca ptr
-  %slot_1080 = alloca i64
-  %slot_1082 = alloca %hkl_std.list.List__std.string.String
-  %live_1083 = alloca i1
-  store i1 false, ptr %live_1083
-  %slot_1085 = alloca %hkl_std.list.List__std.string.String
-  %live_1086 = alloca i1
-  store i1 false, ptr %live_1086
-  %slot_1090 = alloca i64
-  %slot_1092 = alloca i64
-  %slot_1104 = alloca { ptr, i64 }
-  %slot_1106 = alloca %hkl_std.string.String
-  %live_1107 = alloca i1
-  store i1 false, ptr %live_1107
-  %slot_1122 = alloca { i1, %hkl_std.list.List__std.string.String }
-  %live_1123 = alloca i1
-  store i1 false, ptr %live_1123
-  %slot_1152 = alloca { ptr, i64 }
-  %slot_1154 = alloca %hkl_std.string.String
-  %live_1155 = alloca i1
-  store i1 false, ptr %live_1155
-  %slot_1157 = alloca %hkl_std.string.String
-  %live_1158 = alloca i1
-  store i1 false, ptr %live_1158
-  %slot_1160 = alloca { ptr, i64 }
-  %slot_1164 = alloca { ptr, i64 }
-  %slot_1166 = alloca %hkl_std.string.String
-  %live_1167 = alloca i1
-  store i1 false, ptr %live_1167
-  %slot_1169 = alloca %hkl_std.string.String
-  %live_1170 = alloca i1
-  store i1 false, ptr %live_1170
+  %slot_848 = alloca { ptr, i64 }
+  %slot_850 = alloca %hkl_std.string.String
+  %live_851 = alloca i1
+  store i1 false, ptr %live_851
+  %slot_854 = alloca i64
+  %slot_861 = alloca { ptr, i64 }
+  %slot_863 = alloca %hkl_std.string.String
+  %live_864 = alloca i1
+  store i1 false, ptr %live_864
+  %slot_870 = alloca %hkl_std.list.List__hklc.ast.Item
+  %live_871 = alloca i1
+  store i1 false, ptr %live_871
+  %slot_874 = alloca %hkl_std.list.List__hklc.link.LinkImport
+  %live_875 = alloca i1
+  store i1 false, ptr %live_875
+  %slot_882 = alloca %hkl_hklc.link.LinkFile
+  %live_883 = alloca i1
+  store i1 false, ptr %live_883
+  %slot_885 = alloca %hkl_std.list.List__hklc.load.Wanted
+  %live_886 = alloca i1
+  store i1 false, ptr %live_886
+  %slot_888 = alloca %hkl_std.list.List__hklc.load.Wanted
+  %live_889 = alloca i1
+  store i1 false, ptr %live_889
+  %slot_895 = alloca i64
+  %slot_899 = alloca i64
+  %slot_903 = alloca %hkl_hklc.ast.Item
+  %live_904 = alloca i1
+  store i1 false, ptr %live_904
+  %slot_906 = alloca %hkl_hklc.ast.Item
+  %live_907 = alloca i1
+  store i1 false, ptr %live_907
+  %slot_917 = alloca ptr
+  %slot_918 = alloca { ptr, i64 }
+  %slot_920 = alloca %hkl_std.string.String
+  %live_921 = alloca i1
+  store i1 false, ptr %live_921
+  %slot_923 = alloca %hkl_std.string.String
+  %live_924 = alloca i1
+  store i1 false, ptr %live_924
+  %slot_930 = alloca { ptr, i64 }
+  %slot_932 = alloca { ptr, i64 }
+  %slot_934 = alloca %hkl_std.string.String
+  %live_935 = alloca i1
+  store i1 false, ptr %live_935
+  %slot_937 = alloca %hkl_std.string.String
+  %live_938 = alloca i1
+  store i1 false, ptr %live_938
+  %slot_940 = alloca i64
+  %slot_947 = alloca { ptr, i64 }
+  %slot_951 = alloca %hkl_hklc.ast.Diag
+  %live_952 = alloca i1
+  store i1 false, ptr %live_952
+  %slot_958 = alloca %hkl_std.list.List__std.string.String
+  %live_959 = alloca i1
+  store i1 false, ptr %live_959
+  %slot_961 = alloca %hkl_std.list.List__std.string.String
+  %live_962 = alloca i1
+  store i1 false, ptr %live_962
+  %slot_971 = alloca ptr
+  %slot_974 = alloca { ptr, i64 }
+  %slot_976 = alloca %hkl_std.string.String
+  %live_977 = alloca i1
+  store i1 false, ptr %live_977
+  %slot_990 = alloca i64
+  %slot_992 = alloca i64
+  %slot_1004 = alloca { ptr, i64 }
+  %slot_1006 = alloca %hkl_std.string.String
+  %live_1007 = alloca i1
+  store i1 false, ptr %live_1007
+  %slot_1018 = alloca { i1, %hkl_std.list.List__std.string.String }
+  %live_1019 = alloca i1
+  store i1 false, ptr %live_1019
+  %slot_1027 = alloca %hkl_hklc.ast.Visibility
+  %slot_1028 = alloca %hkl_hklc.ast.Visibility
+  %slot_1120 = alloca i64
+  %slot_1122 = alloca i64
+  %slot_1132 = alloca i64
+  %slot_1134 = alloca i64
+  %slot_1145 = alloca ptr
+  %slot_1149 = alloca i1
+  %slot_1157 = alloca ptr
+  %slot_1160 = alloca i64
+  %slot_1162 = alloca %hkl_std.list.List__std.string.String
+  %live_1163 = alloca i1
+  store i1 false, ptr %live_1163
+  %slot_1165 = alloca %hkl_std.list.List__std.string.String
+  %live_1166 = alloca i1
+  store i1 false, ptr %live_1166
+  %slot_1170 = alloca i64
   %slot_1172 = alloca i64
-  %slot_1179 = alloca { ptr, i64 }
-  %slot_1183 = alloca %hkl_hklc.ast.Diag
-  %live_1184 = alloca i1
-  store i1 false, ptr %live_1184
-  %slot_1192 = alloca { ptr, i64 }
-  %slot_1194 = alloca %hkl_std.string.String
-  %live_1195 = alloca i1
-  store i1 false, ptr %live_1195
-  %slot_1197 = alloca %hkl_std.string.String
-  %live_1198 = alloca i1
-  store i1 false, ptr %live_1198
-  %slot_1202 = alloca i1
-  %slot_1205 = alloca { ptr, i64 }
-  %slot_1207 = alloca i1
-  %slot_1211 = alloca i1
-  %slot_1214 = alloca { ptr, i64 }
-  %slot_1216 = alloca i1
-  %slot_1226 = alloca { ptr, i64 }
-  %slot_1227 = alloca { ptr, i64 }
-  %slot_1229 = alloca %hkl_std.string.String
-  %live_1230 = alloca i1
-  store i1 false, ptr %live_1230
-  %slot_1232 = alloca %hkl_std.string.String
-  %live_1233 = alloca i1
-  store i1 false, ptr %live_1233
+  %slot_1184 = alloca { ptr, i64 }
+  %slot_1186 = alloca %hkl_std.string.String
+  %live_1187 = alloca i1
+  store i1 false, ptr %live_1187
+  %slot_1202 = alloca { i1, %hkl_std.list.List__std.string.String }
+  %live_1203 = alloca i1
+  store i1 false, ptr %live_1203
+  %slot_1232 = alloca { ptr, i64 }
   %slot_1234 = alloca %hkl_std.string.String
-  %slot_1235 = alloca { ptr, i64 }
+  %live_1235 = alloca i1
+  store i1 false, ptr %live_1235
   %slot_1237 = alloca %hkl_std.string.String
   %live_1238 = alloca i1
   store i1 false, ptr %live_1238
-  %slot_1240 = alloca %hkl_std.string.String
-  %live_1241 = alloca i1
-  store i1 false, ptr %live_1241
-  %slot_1242 = alloca { ptr, i64 }
-  %slot_1243 = alloca { ptr, i64 }
+  %slot_1240 = alloca { ptr, i64 }
   %slot_1244 = alloca { ptr, i64 }
-  %live_1252 = alloca i1
-  store i1 false, ptr %live_1252
-  %slot_1254 = alloca { ptr, i64 }
-  %slot_1258 = alloca %hkl_hklc.ast.Diag
-  %live_1259 = alloca i1
-  store i1 false, ptr %live_1259
-  %slot_1274 = alloca i64
-  %slot_1282 = alloca %hkl_std.list.List__hklc.ast.Item
-  %live_1283 = alloca i1
-  store i1 false, ptr %live_1283
-  %slot_1286 = alloca %hkl_hklc.ast.Module
-  %live_1287 = alloca i1
-  store i1 false, ptr %live_1287
-  %slot_1291 = alloca %hkl_hklc.load.Link
-  %live_1292 = alloca i1
-  store i1 false, ptr %live_1292
+  %slot_1246 = alloca %hkl_std.string.String
+  %live_1247 = alloca i1
+  store i1 false, ptr %live_1247
+  %slot_1249 = alloca %hkl_std.string.String
+  %live_1250 = alloca i1
+  store i1 false, ptr %live_1250
+  %slot_1252 = alloca i64
+  %slot_1259 = alloca { ptr, i64 }
+  %slot_1263 = alloca %hkl_hklc.ast.Diag
+  %live_1264 = alloca i1
+  store i1 false, ptr %live_1264
+  %slot_1272 = alloca { ptr, i64 }
+  %slot_1274 = alloca %hkl_std.string.String
+  %live_1275 = alloca i1
+  store i1 false, ptr %live_1275
+  %slot_1277 = alloca %hkl_std.string.String
+  %live_1278 = alloca i1
+  store i1 false, ptr %live_1278
+  %slot_1282 = alloca i1
+  %slot_1285 = alloca { ptr, i64 }
+  %slot_1287 = alloca i1
+  %slot_1291 = alloca i1
   %slot_1294 = alloca { ptr, i64 }
-  %slot_1296 = alloca %hkl_std.string.String
-  %live_1297 = alloca i1
-  store i1 false, ptr %live_1297
-  %slot_1300 = alloca %hkl_hklc.ast.CodeUnits
-  %live_1301 = alloca i1
-  store i1 false, ptr %live_1301
-  %slot_1303 = alloca { ptr, i64 }
-  %slot_1305 = alloca %hkl_std.string.String
-  %live_1306 = alloca i1
-  store i1 false, ptr %live_1306
-  %slot_1308 = alloca { ptr, i64 }
-  %slot_1310 = alloca %hkl_std.string.String
-  %live_1311 = alloca i1
-  store i1 false, ptr %live_1311
-  %slot_1314 = alloca %hkl_std.list.List__std.string.String
-  %live_1315 = alloca i1
-  store i1 false, ptr %live_1315
-  %slot_1475 = alloca %hkl_hklc.load.Link
-  %live_1476 = alloca i1
-  store i1 false, ptr %live_1476
-  %slot_1478 = alloca %hkl_hklc.load.Link
-  %live_1479 = alloca i1
-  store i1 false, ptr %live_1479
-  %slot_1481 = alloca i64
-  %slot_1483 = alloca i64
-  %slot_1493 = alloca ptr
-  %slot_1497 = alloca i64
-  %slot_1499 = alloca i64
-  %slot_1512 = alloca i1
-  %slot_1524 = alloca { ptr, i64 }
-  %slot_1526 = alloca %hkl_std.string.String
-  %live_1527 = alloca i1
-  store i1 false, ptr %live_1527
-  %slot_1537 = alloca i64
-  %slot_1539 = alloca i64
-  %slot_1552 = alloca { ptr, i64 }
-  %slot_1554 = alloca %hkl_std.string.String
-  %live_1555 = alloca i1
-  store i1 false, ptr %live_1555
-  %slot_1565 = alloca i64
-  %slot_1567 = alloca i64
-  %slot_1580 = alloca { ptr, i64 }
-  %slot_1582 = alloca %hkl_std.string.String
-  %live_1583 = alloca i1
-  store i1 false, ptr %live_1583
-  %slot_1593 = alloca i64
-  %slot_1595 = alloca i64
-  %slot_1608 = alloca { ptr, i64 }
-  %slot_1610 = alloca %hkl_std.string.String
-  %live_1611 = alloca i1
-  store i1 false, ptr %live_1611
-  %slot_1621 = alloca i64
-  %slot_1622 = alloca { ptr, i64 }
-  %slot_1624 = alloca %hkl_std.string.String
-  %live_1625 = alloca i1
-  store i1 false, ptr %live_1625
-  %slot_1627 = alloca %hkl_std.string.String
-  %live_1628 = alloca i1
-  store i1 false, ptr %live_1628
-  %slot_1630 = alloca i1
-  %slot_1636 = alloca ptr
-  %slot_1640 = alloca %hkl_std.list.List__std.string.String
-  %live_1641 = alloca i1
-  store i1 false, ptr %live_1641
-  %slot_1643 = alloca %hkl_std.list.List__std.string.String
-  %live_1644 = alloca i1
-  store i1 false, ptr %live_1644
-  %slot_1646 = alloca %hkl_std.list.List__std.string.String
+  %slot_1296 = alloca i1
+  %slot_1306 = alloca { ptr, i64 }
+  %slot_1307 = alloca { ptr, i64 }
+  %slot_1309 = alloca %hkl_std.string.String
+  %live_1310 = alloca i1
+  store i1 false, ptr %live_1310
+  %slot_1312 = alloca %hkl_std.string.String
+  %live_1313 = alloca i1
+  store i1 false, ptr %live_1313
+  %slot_1314 = alloca %hkl_std.string.String
+  %slot_1315 = alloca { ptr, i64 }
+  %slot_1317 = alloca %hkl_std.string.String
+  %live_1318 = alloca i1
+  store i1 false, ptr %live_1318
+  %slot_1320 = alloca %hkl_std.string.String
+  %live_1321 = alloca i1
+  store i1 false, ptr %live_1321
+  %slot_1322 = alloca { ptr, i64 }
+  %slot_1323 = alloca { ptr, i64 }
+  %slot_1324 = alloca { ptr, i64 }
+  %live_1332 = alloca i1
+  store i1 false, ptr %live_1332
+  %slot_1334 = alloca { ptr, i64 }
+  %slot_1338 = alloca %hkl_hklc.ast.Diag
+  %live_1339 = alloca i1
+  store i1 false, ptr %live_1339
+  %slot_1354 = alloca i64
+  %slot_1362 = alloca %hkl_std.list.List__hklc.ast.Item
+  %live_1363 = alloca i1
+  store i1 false, ptr %live_1363
+  %slot_1366 = alloca %hkl_hklc.ast.Module
+  %live_1367 = alloca i1
+  store i1 false, ptr %live_1367
+  %slot_1371 = alloca %hkl_hklc.load.Link
+  %live_1372 = alloca i1
+  store i1 false, ptr %live_1372
+  %slot_1374 = alloca { ptr, i64 }
+  %slot_1376 = alloca %hkl_std.string.String
+  %live_1377 = alloca i1
+  store i1 false, ptr %live_1377
+  %slot_1380 = alloca %hkl_hklc.ast.CodeUnits
+  %live_1381 = alloca i1
+  store i1 false, ptr %live_1381
+  %slot_1383 = alloca { ptr, i64 }
+  %slot_1385 = alloca %hkl_std.string.String
+  %live_1386 = alloca i1
+  store i1 false, ptr %live_1386
+  %slot_1388 = alloca { ptr, i64 }
+  %slot_1390 = alloca %hkl_std.string.String
+  %live_1391 = alloca i1
+  store i1 false, ptr %live_1391
+  %slot_1394 = alloca %hkl_std.list.List__std.string.String
+  %live_1395 = alloca i1
+  store i1 false, ptr %live_1395
+  %slot_1567 = alloca %hkl_hklc.load.Link
+  %live_1568 = alloca i1
+  store i1 false, ptr %live_1568
+  %slot_1570 = alloca %hkl_hklc.load.Link
+  %live_1571 = alloca i1
+  store i1 false, ptr %live_1571
+  %slot_1573 = alloca i64
+  %slot_1575 = alloca i64
+  %slot_1585 = alloca ptr
+  %slot_1589 = alloca i64
+  %slot_1591 = alloca i64
+  %slot_1604 = alloca i1
+  %slot_1616 = alloca { ptr, i64 }
+  %slot_1618 = alloca %hkl_std.string.String
+  %live_1619 = alloca i1
+  store i1 false, ptr %live_1619
+  %slot_1629 = alloca i64
+  %slot_1631 = alloca i64
+  %slot_1644 = alloca { ptr, i64 }
+  %slot_1646 = alloca %hkl_std.string.String
   %live_1647 = alloca i1
   store i1 false, ptr %live_1647
-  %slot_1649 = alloca %hkl_std.list.List__std.string.String
-  %live_1650 = alloca i1
-  store i1 false, ptr %live_1650
-  %slot_1652 = alloca %hkl_std.list.List__hklc.token.Span
-  %live_1653 = alloca i1
-  store i1 false, ptr %live_1653
-  %slot_1655 = alloca %hkl_std.list.List__hklc.token.Span
-  %live_1656 = alloca i1
-  store i1 false, ptr %live_1656
-  %slot_1658 = alloca i64
-  %slot_1660 = alloca i64
-  %slot_1669 = alloca ptr
-  %slot_1673 = alloca { ptr, i64 }
-  %slot_1677 = alloca { ptr, i64 }
-  %slot_1682 = alloca %hkl_std.string.String
-  %live_1683 = alloca i1
-  store i1 false, ptr %live_1683
-  %slot_1692 = alloca i64
-  %slot_1699 = alloca i64
-  %slot_1709 = alloca %hkl_hklc.ast.CodeUnits
-  %live_1710 = alloca i1
-  store i1 false, ptr %live_1710
-  %slot_1712 = alloca %hkl_hklc.ast.CodeUnits
-  %live_1713 = alloca i1
-  store i1 false, ptr %live_1713
-  %slot_1715 = alloca i64
-  %slot_1723 = alloca %hkl_std.list.List__hklc.ast.Item
-  %live_1724 = alloca i1
-  store i1 false, ptr %live_1724
-  %slot_1727 = alloca %hkl_hklc.ast.Module
-  %live_1728 = alloca i1
-  store i1 false, ptr %live_1728
-  %slot_1734 = alloca %hkl_hklc.ast.CodeUnits
-  %live_1735 = alloca i1
-  store i1 false, ptr %live_1735
-  %slot_1737 = alloca { ptr, i64 }
-  %slot_1739 = alloca %hkl_std.string.String
-  %live_1740 = alloca i1
-  store i1 false, ptr %live_1740
-  %slot_1742 = alloca { ptr, i64 }
-  %slot_1744 = alloca %hkl_std.string.String
+  %slot_1657 = alloca i64
+  %slot_1659 = alloca i64
+  %slot_1672 = alloca { ptr, i64 }
+  %slot_1674 = alloca %hkl_std.string.String
+  %live_1675 = alloca i1
+  store i1 false, ptr %live_1675
+  %slot_1685 = alloca i64
+  %slot_1687 = alloca i64
+  %slot_1700 = alloca { ptr, i64 }
+  %slot_1702 = alloca %hkl_std.string.String
+  %live_1703 = alloca i1
+  store i1 false, ptr %live_1703
+  %slot_1713 = alloca i64
+  %slot_1714 = alloca { ptr, i64 }
+  %slot_1716 = alloca %hkl_std.string.String
+  %live_1717 = alloca i1
+  store i1 false, ptr %live_1717
+  %slot_1719 = alloca %hkl_std.string.String
+  %live_1720 = alloca i1
+  store i1 false, ptr %live_1720
+  %slot_1722 = alloca i1
+  %slot_1728 = alloca ptr
+  %slot_1732 = alloca %hkl_std.list.List__std.string.String
+  %live_1733 = alloca i1
+  store i1 false, ptr %live_1733
+  %slot_1735 = alloca %hkl_std.list.List__std.string.String
+  %live_1736 = alloca i1
+  store i1 false, ptr %live_1736
+  %slot_1738 = alloca %hkl_std.list.List__std.string.String
+  %live_1739 = alloca i1
+  store i1 false, ptr %live_1739
+  %slot_1741 = alloca %hkl_std.list.List__std.string.String
+  %live_1742 = alloca i1
+  store i1 false, ptr %live_1742
+  %slot_1744 = alloca %hkl_std.list.List__hklc.token.Span
   %live_1745 = alloca i1
   store i1 false, ptr %live_1745
-  %slot_1748 = alloca %hkl_std.list.List__std.string.String
-  %live_1749 = alloca i1
-  store i1 false, ptr %live_1749
-  %slot_1933 = alloca %hkl_std.list.List__hklc.ast.Item
-  %live_1934 = alloca i1
-  store i1 false, ptr %live_1934
-  %slot_1936 = alloca %hkl_std.list.List__hklc.ast.Item
-  %live_1937 = alloca i1
-  store i1 false, ptr %live_1937
-  %slot_1939 = alloca %hkl_std.list.List__int64
-  %live_1940 = alloca i1
-  store i1 false, ptr %live_1940
-  %slot_1942 = alloca %hkl_std.list.List__int64
-  %live_1943 = alloca i1
-  store i1 false, ptr %live_1943
-  %slot_1945 = alloca %hkl_std.list.List__std.list.List__hklc.ast.FileImport
-  %live_1946 = alloca i1
-  store i1 false, ptr %live_1946
-  %slot_1948 = alloca %hkl_std.list.List__std.list.List__hklc.ast.FileImport
-  %live_1949 = alloca i1
-  store i1 false, ptr %live_1949
-  %slot_1951 = alloca %hkl_std.list.List__int64
-  %live_1952 = alloca i1
-  store i1 false, ptr %live_1952
-  %slot_1954 = alloca %hkl_std.list.List__int64
-  %live_1955 = alloca i1
-  store i1 false, ptr %live_1955
-  %slot_1957 = alloca i64
-  %slot_1959 = alloca i64
-  %slot_1975 = alloca %hkl_std.list.List__hklc.ast.FileImport
-  %live_1976 = alloca i1
-  store i1 false, ptr %live_1976
-  %slot_1978 = alloca %hkl_std.list.List__hklc.ast.FileImport
-  %live_1979 = alloca i1
-  store i1 false, ptr %live_1979
-  %slot_1984 = alloca i64
-  %slot_1986 = alloca i64
-  %slot_2007 = alloca { i1, %hkl_std.list.List__std.string.String }
-  %live_2008 = alloca i1
-  store i1 false, ptr %live_2008
-  %slot_2030 = alloca %hkl_std.list.List__std.list.List__std.string.String
-  %live_2031 = alloca i1
-  store i1 false, ptr %live_2031
-  %slot_2033 = alloca %hkl_std.list.List__std.list.List__std.string.String
-  %live_2034 = alloca i1
-  store i1 false, ptr %live_2034
-  %slot_2036 = alloca i64
-  %slot_2038 = alloca i64
-  %slot_2048 = alloca %hkl_std.list.List__std.string.String
-  %live_2049 = alloca i1
-  store i1 false, ptr %live_2049
-  %slot_2063 = alloca %hkl_std.list.List__hklc.ast.Written
-  %live_2064 = alloca i1
-  store i1 false, ptr %live_2064
-  %slot_2075 = alloca %hkl_hklc.ast.Module
-  %live_2076 = alloca i1
-  store i1 false, ptr %live_2076
-  %slot_2079 = alloca { ptr, i64 }
-  %slot_2081 = alloca %hkl_std.string.String
-  %live_2082 = alloca i1
-  store i1 false, ptr %live_2082
-  %slot_2084 = alloca %hkl_std.string.String
-  %live_2085 = alloca i1
-  store i1 false, ptr %live_2085
-  %slot_2087 = alloca %hkl_std.list.List__std.string.String
-  %live_2088 = alloca i1
-  store i1 false, ptr %live_2088
-  %slot_2090 = alloca %hkl_std.list.List__std.string.String
-  %live_2091 = alloca i1
-  store i1 false, ptr %live_2091
-  %slot_2094 = alloca i64
-  %slot_2096 = alloca i64
-  %slot_2107 = alloca { ptr, i64 }
-  %slot_2109 = alloca %hkl_std.string.String
-  %live_2110 = alloca i1
-  store i1 false, ptr %live_2110
+  %slot_1747 = alloca %hkl_std.list.List__hklc.token.Span
+  %live_1748 = alloca i1
+  store i1 false, ptr %live_1748
+  %slot_1750 = alloca i64
+  %slot_1752 = alloca i64
+  %slot_1761 = alloca ptr
+  %slot_1765 = alloca { ptr, i64 }
+  %slot_1769 = alloca { ptr, i64 }
+  %slot_1774 = alloca %hkl_std.string.String
+  %live_1775 = alloca i1
+  store i1 false, ptr %live_1775
+  %slot_1784 = alloca i64
+  %slot_1791 = alloca i64
+  %slot_1801 = alloca %hkl_hklc.ast.CodeUnits
+  %live_1802 = alloca i1
+  store i1 false, ptr %live_1802
+  %slot_1804 = alloca %hkl_hklc.ast.CodeUnits
+  %live_1805 = alloca i1
+  store i1 false, ptr %live_1805
+  %slot_1807 = alloca i64
+  %slot_1815 = alloca %hkl_std.list.List__hklc.ast.Item
+  %live_1816 = alloca i1
+  store i1 false, ptr %live_1816
+  %slot_1819 = alloca %hkl_hklc.ast.Module
+  %live_1820 = alloca i1
+  store i1 false, ptr %live_1820
+  %slot_1826 = alloca %hkl_hklc.ast.CodeUnits
+  %live_1827 = alloca i1
+  store i1 false, ptr %live_1827
+  %slot_1829 = alloca { ptr, i64 }
+  %slot_1831 = alloca %hkl_std.string.String
+  %live_1832 = alloca i1
+  store i1 false, ptr %live_1832
+  %slot_1834 = alloca { ptr, i64 }
+  %slot_1836 = alloca %hkl_std.string.String
+  %live_1837 = alloca i1
+  store i1 false, ptr %live_1837
+  %slot_1840 = alloca %hkl_std.list.List__std.string.String
+  %live_1841 = alloca i1
+  store i1 false, ptr %live_1841
+  %slot_2037 = alloca %hkl_std.list.List__hklc.ast.Item
+  %live_2038 = alloca i1
+  store i1 false, ptr %live_2038
+  %slot_2040 = alloca %hkl_std.list.List__hklc.ast.Item
+  %live_2041 = alloca i1
+  store i1 false, ptr %live_2041
+  %slot_2043 = alloca %hkl_std.list.List__int64
+  %live_2044 = alloca i1
+  store i1 false, ptr %live_2044
+  %slot_2046 = alloca %hkl_std.list.List__int64
+  %live_2047 = alloca i1
+  store i1 false, ptr %live_2047
+  %slot_2049 = alloca %hkl_std.list.List__std.list.List__hklc.ast.FileImport
+  %live_2050 = alloca i1
+  store i1 false, ptr %live_2050
+  %slot_2052 = alloca %hkl_std.list.List__std.list.List__hklc.ast.FileImport
+  %live_2053 = alloca i1
+  store i1 false, ptr %live_2053
+  %slot_2055 = alloca %hkl_std.list.List__int64
+  %live_2056 = alloca i1
+  store i1 false, ptr %live_2056
+  %slot_2058 = alloca %hkl_std.list.List__int64
+  %live_2059 = alloca i1
+  store i1 false, ptr %live_2059
+  %slot_2061 = alloca i64
+  %slot_2063 = alloca i64
+  %slot_2079 = alloca %hkl_std.list.List__hklc.ast.FileImport
+  %live_2080 = alloca i1
+  store i1 false, ptr %live_2080
+  %slot_2082 = alloca %hkl_std.list.List__hklc.ast.FileImport
+  %live_2083 = alloca i1
+  store i1 false, ptr %live_2083
+  %slot_2088 = alloca i64
+  %slot_2090 = alloca i64
+  %slot_2111 = alloca { i1, %hkl_std.list.List__std.string.String }
+  %live_2112 = alloca i1
+  store i1 false, ptr %live_2112
+  %slot_2134 = alloca %hkl_std.list.List__std.list.List__std.string.String
+  %live_2135 = alloca i1
+  store i1 false, ptr %live_2135
+  %slot_2137 = alloca %hkl_std.list.List__std.list.List__std.string.String
+  %live_2138 = alloca i1
+  store i1 false, ptr %live_2138
+  %slot_2140 = alloca i64
+  %slot_2142 = alloca i64
+  %slot_2152 = alloca %hkl_std.list.List__std.string.String
+  %live_2153 = alloca i1
+  store i1 false, ptr %live_2153
+  %slot_2167 = alloca %hkl_std.list.List__hklc.ast.Written
+  %live_2168 = alloca i1
+  store i1 false, ptr %live_2168
+  %slot_2179 = alloca %hkl_hklc.ast.Module
+  %live_2180 = alloca i1
+  store i1 false, ptr %live_2180
+  %slot_2183 = alloca { ptr, i64 }
+  %slot_2185 = alloca %hkl_std.string.String
+  %live_2186 = alloca i1
+  store i1 false, ptr %live_2186
+  %slot_2188 = alloca %hkl_std.string.String
+  %live_2189 = alloca i1
+  store i1 false, ptr %live_2189
+  %slot_2191 = alloca %hkl_std.list.List__std.string.String
+  %live_2192 = alloca i1
+  store i1 false, ptr %live_2192
+  %slot_2194 = alloca %hkl_std.list.List__std.string.String
+  %live_2195 = alloca i1
+  store i1 false, ptr %live_2195
+  %slot_2198 = alloca i64
+  %slot_2200 = alloca i64
+  %slot_2211 = alloca { ptr, i64 }
+  %slot_2213 = alloca %hkl_std.string.String
+  %live_2214 = alloca i1
+  store i1 false, ptr %live_2214
   store ptr %arg_1, ptr %slot_2
   store ptr %arg_3, ptr %slot_4
   %t_5 = load ptr, ptr %slot_2
@@ -466740,3934 +467054,4169 @@ then_223:
 end_224:
   br label %end_206
 end_206:
-  %t_225 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_187)
+  %t_225 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_10)
   store { ptr, i64 } %t_225, ptr %slot_226
-  %t_227 = call %hkl_std.string.String @hkl_f_hklc.load.package_root(ptr %slot_226)
+  %t_227 = call %hkl_std.string.String @hkl_f_hklc.load.std_dir_of(ptr %slot_226)
   store %hkl_std.string.String %t_227, ptr %slot_228
   store i1 true, ptr %live_229
   store i1 false, ptr %live_229
   %t_230 = load %hkl_std.string.String, ptr %slot_228
   store %hkl_std.string.String %t_230, ptr %slot_231
   store i1 true, ptr %live_232
-  %t_233 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_231)
-  store { ptr, i64 } %t_233, ptr %slot_234
-  %t_235 = insertvalue %hkl_hklc.packages.Fetching zeroinitializer, i32 1, 0
-  %t_236 = call %hkl_std.list.List__std.string.String @hkl_m_std.list.List__std.string.String_new()
-  store %hkl_std.list.List__std.string.String %t_236, ptr %slot_237
-  store i1 true, ptr %live_238
-  %t_239 = call %hkl_hklc.packages.PackageGraph @hkl_f_hklc.packages.package_graph(ptr %slot_234, %hkl_hklc.packages.Fetching %t_235, ptr %slot_237)
-  store %hkl_hklc.packages.PackageGraph %t_239, ptr %slot_240
-  store i1 true, ptr %live_241
-  store i1 false, ptr %live_241
-  %t_242 = load %hkl_hklc.packages.PackageGraph, ptr %slot_240
-  store %hkl_hklc.packages.PackageGraph %t_242, ptr %slot_243
-  store i1 true, ptr %live_244
-  %t_245 = getelementptr %hkl_hklc.packages.PackageGraph, ptr %slot_243, i32 0, i32 1
-  %t_246 = call i64 @hkl_m_std.list.List__std.string.String_len(ptr %t_245)
-  store i64 %t_246, ptr %slot_247
-  %t_248 = load i64, ptr %slot_247
-  %t_249 = icmp sgt i64 %t_248, 0
-  br i1 %t_249, label %then_250, label %end_252
-then_250:
-  %t_253 = call %hkl_std.list.List__hklc.ast.Diag @hkl_m_std.list.List__hklc.ast.Diag_new()
-  store %hkl_std.list.List__hklc.ast.Diag %t_253, ptr %slot_254
+  %t_233 = call i64 @hkl_m_std.string.String_len(ptr %slot_231)
+  store i64 %t_233, ptr %slot_234
+  %t_235 = load i64, ptr %slot_234
+  %t_236 = icmp sgt i64 %t_235, 0
+  store i1 %t_236, ptr %slot_237
+  %t_238 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_231)
+  store { ptr, i64 } %t_238, ptr %slot_239
+  %t_240 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_239)
+  store %hkl_std.string.String %t_240, ptr %slot_241
+  store i1 true, ptr %live_242
+  store i1 false, ptr %live_242
+  %t_243 = load %hkl_std.string.String, ptr %slot_241
+  store %hkl_std.string.String %t_243, ptr %slot_244
+  store i1 true, ptr %live_245
+  %t_246 = load i1, ptr %slot_237
+  %t_247 = xor i1 %t_246, true
+  br i1 %t_247, label %then_248, label %end_250
+then_248:
+  %t_251 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_187)
+  store { ptr, i64 } %t_251, ptr %slot_252
+  %t_253 = call %hkl_std.string.String @hkl_f_hklc.load.package_root(ptr %slot_252)
+  store %hkl_std.string.String %t_253, ptr %slot_254
   store i1 true, ptr %live_255
   store i1 false, ptr %live_255
-  %t_256 = load %hkl_std.list.List__hklc.ast.Diag, ptr %slot_254
-  store %hkl_std.list.List__hklc.ast.Diag %t_256, ptr %slot_257
+  %t_256 = load %hkl_std.string.String, ptr %slot_254
+  store %hkl_std.string.String %t_256, ptr %slot_257
   store i1 true, ptr %live_258
-  %t_259 = getelementptr %hkl_hklc.packages.PackageGraph, ptr %slot_243, i32 0, i32 1
-  %t_260 = call i64 @hkl_m_std.list.List__std.string.String_len(ptr %t_259)
-  store i64 %t_260, ptr %slot_261
-  %t_262 = load i64, ptr %slot_261
-  store i64 0, ptr %slot_263
-  br label %for_264
-for_264:
-  %t_268 = load i64, ptr %slot_263
-  %t_269 = icmp slt i64 %t_268, %t_262
-  br i1 %t_269, label %body_265, label %end_267
-body_265:
-  %t_270 = getelementptr %hkl_hklc.packages.PackageGraph, ptr %slot_243, i32 0, i32 1
-  %t_271 = load i64, ptr %slot_263
-  %t_272 = call ptr @hkl_m_std.list.List__std.string.String_at(ptr %t_270, i64 %t_271)
-  %t_273 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_272)
-  store { ptr, i64 } %t_273, ptr %slot_274
-  %t_275 = insertvalue %hkl_hklc.token.Span zeroinitializer, i64 0, 0
-  %t_276 = insertvalue %hkl_hklc.token.Span %t_275, i64 0, 1
-  %t_277 = call %hkl_hklc.ast.Diag @hkl_f_hklc.ast.problem(ptr %slot_274, %hkl_hklc.token.Span %t_276)
-  store %hkl_hklc.ast.Diag %t_277, ptr %slot_278
-  store i1 true, ptr %live_279
-  %t_280 = load %hkl_hklc.ast.Diag, ptr %slot_278
-  store i1 false, ptr %live_279
-  call void @hkl_m_std.list.List__hklc.ast.Diag_push(ptr %slot_257, %hkl_hklc.ast.Diag %t_280)
-  %t_281 = load i1, ptr %live_279
-  br i1 %t_281, label %then_282, label %end_283
-then_282:
-  call void @hkl_drop_hklc.ast.Diag(ptr %slot_278)
-  store i1 false, ptr %live_279
-  br label %end_283
-end_283:
-  br label %step_266
-step_266:
-  %t_284 = load i64, ptr %slot_263
-  %t_285 = add i64 %t_284, 1
-  store i64 %t_285, ptr %slot_263
-  br label %for_264
-end_267:
-  %t_286 = call %hkl_std.list.List__hklc.load.SourceFile @hkl_m_std.list.List__hklc.load.SourceFile_new()
-  store %hkl_std.list.List__hklc.load.SourceFile %t_286, ptr %slot_287
-  store i1 true, ptr %live_288
-  %t_289 = load %hkl_std.list.List__hklc.load.SourceFile, ptr %slot_287
-  %t_290 = call %hkl_std.list.List__hklc.ast.Item @hkl_m_std.list.List__hklc.ast.Item_new()
-  store %hkl_std.list.List__hklc.ast.Item %t_290, ptr %slot_291
-  store i1 true, ptr %live_292
-  %t_293 = load %hkl_std.list.List__hklc.ast.Item, ptr %slot_291
-  store i1 false, ptr %live_292
-  %t_294 = call %hkl_hklc.ast.Module @hkl_f_hklc.ast.module_of(%hkl_std.list.List__hklc.ast.Item %t_293)
-  store %hkl_hklc.ast.Module %t_294, ptr %slot_295
-  store i1 true, ptr %live_296
-  %t_297 = load %hkl_hklc.ast.Module, ptr %slot_295
+  %t_259 = load %hkl_std.string.String, ptr %slot_257
   store i1 false, ptr %live_258
-  %t_298 = load %hkl_std.list.List__hklc.ast.Diag, ptr %slot_257
-  %t_299 = call %hkl_hklc.load.Link @hkl_f_hklc.load.no_link()
-  store %hkl_hklc.load.Link %t_299, ptr %slot_300
-  store i1 true, ptr %live_301
-  %t_302 = load %hkl_hklc.load.Link, ptr %slot_300
-  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_303
-  %t_304 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_303)
-  store %hkl_std.string.String %t_304, ptr %slot_305
-  store i1 true, ptr %live_306
-  %t_307 = load %hkl_std.string.String, ptr %slot_305
-  %t_308 = call %hkl_hklc.ast.CodeUnits @hkl_f_hklc.ast.no_units()
-  store %hkl_hklc.ast.CodeUnits %t_308, ptr %slot_309
-  store i1 true, ptr %live_310
-  %t_311 = load %hkl_hklc.ast.CodeUnits, ptr %slot_309
-  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_312
-  %t_313 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_312)
-  store %hkl_std.string.String %t_313, ptr %slot_314
-  store i1 true, ptr %live_315
-  %t_316 = load %hkl_std.string.String, ptr %slot_314
-  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_317
-  %t_318 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_317)
-  store %hkl_std.string.String %t_318, ptr %slot_319
-  store i1 true, ptr %live_320
-  %t_321 = load %hkl_std.string.String, ptr %slot_319
-  %t_322 = call %hkl_std.list.List__std.string.String @hkl_m_std.list.List__std.string.String_new()
-  store %hkl_std.list.List__std.string.String %t_322, ptr %slot_323
-  store i1 true, ptr %live_324
-  %t_325 = load %hkl_std.list.List__std.string.String, ptr %slot_323
-  store i1 false, ptr %live_288
-  store i1 false, ptr %live_296
-  store i1 false, ptr %live_301
-  store i1 false, ptr %live_306
-  store i1 false, ptr %live_310
-  store i1 false, ptr %live_315
-  store i1 false, ptr %live_320
-  store i1 false, ptr %live_324
-  %t_326 = insertvalue %hkl_hklc.load.Loaded zeroinitializer, %hkl_std.list.List__hklc.load.SourceFile %t_289, 0
-  %t_327 = insertvalue %hkl_hklc.load.Loaded %t_326, %hkl_hklc.ast.Module %t_297, 1
-  %t_328 = insertvalue %hkl_hklc.load.Loaded %t_327, %hkl_std.list.List__hklc.ast.Diag %t_298, 2
-  %t_329 = insertvalue %hkl_hklc.load.Loaded %t_328, %hkl_hklc.load.Link %t_302, 3
-  %t_330 = insertvalue %hkl_hklc.load.Loaded %t_329, %hkl_std.string.String %t_307, 4
-  %t_331 = insertvalue %hkl_hklc.load.Loaded %t_330, %hkl_hklc.ast.CodeUnits %t_311, 5
-  %t_332 = insertvalue %hkl_hklc.load.Loaded %t_331, %hkl_std.string.String %t_316, 6
-  %t_333 = insertvalue %hkl_hklc.load.Loaded %t_332, %hkl_std.string.String %t_321, 7
-  %t_334 = insertvalue %hkl_hklc.load.Loaded %t_333, %hkl_std.list.List__std.string.String %t_325, 8
-  %t_335 = load i1, ptr %live_324
-  br i1 %t_335, label %then_336, label %end_337
-then_336:
-  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_323)
-  store i1 false, ptr %live_324
-  br label %end_337
-end_337:
-  %t_338 = load i1, ptr %live_320
-  br i1 %t_338, label %then_339, label %end_340
-then_339:
-  call void @hkl_drop_std.string.String(ptr %slot_319)
-  store i1 false, ptr %live_320
-  br label %end_340
-end_340:
-  %t_341 = load i1, ptr %live_315
-  br i1 %t_341, label %then_342, label %end_343
-then_342:
-  call void @hkl_drop_std.string.String(ptr %slot_314)
-  store i1 false, ptr %live_315
-  br label %end_343
-end_343:
-  %t_344 = load i1, ptr %live_310
-  br i1 %t_344, label %then_345, label %end_346
-then_345:
-  call void @hkl_drop_hklc.ast.CodeUnits(ptr %slot_309)
-  store i1 false, ptr %live_310
-  br label %end_346
-end_346:
-  %t_347 = load i1, ptr %live_306
-  br i1 %t_347, label %then_348, label %end_349
-then_348:
-  call void @hkl_drop_std.string.String(ptr %slot_305)
-  store i1 false, ptr %live_306
-  br label %end_349
-end_349:
-  %t_350 = load i1, ptr %live_301
-  br i1 %t_350, label %then_351, label %end_352
-then_351:
-  call void @hkl_drop_hklc.load.Link(ptr %slot_300)
-  store i1 false, ptr %live_301
-  br label %end_352
-end_352:
-  %t_353 = load i1, ptr %live_296
-  br i1 %t_353, label %then_354, label %end_355
-then_354:
-  call void @hkl_drop_hklc.ast.Module(ptr %slot_295)
-  store i1 false, ptr %live_296
-  br label %end_355
-end_355:
-  %t_356 = load i1, ptr %live_292
-  br i1 %t_356, label %then_357, label %end_358
-then_357:
-  call void @hkl_drop_std.list.List__hklc.ast.Item(ptr %slot_291)
-  store i1 false, ptr %live_292
-  br label %end_358
-end_358:
-  %t_359 = load i1, ptr %live_288
-  br i1 %t_359, label %then_360, label %end_361
-then_360:
-  call void @hkl_drop_std.list.List__hklc.load.SourceFile(ptr %slot_287)
-  store i1 false, ptr %live_288
-  br label %end_361
-end_361:
-  %t_362 = load i1, ptr %live_258
-  br i1 %t_362, label %then_363, label %end_364
-then_363:
-  call void @hkl_drop_std.list.List__hklc.ast.Diag(ptr %slot_257)
+  %t_260 = load i1, ptr %live_245
+  br i1 %t_260, label %then_261, label %end_262
+then_261:
+  call void @hkl_drop_std.string.String(ptr %slot_244)
+  br label %end_262
+end_262:
+  store %hkl_std.string.String %t_259, ptr %slot_244
+  store i1 true, ptr %live_245
+  %t_263 = load i1, ptr %live_258
+  br i1 %t_263, label %then_264, label %end_265
+then_264:
+  call void @hkl_drop_std.string.String(ptr %slot_257)
   store i1 false, ptr %live_258
-  br label %end_364
-end_364:
-  %t_365 = load i1, ptr %live_255
-  br i1 %t_365, label %then_366, label %end_367
-then_366:
-  call void @hkl_drop_std.list.List__hklc.ast.Diag(ptr %slot_254)
+  br label %end_265
+end_265:
+  %t_266 = load i1, ptr %live_255
+  br i1 %t_266, label %then_267, label %end_268
+then_267:
+  call void @hkl_drop_std.string.String(ptr %slot_254)
   store i1 false, ptr %live_255
-  br label %end_367
-end_367:
-  %t_368 = load i1, ptr %live_244
-  br i1 %t_368, label %then_369, label %end_370
-then_369:
-  call void @hkl_drop_hklc.packages.PackageGraph(ptr %slot_243)
-  store i1 false, ptr %live_244
-  br label %end_370
-end_370:
-  %t_371 = load i1, ptr %live_241
+  br label %end_268
+end_268:
+  br label %end_250
+end_250:
+  %t_269 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_244)
+  store { ptr, i64 } %t_269, ptr %slot_270
+  %t_271 = insertvalue %hkl_hklc.packages.Fetching zeroinitializer, i32 1, 0
+  %t_272 = call %hkl_std.list.List__std.string.String @hkl_m_std.list.List__std.string.String_new()
+  store %hkl_std.list.List__std.string.String %t_272, ptr %slot_273
+  store i1 true, ptr %live_274
+  %t_275 = call %hkl_hklc.packages.PackageGraph @hkl_f_hklc.packages.package_graph(ptr %slot_270, %hkl_hklc.packages.Fetching %t_271, ptr %slot_273)
+  store %hkl_hklc.packages.PackageGraph %t_275, ptr %slot_276
+  store i1 true, ptr %live_277
+  store i1 false, ptr %live_277
+  %t_278 = load %hkl_hklc.packages.PackageGraph, ptr %slot_276
+  store %hkl_hklc.packages.PackageGraph %t_278, ptr %slot_279
+  store i1 true, ptr %live_280
+  %t_281 = getelementptr %hkl_hklc.packages.PackageGraph, ptr %slot_279, i32 0, i32 1
+  %t_282 = call i64 @hkl_m_std.list.List__std.string.String_len(ptr %t_281)
+  store i64 %t_282, ptr %slot_283
+  %t_284 = load i64, ptr %slot_283
+  %t_285 = icmp sgt i64 %t_284, 0
+  br i1 %t_285, label %then_286, label %end_288
+then_286:
+  %t_289 = call %hkl_std.list.List__hklc.ast.Diag @hkl_m_std.list.List__hklc.ast.Diag_new()
+  store %hkl_std.list.List__hklc.ast.Diag %t_289, ptr %slot_290
+  store i1 true, ptr %live_291
+  store i1 false, ptr %live_291
+  %t_292 = load %hkl_std.list.List__hklc.ast.Diag, ptr %slot_290
+  store %hkl_std.list.List__hklc.ast.Diag %t_292, ptr %slot_293
+  store i1 true, ptr %live_294
+  %t_295 = getelementptr %hkl_hklc.packages.PackageGraph, ptr %slot_279, i32 0, i32 1
+  %t_296 = call i64 @hkl_m_std.list.List__std.string.String_len(ptr %t_295)
+  store i64 %t_296, ptr %slot_297
+  %t_298 = load i64, ptr %slot_297
+  store i64 0, ptr %slot_299
+  br label %for_300
+for_300:
+  %t_304 = load i64, ptr %slot_299
+  %t_305 = icmp slt i64 %t_304, %t_298
+  br i1 %t_305, label %body_301, label %end_303
+body_301:
+  %t_306 = getelementptr %hkl_hklc.packages.PackageGraph, ptr %slot_279, i32 0, i32 1
+  %t_307 = load i64, ptr %slot_299
+  %t_308 = call ptr @hkl_m_std.list.List__std.string.String_at(ptr %t_306, i64 %t_307)
+  %t_309 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_308)
+  store { ptr, i64 } %t_309, ptr %slot_310
+  %t_311 = insertvalue %hkl_hklc.token.Span zeroinitializer, i64 0, 0
+  %t_312 = insertvalue %hkl_hklc.token.Span %t_311, i64 0, 1
+  %t_313 = call %hkl_hklc.ast.Diag @hkl_f_hklc.ast.problem(ptr %slot_310, %hkl_hklc.token.Span %t_312)
+  store %hkl_hklc.ast.Diag %t_313, ptr %slot_314
+  store i1 true, ptr %live_315
+  %t_316 = load %hkl_hklc.ast.Diag, ptr %slot_314
+  store i1 false, ptr %live_315
+  call void @hkl_m_std.list.List__hklc.ast.Diag_push(ptr %slot_293, %hkl_hklc.ast.Diag %t_316)
+  %t_317 = load i1, ptr %live_315
+  br i1 %t_317, label %then_318, label %end_319
+then_318:
+  call void @hkl_drop_hklc.ast.Diag(ptr %slot_314)
+  store i1 false, ptr %live_315
+  br label %end_319
+end_319:
+  br label %step_302
+step_302:
+  %t_320 = load i64, ptr %slot_299
+  %t_321 = add i64 %t_320, 1
+  store i64 %t_321, ptr %slot_299
+  br label %for_300
+end_303:
+  %t_322 = call %hkl_std.list.List__hklc.load.SourceFile @hkl_m_std.list.List__hklc.load.SourceFile_new()
+  store %hkl_std.list.List__hklc.load.SourceFile %t_322, ptr %slot_323
+  store i1 true, ptr %live_324
+  %t_325 = load %hkl_std.list.List__hklc.load.SourceFile, ptr %slot_323
+  %t_326 = call %hkl_std.list.List__hklc.ast.Item @hkl_m_std.list.List__hklc.ast.Item_new()
+  store %hkl_std.list.List__hklc.ast.Item %t_326, ptr %slot_327
+  store i1 true, ptr %live_328
+  %t_329 = load %hkl_std.list.List__hklc.ast.Item, ptr %slot_327
+  store i1 false, ptr %live_328
+  %t_330 = call %hkl_hklc.ast.Module @hkl_f_hklc.ast.module_of(%hkl_std.list.List__hklc.ast.Item %t_329)
+  store %hkl_hklc.ast.Module %t_330, ptr %slot_331
+  store i1 true, ptr %live_332
+  %t_333 = load %hkl_hklc.ast.Module, ptr %slot_331
+  store i1 false, ptr %live_294
+  %t_334 = load %hkl_std.list.List__hklc.ast.Diag, ptr %slot_293
+  %t_335 = call %hkl_hklc.load.Link @hkl_f_hklc.load.no_link()
+  store %hkl_hklc.load.Link %t_335, ptr %slot_336
+  store i1 true, ptr %live_337
+  %t_338 = load %hkl_hklc.load.Link, ptr %slot_336
+  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_339
+  %t_340 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_339)
+  store %hkl_std.string.String %t_340, ptr %slot_341
+  store i1 true, ptr %live_342
+  %t_343 = load %hkl_std.string.String, ptr %slot_341
+  %t_344 = call %hkl_hklc.ast.CodeUnits @hkl_f_hklc.ast.no_units()
+  store %hkl_hklc.ast.CodeUnits %t_344, ptr %slot_345
+  store i1 true, ptr %live_346
+  %t_347 = load %hkl_hklc.ast.CodeUnits, ptr %slot_345
+  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_348
+  %t_349 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_348)
+  store %hkl_std.string.String %t_349, ptr %slot_350
+  store i1 true, ptr %live_351
+  %t_352 = load %hkl_std.string.String, ptr %slot_350
+  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_353
+  %t_354 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_353)
+  store %hkl_std.string.String %t_354, ptr %slot_355
+  store i1 true, ptr %live_356
+  %t_357 = load %hkl_std.string.String, ptr %slot_355
+  %t_358 = call %hkl_std.list.List__std.string.String @hkl_m_std.list.List__std.string.String_new()
+  store %hkl_std.list.List__std.string.String %t_358, ptr %slot_359
+  store i1 true, ptr %live_360
+  %t_361 = load %hkl_std.list.List__std.string.String, ptr %slot_359
+  store i1 false, ptr %live_324
+  store i1 false, ptr %live_332
+  store i1 false, ptr %live_337
+  store i1 false, ptr %live_342
+  store i1 false, ptr %live_346
+  store i1 false, ptr %live_351
+  store i1 false, ptr %live_356
+  store i1 false, ptr %live_360
+  %t_362 = insertvalue %hkl_hklc.load.Loaded zeroinitializer, %hkl_std.list.List__hklc.load.SourceFile %t_325, 0
+  %t_363 = insertvalue %hkl_hklc.load.Loaded %t_362, %hkl_hklc.ast.Module %t_333, 1
+  %t_364 = insertvalue %hkl_hklc.load.Loaded %t_363, %hkl_std.list.List__hklc.ast.Diag %t_334, 2
+  %t_365 = insertvalue %hkl_hklc.load.Loaded %t_364, %hkl_hklc.load.Link %t_338, 3
+  %t_366 = insertvalue %hkl_hklc.load.Loaded %t_365, %hkl_std.string.String %t_343, 4
+  %t_367 = insertvalue %hkl_hklc.load.Loaded %t_366, %hkl_hklc.ast.CodeUnits %t_347, 5
+  %t_368 = insertvalue %hkl_hklc.load.Loaded %t_367, %hkl_std.string.String %t_352, 6
+  %t_369 = insertvalue %hkl_hklc.load.Loaded %t_368, %hkl_std.string.String %t_357, 7
+  %t_370 = insertvalue %hkl_hklc.load.Loaded %t_369, %hkl_std.list.List__std.string.String %t_361, 8
+  %t_371 = load i1, ptr %live_360
   br i1 %t_371, label %then_372, label %end_373
 then_372:
-  call void @hkl_drop_hklc.packages.PackageGraph(ptr %slot_240)
-  store i1 false, ptr %live_241
+  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_359)
+  store i1 false, ptr %live_360
   br label %end_373
 end_373:
-  %t_374 = load i1, ptr %live_238
+  %t_374 = load i1, ptr %live_356
   br i1 %t_374, label %then_375, label %end_376
 then_375:
-  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_237)
-  store i1 false, ptr %live_238
+  call void @hkl_drop_std.string.String(ptr %slot_355)
+  store i1 false, ptr %live_356
   br label %end_376
 end_376:
-  %t_377 = load i1, ptr %live_232
+  %t_377 = load i1, ptr %live_351
   br i1 %t_377, label %then_378, label %end_379
 then_378:
-  call void @hkl_drop_std.string.String(ptr %slot_231)
-  store i1 false, ptr %live_232
+  call void @hkl_drop_std.string.String(ptr %slot_350)
+  store i1 false, ptr %live_351
   br label %end_379
 end_379:
-  %t_380 = load i1, ptr %live_229
+  %t_380 = load i1, ptr %live_346
   br i1 %t_380, label %then_381, label %end_382
 then_381:
-  call void @hkl_drop_std.string.String(ptr %slot_228)
-  store i1 false, ptr %live_229
+  call void @hkl_drop_hklc.ast.CodeUnits(ptr %slot_345)
+  store i1 false, ptr %live_346
   br label %end_382
 end_382:
-  %t_383 = load i1, ptr %live_188
+  %t_383 = load i1, ptr %live_342
   br i1 %t_383, label %then_384, label %end_385
 then_384:
-  call void @hkl_drop_std.string.String(ptr %slot_187)
-  store i1 false, ptr %live_188
+  call void @hkl_drop_std.string.String(ptr %slot_341)
+  store i1 false, ptr %live_342
   br label %end_385
 end_385:
-  %t_386 = load i1, ptr %live_185
+  %t_386 = load i1, ptr %live_337
   br i1 %t_386, label %then_387, label %end_388
 then_387:
-  call void @hkl_drop_std.string.String(ptr %slot_184)
-  store i1 false, ptr %live_185
+  call void @hkl_drop_hklc.load.Link(ptr %slot_336)
+  store i1 false, ptr %live_337
   br label %end_388
 end_388:
-  %t_389 = load i1, ptr %live_11
+  %t_389 = load i1, ptr %live_332
   br i1 %t_389, label %then_390, label %end_391
 then_390:
-  call void @hkl_drop_std.string.String(ptr %slot_10)
-  store i1 false, ptr %live_11
+  call void @hkl_drop_hklc.ast.Module(ptr %slot_331)
+  store i1 false, ptr %live_332
   br label %end_391
 end_391:
-  %t_392 = load i1, ptr %live_8
+  %t_392 = load i1, ptr %live_328
   br i1 %t_392, label %then_393, label %end_394
 then_393:
-  call void @hkl_drop_std.string.String(ptr %slot_7)
-  store i1 false, ptr %live_8
+  call void @hkl_drop_std.list.List__hklc.ast.Item(ptr %slot_327)
+  store i1 false, ptr %live_328
   br label %end_394
 end_394:
-  ret %hkl_hklc.load.Loaded %t_334
-dead_396:
   %t_395 = load i1, ptr %live_324
-  br i1 %t_395, label %then_397, label %end_398
-then_397:
-  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_323)
+  br i1 %t_395, label %then_396, label %end_397
+then_396:
+  call void @hkl_drop_std.list.List__hklc.load.SourceFile(ptr %slot_323)
   store i1 false, ptr %live_324
-  br label %end_398
-end_398:
-  %t_399 = load i1, ptr %live_320
-  br i1 %t_399, label %then_400, label %end_401
-then_400:
-  call void @hkl_drop_std.string.String(ptr %slot_319)
-  store i1 false, ptr %live_320
-  br label %end_401
-end_401:
-  %t_402 = load i1, ptr %live_315
-  br i1 %t_402, label %then_403, label %end_404
-then_403:
-  call void @hkl_drop_std.string.String(ptr %slot_314)
-  store i1 false, ptr %live_315
-  br label %end_404
-end_404:
-  %t_405 = load i1, ptr %live_310
-  br i1 %t_405, label %then_406, label %end_407
-then_406:
-  call void @hkl_drop_hklc.ast.CodeUnits(ptr %slot_309)
-  store i1 false, ptr %live_310
-  br label %end_407
-end_407:
-  %t_408 = load i1, ptr %live_306
-  br i1 %t_408, label %then_409, label %end_410
-then_409:
-  call void @hkl_drop_std.string.String(ptr %slot_305)
-  store i1 false, ptr %live_306
-  br label %end_410
-end_410:
-  %t_411 = load i1, ptr %live_301
-  br i1 %t_411, label %then_412, label %end_413
-then_412:
-  call void @hkl_drop_hklc.load.Link(ptr %slot_300)
-  store i1 false, ptr %live_301
-  br label %end_413
-end_413:
-  %t_414 = load i1, ptr %live_296
-  br i1 %t_414, label %then_415, label %end_416
-then_415:
-  call void @hkl_drop_hklc.ast.Module(ptr %slot_295)
-  store i1 false, ptr %live_296
-  br label %end_416
-end_416:
-  %t_417 = load i1, ptr %live_292
-  br i1 %t_417, label %then_418, label %end_419
-then_418:
-  call void @hkl_drop_std.list.List__hklc.ast.Item(ptr %slot_291)
-  store i1 false, ptr %live_292
-  br label %end_419
-end_419:
-  %t_420 = load i1, ptr %live_288
-  br i1 %t_420, label %then_421, label %end_422
-then_421:
-  call void @hkl_drop_std.list.List__hklc.load.SourceFile(ptr %slot_287)
-  store i1 false, ptr %live_288
-  br label %end_422
-end_422:
-  %t_423 = load i1, ptr %live_258
-  br i1 %t_423, label %then_424, label %end_425
-then_424:
-  call void @hkl_drop_std.list.List__hklc.ast.Diag(ptr %slot_257)
-  store i1 false, ptr %live_258
-  br label %end_425
-end_425:
-  %t_426 = load i1, ptr %live_255
-  br i1 %t_426, label %then_427, label %end_428
-then_427:
-  call void @hkl_drop_std.list.List__hklc.ast.Diag(ptr %slot_254)
-  store i1 false, ptr %live_255
-  br label %end_428
-end_428:
-  br label %end_252
-end_252:
-  %t_429 = call %hkl_std.list.List__hklc.load.SourceFile @hkl_m_std.list.List__hklc.load.SourceFile_new()
-  store %hkl_std.list.List__hklc.load.SourceFile %t_429, ptr %slot_430
-  store i1 true, ptr %live_431
-  store i1 false, ptr %live_431
-  %t_432 = load %hkl_std.list.List__hklc.load.SourceFile, ptr %slot_430
-  store %hkl_std.list.List__hklc.load.SourceFile %t_432, ptr %slot_433
-  store i1 true, ptr %live_434
-  %t_435 = call %hkl_std.list.List__hklc.ast.Diag @hkl_m_std.list.List__hklc.ast.Diag_new()
-  store %hkl_std.list.List__hklc.ast.Diag %t_435, ptr %slot_436
-  store i1 true, ptr %live_437
-  store i1 false, ptr %live_437
-  %t_438 = load %hkl_std.list.List__hklc.ast.Diag, ptr %slot_436
-  store %hkl_std.list.List__hklc.ast.Diag %t_438, ptr %slot_439
-  store i1 true, ptr %live_440
-  %t_441 = call %hkl_std.list.List__hklc.load.Package @hkl_m_std.list.List__hklc.load.Package_new()
-  store %hkl_std.list.List__hklc.load.Package %t_441, ptr %slot_442
-  store i1 true, ptr %live_443
-  store i1 false, ptr %live_443
-  %t_444 = load %hkl_std.list.List__hklc.load.Package, ptr %slot_442
-  store %hkl_std.list.List__hklc.load.Package %t_444, ptr %slot_445
-  store i1 true, ptr %live_446
-  %t_447 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_231)
-  store { ptr, i64 } %t_447, ptr %slot_448
-  %t_449 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_448)
-  store %hkl_std.string.String %t_449, ptr %slot_450
-  store i1 true, ptr %live_451
-  %t_452 = load %hkl_std.string.String, ptr %slot_450
-  store i1 false, ptr %live_451
-  %t_453 = call %hkl_hklc.load.Package @hkl_f_hklc.load.open_package(%hkl_std.string.String %t_452, ptr %slot_243)
-  store %hkl_hklc.load.Package %t_453, ptr %slot_454
-  store i1 true, ptr %live_455
-  %t_456 = load %hkl_hklc.load.Package, ptr %slot_454
-  store i1 false, ptr %live_455
-  call void @hkl_m_std.list.List__hklc.load.Package_push(ptr %slot_445, %hkl_hklc.load.Package %t_456)
-  %t_457 = load i1, ptr %live_455
-  br i1 %t_457, label %then_458, label %end_459
-then_458:
-  call void @hkl_drop_hklc.load.Package(ptr %slot_454)
-  store i1 false, ptr %live_455
-  br label %end_459
-end_459:
-  %t_460 = load i1, ptr %live_451
-  br i1 %t_460, label %then_461, label %end_462
-then_461:
-  call void @hkl_drop_std.string.String(ptr %slot_450)
-  store i1 false, ptr %live_451
-  br label %end_462
-end_462:
-  %t_463 = call %hkl_std.map.Map__std.string.String__int64 @hkl_m_std.map.Map__std.string.String__int64_new()
-  store %hkl_std.map.Map__std.string.String__int64 %t_463, ptr %slot_464
-  store i1 true, ptr %live_465
-  store i1 false, ptr %live_465
-  %t_466 = load %hkl_std.map.Map__std.string.String__int64, ptr %slot_464
-  store %hkl_std.map.Map__std.string.String__int64 %t_466, ptr %slot_467
-  store i1 true, ptr %live_468
-  %t_469 = call %hkl_std.list.List__hklc.link.LinkFile @hkl_m_std.list.List__hklc.link.LinkFile_new()
-  store %hkl_std.list.List__hklc.link.LinkFile %t_469, ptr %slot_470
-  store i1 true, ptr %live_471
-  store i1 false, ptr %live_471
-  %t_472 = load %hkl_std.list.List__hklc.link.LinkFile, ptr %slot_470
-  store %hkl_std.list.List__hklc.link.LinkFile %t_472, ptr %slot_473
-  store i1 true, ptr %live_474
-  %t_475 = call %hkl_std.list.List__std.string.String @hkl_m_std.list.List__std.string.String_new()
-  store %hkl_std.list.List__std.string.String %t_475, ptr %slot_476
-  store i1 true, ptr %live_477
-  store i1 false, ptr %live_477
-  %t_478 = load %hkl_std.list.List__std.string.String, ptr %slot_476
-  store %hkl_std.list.List__std.string.String %t_478, ptr %slot_479
-  store i1 true, ptr %live_480
-  %t_481 = call %hkl_std.list.List__std.list.List__hklc.load.Wanted @hkl_m_std.list.List__std.list.List__hklc.load.Wanted_new()
-  store %hkl_std.list.List__std.list.List__hklc.load.Wanted %t_481, ptr %slot_482
-  store i1 true, ptr %live_483
-  store i1 false, ptr %live_483
-  %t_484 = load %hkl_std.list.List__std.list.List__hklc.load.Wanted, ptr %slot_482
-  store %hkl_std.list.List__std.list.List__hklc.load.Wanted %t_484, ptr %slot_485
-  store i1 true, ptr %live_486
-  %t_487 = call %hkl_std.list.List__hklc.load.Pending @hkl_m_std.list.List__hklc.load.Pending_new()
-  store %hkl_std.list.List__hklc.load.Pending %t_487, ptr %slot_488
-  store i1 true, ptr %live_489
-  store i1 false, ptr %live_489
-  %t_490 = load %hkl_std.list.List__hklc.load.Pending, ptr %slot_488
-  store %hkl_std.list.List__hklc.load.Pending %t_490, ptr %slot_491
-  store i1 true, ptr %live_492
-  store { ptr, i64 } { ptr @.str.77a6bfbafea4aa05, i64 4 }, ptr %slot_493
-  %t_494 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_493)
-  store %hkl_std.string.String %t_494, ptr %slot_495
-  store i1 true, ptr %live_496
-  %t_497 = load %hkl_std.string.String, ptr %slot_495
-  %t_498 = load ptr, ptr %slot_2
-  %t_499 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %t_498)
-  store %hkl_std.string.String %t_499, ptr %slot_500
-  store i1 true, ptr %live_501
-  %t_502 = load %hkl_std.string.String, ptr %slot_500
-  %t_503 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_10)
-  store { ptr, i64 } %t_503, ptr %slot_504
-  %t_505 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_504)
-  store %hkl_std.string.String %t_505, ptr %slot_506
+  br label %end_397
+end_397:
+  %t_398 = load i1, ptr %live_294
+  br i1 %t_398, label %then_399, label %end_400
+then_399:
+  call void @hkl_drop_std.list.List__hklc.ast.Diag(ptr %slot_293)
+  store i1 false, ptr %live_294
+  br label %end_400
+end_400:
+  %t_401 = load i1, ptr %live_291
+  br i1 %t_401, label %then_402, label %end_403
+then_402:
+  call void @hkl_drop_std.list.List__hklc.ast.Diag(ptr %slot_290)
+  store i1 false, ptr %live_291
+  br label %end_403
+end_403:
+  %t_404 = load i1, ptr %live_280
+  br i1 %t_404, label %then_405, label %end_406
+then_405:
+  call void @hkl_drop_hklc.packages.PackageGraph(ptr %slot_279)
+  store i1 false, ptr %live_280
+  br label %end_406
+end_406:
+  %t_407 = load i1, ptr %live_277
+  br i1 %t_407, label %then_408, label %end_409
+then_408:
+  call void @hkl_drop_hklc.packages.PackageGraph(ptr %slot_276)
+  store i1 false, ptr %live_277
+  br label %end_409
+end_409:
+  %t_410 = load i1, ptr %live_274
+  br i1 %t_410, label %then_411, label %end_412
+then_411:
+  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_273)
+  store i1 false, ptr %live_274
+  br label %end_412
+end_412:
+  %t_413 = load i1, ptr %live_245
+  br i1 %t_413, label %then_414, label %end_415
+then_414:
+  call void @hkl_drop_std.string.String(ptr %slot_244)
+  store i1 false, ptr %live_245
+  br label %end_415
+end_415:
+  %t_416 = load i1, ptr %live_242
+  br i1 %t_416, label %then_417, label %end_418
+then_417:
+  call void @hkl_drop_std.string.String(ptr %slot_241)
+  store i1 false, ptr %live_242
+  br label %end_418
+end_418:
+  %t_419 = load i1, ptr %live_232
+  br i1 %t_419, label %then_420, label %end_421
+then_420:
+  call void @hkl_drop_std.string.String(ptr %slot_231)
+  store i1 false, ptr %live_232
+  br label %end_421
+end_421:
+  %t_422 = load i1, ptr %live_229
+  br i1 %t_422, label %then_423, label %end_424
+then_423:
+  call void @hkl_drop_std.string.String(ptr %slot_228)
+  store i1 false, ptr %live_229
+  br label %end_424
+end_424:
+  %t_425 = load i1, ptr %live_188
+  br i1 %t_425, label %then_426, label %end_427
+then_426:
+  call void @hkl_drop_std.string.String(ptr %slot_187)
+  store i1 false, ptr %live_188
+  br label %end_427
+end_427:
+  %t_428 = load i1, ptr %live_185
+  br i1 %t_428, label %then_429, label %end_430
+then_429:
+  call void @hkl_drop_std.string.String(ptr %slot_184)
+  store i1 false, ptr %live_185
+  br label %end_430
+end_430:
+  %t_431 = load i1, ptr %live_11
+  br i1 %t_431, label %then_432, label %end_433
+then_432:
+  call void @hkl_drop_std.string.String(ptr %slot_10)
+  store i1 false, ptr %live_11
+  br label %end_433
+end_433:
+  %t_434 = load i1, ptr %live_8
+  br i1 %t_434, label %then_435, label %end_436
+then_435:
+  call void @hkl_drop_std.string.String(ptr %slot_7)
+  store i1 false, ptr %live_8
+  br label %end_436
+end_436:
+  ret %hkl_hklc.load.Loaded %t_370
+dead_438:
+  %t_437 = load i1, ptr %live_360
+  br i1 %t_437, label %then_439, label %end_440
+then_439:
+  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_359)
+  store i1 false, ptr %live_360
+  br label %end_440
+end_440:
+  %t_441 = load i1, ptr %live_356
+  br i1 %t_441, label %then_442, label %end_443
+then_442:
+  call void @hkl_drop_std.string.String(ptr %slot_355)
+  store i1 false, ptr %live_356
+  br label %end_443
+end_443:
+  %t_444 = load i1, ptr %live_351
+  br i1 %t_444, label %then_445, label %end_446
+then_445:
+  call void @hkl_drop_std.string.String(ptr %slot_350)
+  store i1 false, ptr %live_351
+  br label %end_446
+end_446:
+  %t_447 = load i1, ptr %live_346
+  br i1 %t_447, label %then_448, label %end_449
+then_448:
+  call void @hkl_drop_hklc.ast.CodeUnits(ptr %slot_345)
+  store i1 false, ptr %live_346
+  br label %end_449
+end_449:
+  %t_450 = load i1, ptr %live_342
+  br i1 %t_450, label %then_451, label %end_452
+then_451:
+  call void @hkl_drop_std.string.String(ptr %slot_341)
+  store i1 false, ptr %live_342
+  br label %end_452
+end_452:
+  %t_453 = load i1, ptr %live_337
+  br i1 %t_453, label %then_454, label %end_455
+then_454:
+  call void @hkl_drop_hklc.load.Link(ptr %slot_336)
+  store i1 false, ptr %live_337
+  br label %end_455
+end_455:
+  %t_456 = load i1, ptr %live_332
+  br i1 %t_456, label %then_457, label %end_458
+then_457:
+  call void @hkl_drop_hklc.ast.Module(ptr %slot_331)
+  store i1 false, ptr %live_332
+  br label %end_458
+end_458:
+  %t_459 = load i1, ptr %live_328
+  br i1 %t_459, label %then_460, label %end_461
+then_460:
+  call void @hkl_drop_std.list.List__hklc.ast.Item(ptr %slot_327)
+  store i1 false, ptr %live_328
+  br label %end_461
+end_461:
+  %t_462 = load i1, ptr %live_324
+  br i1 %t_462, label %then_463, label %end_464
+then_463:
+  call void @hkl_drop_std.list.List__hklc.load.SourceFile(ptr %slot_323)
+  store i1 false, ptr %live_324
+  br label %end_464
+end_464:
+  %t_465 = load i1, ptr %live_294
+  br i1 %t_465, label %then_466, label %end_467
+then_466:
+  call void @hkl_drop_std.list.List__hklc.ast.Diag(ptr %slot_293)
+  store i1 false, ptr %live_294
+  br label %end_467
+end_467:
+  %t_468 = load i1, ptr %live_291
+  br i1 %t_468, label %then_469, label %end_470
+then_469:
+  call void @hkl_drop_std.list.List__hklc.ast.Diag(ptr %slot_290)
+  store i1 false, ptr %live_291
+  br label %end_470
+end_470:
+  br label %end_288
+end_288:
+  %t_471 = call %hkl_std.list.List__hklc.load.SourceFile @hkl_m_std.list.List__hklc.load.SourceFile_new()
+  store %hkl_std.list.List__hklc.load.SourceFile %t_471, ptr %slot_472
+  store i1 true, ptr %live_473
+  store i1 false, ptr %live_473
+  %t_474 = load %hkl_std.list.List__hklc.load.SourceFile, ptr %slot_472
+  store %hkl_std.list.List__hklc.load.SourceFile %t_474, ptr %slot_475
+  store i1 true, ptr %live_476
+  %t_477 = call %hkl_std.list.List__hklc.ast.Diag @hkl_m_std.list.List__hklc.ast.Diag_new()
+  store %hkl_std.list.List__hklc.ast.Diag %t_477, ptr %slot_478
+  store i1 true, ptr %live_479
+  store i1 false, ptr %live_479
+  %t_480 = load %hkl_std.list.List__hklc.ast.Diag, ptr %slot_478
+  store %hkl_std.list.List__hklc.ast.Diag %t_480, ptr %slot_481
+  store i1 true, ptr %live_482
+  %t_483 = call %hkl_std.list.List__hklc.load.Package @hkl_m_std.list.List__hklc.load.Package_new()
+  store %hkl_std.list.List__hklc.load.Package %t_483, ptr %slot_484
+  store i1 true, ptr %live_485
+  store i1 false, ptr %live_485
+  %t_486 = load %hkl_std.list.List__hklc.load.Package, ptr %slot_484
+  store %hkl_std.list.List__hklc.load.Package %t_486, ptr %slot_487
+  store i1 true, ptr %live_488
+  %t_489 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_244)
+  store { ptr, i64 } %t_489, ptr %slot_490
+  %t_491 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_490)
+  store %hkl_std.string.String %t_491, ptr %slot_492
+  store i1 true, ptr %live_493
+  %t_494 = load %hkl_std.string.String, ptr %slot_492
+  store i1 false, ptr %live_493
+  %t_495 = call %hkl_hklc.load.Package @hkl_f_hklc.load.open_package(%hkl_std.string.String %t_494, ptr %slot_279)
+  store %hkl_hklc.load.Package %t_495, ptr %slot_496
+  store i1 true, ptr %live_497
+  %t_498 = load %hkl_hklc.load.Package, ptr %slot_496
+  store i1 false, ptr %live_497
+  call void @hkl_m_std.list.List__hklc.load.Package_push(ptr %slot_487, %hkl_hklc.load.Package %t_498)
+  %t_499 = load i1, ptr %live_497
+  br i1 %t_499, label %then_500, label %end_501
+then_500:
+  call void @hkl_drop_hklc.load.Package(ptr %slot_496)
+  store i1 false, ptr %live_497
+  br label %end_501
+end_501:
+  %t_502 = load i1, ptr %live_493
+  br i1 %t_502, label %then_503, label %end_504
+then_503:
+  call void @hkl_drop_std.string.String(ptr %slot_492)
+  store i1 false, ptr %live_493
+  br label %end_504
+end_504:
+  %t_505 = call %hkl_std.map.Map__std.string.String__int64 @hkl_m_std.map.Map__std.string.String__int64_new()
+  store %hkl_std.map.Map__std.string.String__int64 %t_505, ptr %slot_506
   store i1 true, ptr %live_507
-  %t_508 = load %hkl_std.string.String, ptr %slot_506
-  store i1 false, ptr %live_496
-  store i1 false, ptr %live_501
   store i1 false, ptr %live_507
-  %t_509 = insertvalue %hkl_hklc.load.Pending zeroinitializer, %hkl_std.string.String %t_497, 0
-  %t_510 = insertvalue %hkl_hklc.load.Pending %t_509, %hkl_std.string.String %t_502, 1
-  %t_511 = insertvalue %hkl_hklc.load.Pending %t_510, %hkl_std.string.String %t_508, 2
-  %t_512 = insertvalue %hkl_hklc.load.Pending %t_511, i1 false, 3
-  %t_513 = insertvalue %hkl_hklc.load.Pending %t_512, i64 0, 4
-  call void @hkl_m_std.list.List__hklc.load.Pending_push(ptr %slot_491, %hkl_hklc.load.Pending %t_513)
-  %t_514 = load i1, ptr %live_507
-  br i1 %t_514, label %then_515, label %end_516
-then_515:
-  call void @hkl_drop_std.string.String(ptr %slot_506)
-  store i1 false, ptr %live_507
-  br label %end_516
-end_516:
-  %t_517 = load i1, ptr %live_501
-  br i1 %t_517, label %then_518, label %end_519
-then_518:
-  call void @hkl_drop_std.string.String(ptr %slot_500)
-  store i1 false, ptr %live_501
-  br label %end_519
-end_519:
-  %t_520 = load i1, ptr %live_496
-  br i1 %t_520, label %then_521, label %end_522
-then_521:
-  call void @hkl_drop_std.string.String(ptr %slot_495)
-  store i1 false, ptr %live_496
-  br label %end_522
-end_522:
-  store { ptr, i64 } { ptr @.str.9b7a09e55861c007, i64 7 }, ptr %slot_523
-  store { ptr, i64 } { ptr @.str.9b7a09e55861c007, i64 7 }, ptr %slot_524
-  %t_525 = call %hkl_hklc.load.Pending @hkl_f_hklc.load.std_pending(ptr %slot_523, ptr %slot_524)
-  store %hkl_hklc.load.Pending %t_525, ptr %slot_526
-  store i1 true, ptr %live_527
-  %t_528 = load %hkl_hklc.load.Pending, ptr %slot_526
-  store i1 false, ptr %live_527
-  call void @hkl_m_std.list.List__hklc.load.Pending_push(ptr %slot_491, %hkl_hklc.load.Pending %t_528)
-  %t_529 = load i1, ptr %live_527
-  br i1 %t_529, label %then_530, label %end_531
-then_530:
-  call void @hkl_drop_hklc.load.Pending(ptr %slot_526)
-  store i1 false, ptr %live_527
-  br label %end_531
-end_531:
-  store i64 0, ptr %slot_532
-  %t_533 = call %hkl_std.list.List__hklc.load.Pending @hkl_m_std.list.List__hklc.load.Pending_new()
-  store %hkl_std.list.List__hklc.load.Pending %t_533, ptr %slot_534
-  store i1 true, ptr %live_535
-  store i1 false, ptr %live_535
-  %t_536 = load %hkl_std.list.List__hklc.load.Pending, ptr %slot_534
-  store %hkl_std.list.List__hklc.load.Pending %t_536, ptr %slot_537
+  %t_508 = load %hkl_std.map.Map__std.string.String__int64, ptr %slot_506
+  store %hkl_std.map.Map__std.string.String__int64 %t_508, ptr %slot_509
+  store i1 true, ptr %live_510
+  %t_511 = call %hkl_std.list.List__hklc.link.LinkFile @hkl_m_std.list.List__hklc.link.LinkFile_new()
+  store %hkl_std.list.List__hklc.link.LinkFile %t_511, ptr %slot_512
+  store i1 true, ptr %live_513
+  store i1 false, ptr %live_513
+  %t_514 = load %hkl_std.list.List__hklc.link.LinkFile, ptr %slot_512
+  store %hkl_std.list.List__hklc.link.LinkFile %t_514, ptr %slot_515
+  store i1 true, ptr %live_516
+  %t_517 = call %hkl_std.list.List__std.string.String @hkl_m_std.list.List__std.string.String_new()
+  store %hkl_std.list.List__std.string.String %t_517, ptr %slot_518
+  store i1 true, ptr %live_519
+  store i1 false, ptr %live_519
+  %t_520 = load %hkl_std.list.List__std.string.String, ptr %slot_518
+  store %hkl_std.list.List__std.string.String %t_520, ptr %slot_521
+  store i1 true, ptr %live_522
+  %t_523 = call %hkl_std.list.List__std.list.List__hklc.load.Wanted @hkl_m_std.list.List__std.list.List__hklc.load.Wanted_new()
+  store %hkl_std.list.List__std.list.List__hklc.load.Wanted %t_523, ptr %slot_524
+  store i1 true, ptr %live_525
+  store i1 false, ptr %live_525
+  %t_526 = load %hkl_std.list.List__std.list.List__hklc.load.Wanted, ptr %slot_524
+  store %hkl_std.list.List__std.list.List__hklc.load.Wanted %t_526, ptr %slot_527
+  store i1 true, ptr %live_528
+  %t_529 = call %hkl_std.list.List__hklc.load.Pending @hkl_m_std.list.List__hklc.load.Pending_new()
+  store %hkl_std.list.List__hklc.load.Pending %t_529, ptr %slot_530
+  store i1 true, ptr %live_531
+  store i1 false, ptr %live_531
+  %t_532 = load %hkl_std.list.List__hklc.load.Pending, ptr %slot_530
+  store %hkl_std.list.List__hklc.load.Pending %t_532, ptr %slot_533
+  store i1 true, ptr %live_534
+  store { ptr, i64 } { ptr @.str.77a6bfbafea4aa05, i64 4 }, ptr %slot_535
+  %t_536 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_535)
+  store %hkl_std.string.String %t_536, ptr %slot_537
   store i1 true, ptr %live_538
-  br label %while_539
-while_539:
-  %t_543 = call i64 @hkl_m_std.list.List__hklc.load.Pending_len(ptr %slot_491)
-  store i64 %t_543, ptr %slot_544
-  %t_545 = load i64, ptr %slot_544
-  %t_546 = icmp sgt i64 %t_545, 0
-  br i1 %t_546, label %body_540, label %leave_541
-leave_541:
-  br label %end_542
-body_540:
-  %t_547 = call %hkl_hklc.load.Pending @hkl_m_std.list.List__hklc.load.Pending_remove(ptr %slot_491, i64 0)
-  store %hkl_hklc.load.Pending %t_547, ptr %slot_548
-  store i1 true, ptr %live_549
-  store i1 false, ptr %live_549
-  %t_550 = load %hkl_hklc.load.Pending, ptr %slot_548
-  store %hkl_hklc.load.Pending %t_550, ptr %slot_551
-  store i1 true, ptr %live_552
-  %t_553 = getelementptr %hkl_hklc.load.Pending, ptr %slot_551, i32 0, i32 0
-  %t_554 = call i1 @hkl_m_std.map.Map__std.string.String__int64_contains(ptr %slot_467, ptr %t_553)
-  store i1 %t_554, ptr %slot_555
-  %t_556 = load i1, ptr %slot_555
-  br i1 %t_556, label %then_557, label %end_559
+  store i1 false, ptr %live_538
+  %t_539 = load %hkl_std.string.String, ptr %slot_537
+  store %hkl_std.string.String %t_539, ptr %slot_540
+  store i1 true, ptr %live_541
+  store i64 0, ptr %slot_542
+  %t_543 = load i1, ptr %slot_237
+  br i1 %t_543, label %then_544, label %end_546
+then_544:
+  %t_547 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_10)
+  store { ptr, i64 } %t_547, ptr %slot_548
+  %t_549 = call %hkl_std.string.String @hkl_f_hklc.load.std_key(ptr %slot_548)
+  store %hkl_std.string.String %t_549, ptr %slot_550
+  store i1 true, ptr %live_551
+  store i1 false, ptr %live_551
+  %t_552 = load %hkl_std.string.String, ptr %slot_550
+  store %hkl_std.string.String %t_552, ptr %slot_553
+  store i1 true, ptr %live_554
+  %t_555 = load %hkl_std.string.String, ptr %slot_553
+  store i1 false, ptr %live_554
+  %t_556 = load i1, ptr %live_541
+  br i1 %t_556, label %then_557, label %end_558
 then_557:
-  %t_560 = load i1, ptr %live_552
-  br i1 %t_560, label %then_561, label %end_562
-then_561:
-  call void @hkl_drop_hklc.load.Pending(ptr %slot_551)
-  store i1 false, ptr %live_552
-  br label %end_562
-end_562:
-  %t_563 = load i1, ptr %live_549
-  br i1 %t_563, label %then_564, label %end_565
-then_564:
-  call void @hkl_drop_hklc.load.Pending(ptr %slot_548)
-  store i1 false, ptr %live_549
-  br label %end_565
-end_565:
-  br label %while_539
-end_559:
-  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_566
-  %t_567 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_566)
-  store %hkl_std.string.String %t_567, ptr %slot_568
-  store i1 true, ptr %live_569
-  store i1 false, ptr %live_569
-  %t_570 = load %hkl_std.string.String, ptr %slot_568
-  store %hkl_std.string.String %t_570, ptr %slot_571
-  store i1 true, ptr %live_572
-  %t_573 = getelementptr %hkl_hklc.load.Pending, ptr %slot_551, i32 0, i32 3
-  %t_574 = load i1, ptr %t_573
-  br i1 %t_574, label %then_575, label %else_576
-then_575:
-  %t_578 = getelementptr %hkl_hklc.load.Pending, ptr %slot_551, i32 0, i32 2
-  %t_579 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_578)
-  store { ptr, i64 } %t_579, ptr %slot_580
-  %t_581 = call { ptr, i64 } @hkl_f_hklc.stdlib.std_text(ptr %slot_580)
-  store { ptr, i64 } %t_581, ptr %slot_582
-  call void @hkl_m_std.string.String_push_str(ptr %slot_571, ptr %slot_582)
-  br label %end_577
-else_576:
-  %t_583 = getelementptr %hkl_hklc.load.Pending, ptr %slot_551, i32 0, i32 2
-  %t_584 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_583)
-  store { ptr, i64 } %t_584, ptr %slot_585
-  %t_586 = call i1 @hkl_f_hklc.load.read_into(ptr %slot_585, ptr %slot_571)
-  store i1 %t_586, ptr %slot_587
-  %t_588 = load i1, ptr %slot_587
-  %t_589 = xor i1 %t_588, true
-  br i1 %t_589, label %then_590, label %end_592
+  call void @hkl_drop_std.string.String(ptr %slot_540)
+  br label %end_558
+end_558:
+  store %hkl_std.string.String %t_555, ptr %slot_540
+  store i1 true, ptr %live_541
+  %t_559 = load i1, ptr %live_554
+  br i1 %t_559, label %then_560, label %end_561
+then_560:
+  call void @hkl_drop_std.string.String(ptr %slot_553)
+  store i1 false, ptr %live_554
+  br label %end_561
+end_561:
+  %t_562 = load i1, ptr %live_551
+  br i1 %t_562, label %then_563, label %end_564
+then_563:
+  call void @hkl_drop_std.string.String(ptr %slot_550)
+  store i1 false, ptr %live_551
+  br label %end_564
+end_564:
+  %t_565 = sub i64 0, 1
+  store i64 %t_565, ptr %slot_542
+  br label %end_546
+end_546:
+  %t_566 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_540)
+  store { ptr, i64 } %t_566, ptr %slot_567
+  %t_568 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_567)
+  store %hkl_std.string.String %t_568, ptr %slot_569
+  store i1 true, ptr %live_570
+  %t_571 = load %hkl_std.string.String, ptr %slot_569
+  %t_572 = load ptr, ptr %slot_2
+  %t_573 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %t_572)
+  store %hkl_std.string.String %t_573, ptr %slot_574
+  store i1 true, ptr %live_575
+  %t_576 = load %hkl_std.string.String, ptr %slot_574
+  %t_577 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_10)
+  store { ptr, i64 } %t_577, ptr %slot_578
+  %t_579 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_578)
+  store %hkl_std.string.String %t_579, ptr %slot_580
+  store i1 true, ptr %live_581
+  %t_582 = load %hkl_std.string.String, ptr %slot_580
+  %t_583 = load i64, ptr %slot_542
+  store i1 false, ptr %live_570
+  store i1 false, ptr %live_575
+  store i1 false, ptr %live_581
+  %t_584 = insertvalue %hkl_hklc.load.Pending zeroinitializer, %hkl_std.string.String %t_571, 0
+  %t_585 = insertvalue %hkl_hklc.load.Pending %t_584, %hkl_std.string.String %t_576, 1
+  %t_586 = insertvalue %hkl_hklc.load.Pending %t_585, %hkl_std.string.String %t_582, 2
+  %t_587 = insertvalue %hkl_hklc.load.Pending %t_586, i1 false, 3
+  %t_588 = insertvalue %hkl_hklc.load.Pending %t_587, i64 %t_583, 4
+  call void @hkl_m_std.list.List__hklc.load.Pending_push(ptr %slot_533, %hkl_hklc.load.Pending %t_588)
+  %t_589 = load i1, ptr %live_581
+  br i1 %t_589, label %then_590, label %end_591
 then_590:
-  %t_593 = getelementptr %hkl_hklc.load.Pending, ptr %slot_551, i32 0, i32 2
-  %t_594 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_593)
-  store { ptr, i64 } %t_594, ptr %slot_595
-  %t_596 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_595)
-  store %hkl_std.string.String %t_596, ptr %slot_597
-  store i1 true, ptr %live_598
-  store i1 false, ptr %live_598
-  %t_599 = load %hkl_std.string.String, ptr %slot_597
-  store %hkl_std.string.String %t_599, ptr %slot_600
-  store i1 true, ptr %live_601
-  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_603
-  %t_604 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_603)
-  store %hkl_std.string.String %t_604, ptr %slot_605
-  store i1 true, ptr %live_606
-  store i1 false, ptr %live_606
-  %t_607 = load %hkl_std.string.String, ptr %slot_605
-  store %hkl_std.string.String %t_607, ptr %slot_608
-  store i1 true, ptr %live_609
-  store { ptr, i64 } { ptr @.str.90502cd7612bea07, i64 13 }, ptr %slot_610
-  call void @hkl_m_std.string.String_push_str(ptr %slot_608, ptr %slot_610)
-  call void @hkl_m_std.string.String_show(ptr %slot_600, ptr %slot_608)
-  store { ptr, i64 } { ptr @.str.2224a83b9e008033, i64 1 }, ptr %slot_611
-  call void @hkl_m_std.string.String_push_str(ptr %slot_608, ptr %slot_611)
-  %t_612 = load %hkl_std.string.String, ptr %slot_608
-  store %hkl_std.string.String %t_612, ptr %slot_602
-  store i1 false, ptr %live_609
-  %t_613 = load i1, ptr %live_609
-  br i1 %t_613, label %then_614, label %end_615
-then_614:
-  call void @hkl_drop_std.string.String(ptr %slot_608)
-  store i1 false, ptr %live_609
-  br label %end_615
-end_615:
-  %t_616 = load i1, ptr %live_606
-  br i1 %t_616, label %then_617, label %end_618
-then_617:
-  call void @hkl_drop_std.string.String(ptr %slot_605)
-  store i1 false, ptr %live_606
-  br label %end_618
-end_618:
-  store i1 true, ptr %live_619
-  %t_620 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_602)
-  store { ptr, i64 } %t_620, ptr %slot_621
-  %t_622 = insertvalue %hkl_hklc.token.Span zeroinitializer, i64 0, 0
-  %t_623 = insertvalue %hkl_hklc.token.Span %t_622, i64 0, 1
-  %t_624 = call %hkl_hklc.ast.Diag @hkl_f_hklc.ast.problem(ptr %slot_621, %hkl_hklc.token.Span %t_623)
-  store %hkl_hklc.ast.Diag %t_624, ptr %slot_625
+  call void @hkl_drop_std.string.String(ptr %slot_580)
+  store i1 false, ptr %live_581
+  br label %end_591
+end_591:
+  %t_592 = load i1, ptr %live_575
+  br i1 %t_592, label %then_593, label %end_594
+then_593:
+  call void @hkl_drop_std.string.String(ptr %slot_574)
+  store i1 false, ptr %live_575
+  br label %end_594
+end_594:
+  %t_595 = load i1, ptr %live_570
+  br i1 %t_595, label %then_596, label %end_597
+then_596:
+  call void @hkl_drop_std.string.String(ptr %slot_569)
+  store i1 false, ptr %live_570
+  br label %end_597
+end_597:
+  store { ptr, i64 } { ptr @.str.9b7a09e55861c007, i64 7 }, ptr %slot_598
+  store { ptr, i64 } { ptr @.str.9b7a09e55861c007, i64 7 }, ptr %slot_599
+  %t_600 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_231)
+  store { ptr, i64 } %t_600, ptr %slot_601
+  %t_602 = call %hkl_hklc.load.Pending @hkl_f_hklc.load.std_pending(ptr %slot_598, ptr %slot_599, ptr %slot_601)
+  store %hkl_hklc.load.Pending %t_602, ptr %slot_603
+  store i1 true, ptr %live_604
+  %t_605 = load %hkl_hklc.load.Pending, ptr %slot_603
+  store i1 false, ptr %live_604
+  call void @hkl_m_std.list.List__hklc.load.Pending_push(ptr %slot_533, %hkl_hklc.load.Pending %t_605)
+  %t_606 = load i1, ptr %live_604
+  br i1 %t_606, label %then_607, label %end_608
+then_607:
+  call void @hkl_drop_hklc.load.Pending(ptr %slot_603)
+  store i1 false, ptr %live_604
+  br label %end_608
+end_608:
+  store i64 0, ptr %slot_609
+  %t_610 = call %hkl_std.list.List__hklc.load.Pending @hkl_m_std.list.List__hklc.load.Pending_new()
+  store %hkl_std.list.List__hklc.load.Pending %t_610, ptr %slot_611
+  store i1 true, ptr %live_612
+  store i1 false, ptr %live_612
+  %t_613 = load %hkl_std.list.List__hklc.load.Pending, ptr %slot_611
+  store %hkl_std.list.List__hklc.load.Pending %t_613, ptr %slot_614
+  store i1 true, ptr %live_615
+  br label %while_616
+while_616:
+  %t_620 = call i64 @hkl_m_std.list.List__hklc.load.Pending_len(ptr %slot_533)
+  store i64 %t_620, ptr %slot_621
+  %t_622 = load i64, ptr %slot_621
+  %t_623 = icmp sgt i64 %t_622, 0
+  br i1 %t_623, label %body_617, label %leave_618
+leave_618:
+  br label %end_619
+body_617:
+  %t_624 = call %hkl_hklc.load.Pending @hkl_m_std.list.List__hklc.load.Pending_remove(ptr %slot_533, i64 0)
+  store %hkl_hklc.load.Pending %t_624, ptr %slot_625
   store i1 true, ptr %live_626
-  %t_627 = load %hkl_hklc.ast.Diag, ptr %slot_625
   store i1 false, ptr %live_626
-  call void @hkl_m_std.list.List__hklc.ast.Diag_push(ptr %slot_439, %hkl_hklc.ast.Diag %t_627)
-  %t_628 = load i1, ptr %live_626
-  br i1 %t_628, label %then_629, label %end_630
-then_629:
-  call void @hkl_drop_hklc.ast.Diag(ptr %slot_625)
-  store i1 false, ptr %live_626
-  br label %end_630
-end_630:
-  %t_631 = load i1, ptr %live_619
-  br i1 %t_631, label %then_632, label %end_633
-then_632:
-  call void @hkl_drop_std.string.String(ptr %slot_602)
-  store i1 false, ptr %live_619
-  br label %end_633
-end_633:
-  %t_634 = load i1, ptr %live_601
-  br i1 %t_634, label %then_635, label %end_636
-then_635:
-  call void @hkl_drop_std.string.String(ptr %slot_600)
-  store i1 false, ptr %live_601
-  br label %end_636
-end_636:
-  %t_637 = load i1, ptr %live_598
+  %t_627 = load %hkl_hklc.load.Pending, ptr %slot_625
+  store %hkl_hklc.load.Pending %t_627, ptr %slot_628
+  store i1 true, ptr %live_629
+  %t_630 = getelementptr %hkl_hklc.load.Pending, ptr %slot_628, i32 0, i32 0
+  %t_631 = call i1 @hkl_m_std.map.Map__std.string.String__int64_contains(ptr %slot_509, ptr %t_630)
+  store i1 %t_631, ptr %slot_632
+  %t_633 = load i1, ptr %slot_632
+  br i1 %t_633, label %then_634, label %end_636
+then_634:
+  %t_637 = load i1, ptr %live_629
   br i1 %t_637, label %then_638, label %end_639
 then_638:
-  call void @hkl_drop_std.string.String(ptr %slot_597)
-  store i1 false, ptr %live_598
+  call void @hkl_drop_hklc.load.Pending(ptr %slot_628)
+  store i1 false, ptr %live_629
   br label %end_639
 end_639:
-  %t_640 = load i1, ptr %live_572
+  %t_640 = load i1, ptr %live_626
   br i1 %t_640, label %then_641, label %end_642
 then_641:
-  call void @hkl_drop_std.string.String(ptr %slot_571)
-  store i1 false, ptr %live_572
+  call void @hkl_drop_hklc.load.Pending(ptr %slot_625)
+  store i1 false, ptr %live_626
   br label %end_642
 end_642:
-  %t_643 = load i1, ptr %live_569
-  br i1 %t_643, label %then_644, label %end_645
-then_644:
-  call void @hkl_drop_std.string.String(ptr %slot_568)
-  store i1 false, ptr %live_569
-  br label %end_645
-end_645:
-  %t_646 = load i1, ptr %live_552
-  br i1 %t_646, label %then_647, label %end_648
-then_647:
-  call void @hkl_drop_hklc.load.Pending(ptr %slot_551)
-  store i1 false, ptr %live_552
-  br label %end_648
-end_648:
-  %t_649 = load i1, ptr %live_549
-  br i1 %t_649, label %then_650, label %end_651
-then_650:
-  call void @hkl_drop_hklc.load.Pending(ptr %slot_548)
-  store i1 false, ptr %live_549
-  br label %end_651
-end_651:
-  br label %while_539
-dead_653:
-  %t_652 = load i1, ptr %live_601
-  br i1 %t_652, label %then_654, label %end_655
-then_654:
-  call void @hkl_drop_std.string.String(ptr %slot_600)
-  store i1 false, ptr %live_601
-  br label %end_655
-end_655:
-  %t_656 = load i1, ptr %live_598
-  br i1 %t_656, label %then_657, label %end_658
-then_657:
-  call void @hkl_drop_std.string.String(ptr %slot_597)
-  store i1 false, ptr %live_598
-  br label %end_658
-end_658:
-  br label %end_592
-end_592:
-  br label %end_577
-end_577:
-  %t_659 = getelementptr %hkl_hklc.load.Pending, ptr %slot_551, i32 0, i32 0
-  store { ptr, i64 } { ptr @.str.77a6bfbafea4aa05, i64 4 }, ptr %slot_660
-  %t_661 = call i1 @hkl_m_std.string.String_equals(ptr %t_659, ptr %slot_660)
-  store i1 %t_661, ptr %slot_662
-  %t_663 = load i1, ptr %slot_662
-  br i1 %t_663, label %then_664, label %end_666
-then_664:
-  %t_667 = load ptr, ptr %slot_4
-  call void @hkl_m_std.string.String_push_str(ptr %slot_571, ptr %t_667)
-  br label %end_666
-end_666:
-  %t_668 = load i64, ptr %slot_532
-  store i64 %t_668, ptr %slot_669
-  %t_670 = load i64, ptr %slot_669
-  %t_671 = call i64 @hkl_m_std.string.String_len(ptr %slot_571)
-  store i64 %t_671, ptr %slot_672
-  %t_673 = load i64, ptr %slot_672
-  %t_674 = call i64 @hkl_add_int64(i64 %t_670, i64 %t_673)
-  %t_675 = call i64 @hkl_add_int64(i64 %t_674, i64 1)
-  store i64 %t_675, ptr %slot_532
-  %t_676 = call %hkl_std.list.List__hklc.ast.Item @hkl_m_std.list.List__hklc.ast.Item_new()
-  store %hkl_std.list.List__hklc.ast.Item %t_676, ptr %slot_677
+  br label %while_616
+end_636:
+  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_643
+  %t_644 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_643)
+  store %hkl_std.string.String %t_644, ptr %slot_645
+  store i1 true, ptr %live_646
+  store i1 false, ptr %live_646
+  %t_647 = load %hkl_std.string.String, ptr %slot_645
+  store %hkl_std.string.String %t_647, ptr %slot_648
+  store i1 true, ptr %live_649
+  %t_650 = getelementptr %hkl_hklc.load.Pending, ptr %slot_628, i32 0, i32 3
+  %t_651 = load i1, ptr %t_650
+  br i1 %t_651, label %then_652, label %else_653
+then_652:
+  %t_655 = getelementptr %hkl_hklc.load.Pending, ptr %slot_628, i32 0, i32 2
+  %t_656 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_655)
+  store { ptr, i64 } %t_656, ptr %slot_657
+  %t_658 = call { ptr, i64 } @hkl_f_hklc.stdlib.std_text(ptr %slot_657)
+  store { ptr, i64 } %t_658, ptr %slot_659
+  call void @hkl_m_std.string.String_push_str(ptr %slot_648, ptr %slot_659)
+  br label %end_654
+else_653:
+  %t_660 = getelementptr %hkl_hklc.load.Pending, ptr %slot_628, i32 0, i32 2
+  %t_661 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_660)
+  store { ptr, i64 } %t_661, ptr %slot_662
+  %t_663 = call i1 @hkl_f_hklc.load.read_into(ptr %slot_662, ptr %slot_648)
+  store i1 %t_663, ptr %slot_664
+  %t_665 = load i1, ptr %slot_664
+  %t_666 = xor i1 %t_665, true
+  br i1 %t_666, label %then_667, label %end_669
+then_667:
+  %t_670 = getelementptr %hkl_hklc.load.Pending, ptr %slot_628, i32 0, i32 2
+  %t_671 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_670)
+  store { ptr, i64 } %t_671, ptr %slot_672
+  %t_673 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_672)
+  store %hkl_std.string.String %t_673, ptr %slot_674
+  store i1 true, ptr %live_675
+  store i1 false, ptr %live_675
+  %t_676 = load %hkl_std.string.String, ptr %slot_674
+  store %hkl_std.string.String %t_676, ptr %slot_677
   store i1 true, ptr %live_678
+  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_680
+  %t_681 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_680)
+  store %hkl_std.string.String %t_681, ptr %slot_682
+  store i1 true, ptr %live_683
+  store i1 false, ptr %live_683
+  %t_684 = load %hkl_std.string.String, ptr %slot_682
+  store %hkl_std.string.String %t_684, ptr %slot_685
+  store i1 true, ptr %live_686
+  store { ptr, i64 } { ptr @.str.90502cd7612bea07, i64 13 }, ptr %slot_687
+  call void @hkl_m_std.string.String_push_str(ptr %slot_685, ptr %slot_687)
+  call void @hkl_m_std.string.String_show(ptr %slot_677, ptr %slot_685)
+  store { ptr, i64 } { ptr @.str.2224a83b9e008033, i64 1 }, ptr %slot_688
+  call void @hkl_m_std.string.String_push_str(ptr %slot_685, ptr %slot_688)
+  %t_689 = load %hkl_std.string.String, ptr %slot_685
+  store %hkl_std.string.String %t_689, ptr %slot_679
+  store i1 false, ptr %live_686
+  %t_690 = load i1, ptr %live_686
+  br i1 %t_690, label %then_691, label %end_692
+then_691:
+  call void @hkl_drop_std.string.String(ptr %slot_685)
+  store i1 false, ptr %live_686
+  br label %end_692
+end_692:
+  %t_693 = load i1, ptr %live_683
+  br i1 %t_693, label %then_694, label %end_695
+then_694:
+  call void @hkl_drop_std.string.String(ptr %slot_682)
+  store i1 false, ptr %live_683
+  br label %end_695
+end_695:
+  store i1 true, ptr %live_696
+  %t_697 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_679)
+  store { ptr, i64 } %t_697, ptr %slot_698
+  %t_699 = insertvalue %hkl_hklc.token.Span zeroinitializer, i64 0, 0
+  %t_700 = insertvalue %hkl_hklc.token.Span %t_699, i64 0, 1
+  %t_701 = call %hkl_hklc.ast.Diag @hkl_f_hklc.ast.problem(ptr %slot_698, %hkl_hklc.token.Span %t_700)
+  store %hkl_hklc.ast.Diag %t_701, ptr %slot_702
+  store i1 true, ptr %live_703
+  %t_704 = load %hkl_hklc.ast.Diag, ptr %slot_702
+  store i1 false, ptr %live_703
+  call void @hkl_m_std.list.List__hklc.ast.Diag_push(ptr %slot_481, %hkl_hklc.ast.Diag %t_704)
+  %t_705 = load i1, ptr %live_703
+  br i1 %t_705, label %then_706, label %end_707
+then_706:
+  call void @hkl_drop_hklc.ast.Diag(ptr %slot_702)
+  store i1 false, ptr %live_703
+  br label %end_707
+end_707:
+  %t_708 = load i1, ptr %live_696
+  br i1 %t_708, label %then_709, label %end_710
+then_709:
+  call void @hkl_drop_std.string.String(ptr %slot_679)
+  store i1 false, ptr %live_696
+  br label %end_710
+end_710:
+  %t_711 = load i1, ptr %live_678
+  br i1 %t_711, label %then_712, label %end_713
+then_712:
+  call void @hkl_drop_std.string.String(ptr %slot_677)
   store i1 false, ptr %live_678
-  %t_679 = load %hkl_std.list.List__hklc.ast.Item, ptr %slot_677
-  store %hkl_std.list.List__hklc.ast.Item %t_679, ptr %slot_680
-  store i1 true, ptr %live_681
-  %t_682 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_571)
-  store { ptr, i64 } %t_682, ptr %slot_683
-  %t_684 = load i64, ptr %slot_669
-  %t_685 = getelementptr %hkl_hklc.load.Pending, ptr %slot_551, i32 0, i32 2
-  %t_686 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_685)
-  store { ptr, i64 } %t_686, ptr %slot_687
-  %t_688 = call %hkl_std.string.String @hkl_f_hklc.load.dir_of(ptr %slot_687)
-  store %hkl_std.string.String %t_688, ptr %slot_689
-  store i1 true, ptr %live_690
-  %t_691 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_689)
-  store { ptr, i64 } %t_691, ptr %slot_692
-  %t_693 = getelementptr %hkl_hklc.load.Pending, ptr %slot_551, i32 0, i32 4
-  %t_694 = load i64, ptr %t_693
-  %t_695 = icmp sge i64 %t_694, 0
-  call void @hkl_f_hklc.parser.parse_in(ptr %slot_683, i64 %t_684, ptr %slot_692, i1 %t_695, ptr %slot_680, ptr %slot_439)
-  %t_696 = load i1, ptr %live_690
-  br i1 %t_696, label %then_697, label %end_698
-then_697:
-  call void @hkl_drop_std.string.String(ptr %slot_689)
-  store i1 false, ptr %live_690
-  br label %end_698
-end_698:
-  %t_699 = getelementptr %hkl_hklc.load.Pending, ptr %slot_551, i32 0, i32 1
-  %t_700 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_699)
-  store { ptr, i64 } %t_700, ptr %slot_701
-  %t_702 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_701)
-  store %hkl_std.string.String %t_702, ptr %slot_703
-  store i1 true, ptr %live_704
-  %t_705 = load %hkl_std.string.String, ptr %slot_703
-  %t_706 = load i64, ptr %slot_669
-  store i1 false, ptr %live_572
-  %t_707 = load %hkl_std.string.String, ptr %slot_571
-  %t_708 = getelementptr %hkl_hklc.load.Pending, ptr %slot_551, i32 0, i32 2
-  %t_709 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_708)
-  store { ptr, i64 } %t_709, ptr %slot_710
-  %t_711 = call %hkl_std.string.String @hkl_f_hklc.load.dir_of(ptr %slot_710)
-  store %hkl_std.string.String %t_711, ptr %slot_712
-  store i1 true, ptr %live_713
-  %t_714 = load %hkl_std.string.String, ptr %slot_712
-  %t_715 = getelementptr %hkl_hklc.load.Pending, ptr %slot_551, i32 0, i32 4
-  %t_716 = load i64, ptr %t_715
-  %t_717 = icmp sge i64 %t_716, 0
-  store i1 false, ptr %live_704
-  store i1 false, ptr %live_713
-  %t_718 = insertvalue %hkl_hklc.load.SourceFile zeroinitializer, %hkl_std.string.String %t_705, 0
-  %t_719 = insertvalue %hkl_hklc.load.SourceFile %t_718, i64 %t_706, 1
-  %t_720 = insertvalue %hkl_hklc.load.SourceFile %t_719, %hkl_std.string.String %t_707, 2
-  %t_721 = insertvalue %hkl_hklc.load.SourceFile %t_720, %hkl_std.string.String %t_714, 3
-  %t_722 = insertvalue %hkl_hklc.load.SourceFile %t_721, i1 %t_717, 4
-  call void @hkl_m_std.list.List__hklc.load.SourceFile_push(ptr %slot_433, %hkl_hklc.load.SourceFile %t_722)
-  %t_723 = load i1, ptr %live_713
+  br label %end_713
+end_713:
+  %t_714 = load i1, ptr %live_675
+  br i1 %t_714, label %then_715, label %end_716
+then_715:
+  call void @hkl_drop_std.string.String(ptr %slot_674)
+  store i1 false, ptr %live_675
+  br label %end_716
+end_716:
+  %t_717 = load i1, ptr %live_649
+  br i1 %t_717, label %then_718, label %end_719
+then_718:
+  call void @hkl_drop_std.string.String(ptr %slot_648)
+  store i1 false, ptr %live_649
+  br label %end_719
+end_719:
+  %t_720 = load i1, ptr %live_646
+  br i1 %t_720, label %then_721, label %end_722
+then_721:
+  call void @hkl_drop_std.string.String(ptr %slot_645)
+  store i1 false, ptr %live_646
+  br label %end_722
+end_722:
+  %t_723 = load i1, ptr %live_629
   br i1 %t_723, label %then_724, label %end_725
 then_724:
-  call void @hkl_drop_std.string.String(ptr %slot_712)
-  store i1 false, ptr %live_713
+  call void @hkl_drop_hklc.load.Pending(ptr %slot_628)
+  store i1 false, ptr %live_629
   br label %end_725
 end_725:
-  %t_726 = load i1, ptr %live_704
+  %t_726 = load i1, ptr %live_626
   br i1 %t_726, label %then_727, label %end_728
 then_727:
-  call void @hkl_drop_std.string.String(ptr %slot_703)
-  store i1 false, ptr %live_704
+  call void @hkl_drop_hklc.load.Pending(ptr %slot_625)
+  store i1 false, ptr %live_626
   br label %end_728
 end_728:
-  %t_729 = getelementptr %hkl_hklc.load.Pending, ptr %slot_551, i32 0, i32 0
-  %t_730 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_729)
-  store { ptr, i64 } %t_730, ptr %slot_731
-  %t_732 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_731)
-  store %hkl_std.string.String %t_732, ptr %slot_733
-  store i1 true, ptr %live_734
-  %t_735 = load %hkl_std.string.String, ptr %slot_733
-  %t_736 = getelementptr %hkl_hklc.load.Pending, ptr %slot_551, i32 0, i32 1
-  %t_737 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_736)
+  br label %while_616
+dead_730:
+  %t_729 = load i1, ptr %live_678
+  br i1 %t_729, label %then_731, label %end_732
+then_731:
+  call void @hkl_drop_std.string.String(ptr %slot_677)
+  store i1 false, ptr %live_678
+  br label %end_732
+end_732:
+  %t_733 = load i1, ptr %live_675
+  br i1 %t_733, label %then_734, label %end_735
+then_734:
+  call void @hkl_drop_std.string.String(ptr %slot_674)
+  store i1 false, ptr %live_675
+  br label %end_735
+end_735:
+  br label %end_669
+end_669:
+  br label %end_654
+end_654:
+  %t_736 = getelementptr %hkl_hklc.load.Pending, ptr %slot_628, i32 0, i32 0
+  %t_737 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_540)
   store { ptr, i64 } %t_737, ptr %slot_738
-  %t_739 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_738)
-  store %hkl_std.string.String %t_739, ptr %slot_740
-  store i1 true, ptr %live_741
-  %t_742 = load %hkl_std.string.String, ptr %slot_740
-  %t_743 = getelementptr %hkl_hklc.load.Pending, ptr %slot_551, i32 0, i32 2
-  %t_744 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_743)
-  store { ptr, i64 } %t_744, ptr %slot_745
-  %t_746 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_745)
-  store %hkl_std.string.String %t_746, ptr %slot_747
-  store i1 true, ptr %live_748
-  %t_749 = load %hkl_std.string.String, ptr %slot_747
-  %t_750 = getelementptr %hkl_hklc.load.Pending, ptr %slot_551, i32 0, i32 3
-  %t_751 = load i1, ptr %t_750
-  %t_752 = getelementptr %hkl_hklc.load.Pending, ptr %slot_551, i32 0, i32 4
-  %t_753 = load i64, ptr %t_752
-  store i1 false, ptr %live_734
-  store i1 false, ptr %live_741
-  store i1 false, ptr %live_748
-  %t_754 = insertvalue %hkl_hklc.load.Pending zeroinitializer, %hkl_std.string.String %t_735, 0
-  %t_755 = insertvalue %hkl_hklc.load.Pending %t_754, %hkl_std.string.String %t_742, 1
-  %t_756 = insertvalue %hkl_hklc.load.Pending %t_755, %hkl_std.string.String %t_749, 2
-  %t_757 = insertvalue %hkl_hklc.load.Pending %t_756, i1 %t_751, 3
-  %t_758 = insertvalue %hkl_hklc.load.Pending %t_757, i64 %t_753, 4
-  call void @hkl_m_std.list.List__hklc.load.Pending_push(ptr %slot_537, %hkl_hklc.load.Pending %t_758)
-  %t_759 = load i1, ptr %live_748
-  br i1 %t_759, label %then_760, label %end_761
-then_760:
-  call void @hkl_drop_std.string.String(ptr %slot_747)
-  store i1 false, ptr %live_748
-  br label %end_761
-end_761:
-  %t_762 = load i1, ptr %live_741
-  br i1 %t_762, label %then_763, label %end_764
-then_763:
-  call void @hkl_drop_std.string.String(ptr %slot_740)
-  store i1 false, ptr %live_741
-  br label %end_764
-end_764:
-  %t_765 = load i1, ptr %live_734
-  br i1 %t_765, label %then_766, label %end_767
-then_766:
-  call void @hkl_drop_std.string.String(ptr %slot_733)
-  store i1 false, ptr %live_734
-  br label %end_767
-end_767:
-  %t_768 = getelementptr %hkl_hklc.load.Pending, ptr %slot_551, i32 0, i32 0
-  %t_769 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_768)
+  %t_739 = call i1 @hkl_m_std.string.String_equals(ptr %t_736, ptr %slot_738)
+  store i1 %t_739, ptr %slot_740
+  %t_741 = load i1, ptr %slot_740
+  br i1 %t_741, label %then_742, label %end_744
+then_742:
+  %t_745 = load ptr, ptr %slot_4
+  call void @hkl_m_std.string.String_push_str(ptr %slot_648, ptr %t_745)
+  br label %end_744
+end_744:
+  %t_746 = load i64, ptr %slot_609
+  store i64 %t_746, ptr %slot_747
+  %t_748 = load i64, ptr %slot_747
+  %t_749 = call i64 @hkl_m_std.string.String_len(ptr %slot_648)
+  store i64 %t_749, ptr %slot_750
+  %t_751 = load i64, ptr %slot_750
+  %t_752 = call i64 @hkl_add_int64(i64 %t_748, i64 %t_751)
+  %t_753 = call i64 @hkl_add_int64(i64 %t_752, i64 1)
+  store i64 %t_753, ptr %slot_609
+  %t_754 = call %hkl_std.list.List__hklc.ast.Item @hkl_m_std.list.List__hklc.ast.Item_new()
+  store %hkl_std.list.List__hklc.ast.Item %t_754, ptr %slot_755
+  store i1 true, ptr %live_756
+  store i1 false, ptr %live_756
+  %t_757 = load %hkl_std.list.List__hklc.ast.Item, ptr %slot_755
+  store %hkl_std.list.List__hklc.ast.Item %t_757, ptr %slot_758
+  store i1 true, ptr %live_759
+  %t_760 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_648)
+  store { ptr, i64 } %t_760, ptr %slot_761
+  %t_762 = load i64, ptr %slot_747
+  %t_763 = getelementptr %hkl_hklc.load.Pending, ptr %slot_628, i32 0, i32 2
+  %t_764 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_763)
+  store { ptr, i64 } %t_764, ptr %slot_765
+  %t_766 = call %hkl_std.string.String @hkl_f_hklc.load.dir_of(ptr %slot_765)
+  store %hkl_std.string.String %t_766, ptr %slot_767
+  store i1 true, ptr %live_768
+  %t_769 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_767)
   store { ptr, i64 } %t_769, ptr %slot_770
-  %t_771 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_770)
-  store %hkl_std.string.String %t_771, ptr %slot_772
-  store i1 true, ptr %live_773
-  %t_774 = load %hkl_std.string.String, ptr %slot_772
-  %t_775 = call i64 @hkl_m_std.list.List__hklc.link.LinkFile_len(ptr %slot_473)
-  store i64 %t_775, ptr %slot_776
-  %t_777 = load i64, ptr %slot_776
-  store i1 false, ptr %live_773
-  call void @hkl_m_std.map.Map__std.string.String__int64_insert(ptr %slot_467, %hkl_std.string.String %t_774, i64 %t_777)
-  %t_778 = load i1, ptr %live_773
-  br i1 %t_778, label %then_779, label %end_780
-then_779:
-  call void @hkl_drop_std.string.String(ptr %slot_772)
-  store i1 false, ptr %live_773
-  br label %end_780
-end_780:
-  %t_781 = getelementptr %hkl_hklc.load.Pending, ptr %slot_551, i32 0, i32 1
-  %t_782 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_781)
-  store { ptr, i64 } %t_782, ptr %slot_783
-  %t_784 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_783)
-  store %hkl_std.string.String %t_784, ptr %slot_785
-  store i1 true, ptr %live_786
-  %t_787 = load %hkl_std.string.String, ptr %slot_785
-  store i1 false, ptr %live_786
-  call void @hkl_m_std.list.List__std.string.String_push(ptr %slot_479, %hkl_std.string.String %t_787)
-  %t_788 = load i1, ptr %live_786
-  br i1 %t_788, label %then_789, label %end_790
-then_789:
-  call void @hkl_drop_std.string.String(ptr %slot_785)
-  store i1 false, ptr %live_786
-  br label %end_790
-end_790:
-  %t_791 = call %hkl_std.list.List__hklc.ast.Item @hkl_m_std.list.List__hklc.ast.Item_new()
-  store %hkl_std.list.List__hklc.ast.Item %t_791, ptr %slot_792
-  store i1 true, ptr %live_793
-  %t_794 = load %hkl_std.list.List__hklc.ast.Item, ptr %slot_792
-  %t_795 = call %hkl_std.list.List__hklc.link.LinkImport @hkl_m_std.list.List__hklc.link.LinkImport_new()
-  store %hkl_std.list.List__hklc.link.LinkImport %t_795, ptr %slot_796
-  store i1 true, ptr %live_797
-  %t_798 = load %hkl_std.list.List__hklc.link.LinkImport, ptr %slot_796
-  %t_799 = getelementptr %hkl_hklc.load.Pending, ptr %slot_551, i32 0, i32 4
-  %t_800 = load i64, ptr %t_799
-  store i1 false, ptr %live_793
-  store i1 false, ptr %live_797
-  %t_801 = insertvalue %hkl_hklc.link.LinkFile zeroinitializer, %hkl_std.list.List__hklc.ast.Item %t_794, 0
-  %t_802 = insertvalue %hkl_hklc.link.LinkFile %t_801, %hkl_std.list.List__hklc.link.LinkImport %t_798, 1
-  %t_803 = insertvalue %hkl_hklc.link.LinkFile %t_802, i64 %t_800, 2
-  store %hkl_hklc.link.LinkFile %t_803, ptr %slot_804
-  store i1 true, ptr %live_805
-  %t_806 = call %hkl_std.list.List__hklc.load.Wanted @hkl_m_std.list.List__hklc.load.Wanted_new()
-  store %hkl_std.list.List__hklc.load.Wanted %t_806, ptr %slot_807
-  store i1 true, ptr %live_808
-  store i1 false, ptr %live_808
-  %t_809 = load %hkl_std.list.List__hklc.load.Wanted, ptr %slot_807
-  store %hkl_std.list.List__hklc.load.Wanted %t_809, ptr %slot_810
-  store i1 true, ptr %live_811
-  call void @hkl_m_std.list.List__hklc.ast.Item_reverse(ptr %slot_680)
-  br label %while_812
-while_812:
-  %t_816 = call i64 @hkl_m_std.list.List__hklc.ast.Item_len(ptr %slot_680)
-  store i64 %t_816, ptr %slot_817
-  %t_818 = load i64, ptr %slot_817
-  %t_819 = icmp sgt i64 %t_818, 0
-  br i1 %t_819, label %body_813, label %leave_814
-leave_814:
-  br label %end_815
-body_813:
-  %t_820 = call i64 @hkl_m_std.list.List__hklc.ast.Item_len(ptr %slot_680)
-  store i64 %t_820, ptr %slot_821
-  %t_822 = load i64, ptr %slot_821
-  %t_823 = call i64 @hkl_sub_int64(i64 %t_822, i64 1)
-  %t_824 = call %hkl_hklc.ast.Item @hkl_m_std.list.List__hklc.ast.Item_remove(ptr %slot_680, i64 %t_823)
-  store %hkl_hklc.ast.Item %t_824, ptr %slot_825
+  %t_771 = getelementptr %hkl_hklc.load.Pending, ptr %slot_628, i32 0, i32 4
+  %t_772 = load i64, ptr %t_771
+  %t_773 = icmp sge i64 %t_772, 0
+  call void @hkl_f_hklc.parser.parse_in(ptr %slot_761, i64 %t_762, ptr %slot_770, i1 %t_773, ptr %slot_758, ptr %slot_481)
+  %t_774 = load i1, ptr %live_768
+  br i1 %t_774, label %then_775, label %end_776
+then_775:
+  call void @hkl_drop_std.string.String(ptr %slot_767)
+  store i1 false, ptr %live_768
+  br label %end_776
+end_776:
+  %t_777 = getelementptr %hkl_hklc.load.Pending, ptr %slot_628, i32 0, i32 1
+  %t_778 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_777)
+  store { ptr, i64 } %t_778, ptr %slot_779
+  %t_780 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_779)
+  store %hkl_std.string.String %t_780, ptr %slot_781
+  store i1 true, ptr %live_782
+  %t_783 = load %hkl_std.string.String, ptr %slot_781
+  %t_784 = load i64, ptr %slot_747
+  store i1 false, ptr %live_649
+  %t_785 = load %hkl_std.string.String, ptr %slot_648
+  %t_786 = getelementptr %hkl_hklc.load.Pending, ptr %slot_628, i32 0, i32 2
+  %t_787 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_786)
+  store { ptr, i64 } %t_787, ptr %slot_788
+  %t_789 = call %hkl_std.string.String @hkl_f_hklc.load.dir_of(ptr %slot_788)
+  store %hkl_std.string.String %t_789, ptr %slot_790
+  store i1 true, ptr %live_791
+  %t_792 = load %hkl_std.string.String, ptr %slot_790
+  %t_793 = getelementptr %hkl_hklc.load.Pending, ptr %slot_628, i32 0, i32 4
+  %t_794 = load i64, ptr %t_793
+  %t_795 = icmp sge i64 %t_794, 0
+  store i1 false, ptr %live_782
+  store i1 false, ptr %live_791
+  %t_796 = insertvalue %hkl_hklc.load.SourceFile zeroinitializer, %hkl_std.string.String %t_783, 0
+  %t_797 = insertvalue %hkl_hklc.load.SourceFile %t_796, i64 %t_784, 1
+  %t_798 = insertvalue %hkl_hklc.load.SourceFile %t_797, %hkl_std.string.String %t_785, 2
+  %t_799 = insertvalue %hkl_hklc.load.SourceFile %t_798, %hkl_std.string.String %t_792, 3
+  %t_800 = insertvalue %hkl_hklc.load.SourceFile %t_799, i1 %t_795, 4
+  call void @hkl_m_std.list.List__hklc.load.SourceFile_push(ptr %slot_475, %hkl_hklc.load.SourceFile %t_800)
+  %t_801 = load i1, ptr %live_791
+  br i1 %t_801, label %then_802, label %end_803
+then_802:
+  call void @hkl_drop_std.string.String(ptr %slot_790)
+  store i1 false, ptr %live_791
+  br label %end_803
+end_803:
+  %t_804 = load i1, ptr %live_782
+  br i1 %t_804, label %then_805, label %end_806
+then_805:
+  call void @hkl_drop_std.string.String(ptr %slot_781)
+  store i1 false, ptr %live_782
+  br label %end_806
+end_806:
+  %t_807 = getelementptr %hkl_hklc.load.Pending, ptr %slot_628, i32 0, i32 0
+  %t_808 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_807)
+  store { ptr, i64 } %t_808, ptr %slot_809
+  %t_810 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_809)
+  store %hkl_std.string.String %t_810, ptr %slot_811
+  store i1 true, ptr %live_812
+  %t_813 = load %hkl_std.string.String, ptr %slot_811
+  %t_814 = getelementptr %hkl_hklc.load.Pending, ptr %slot_628, i32 0, i32 1
+  %t_815 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_814)
+  store { ptr, i64 } %t_815, ptr %slot_816
+  %t_817 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_816)
+  store %hkl_std.string.String %t_817, ptr %slot_818
+  store i1 true, ptr %live_819
+  %t_820 = load %hkl_std.string.String, ptr %slot_818
+  %t_821 = getelementptr %hkl_hklc.load.Pending, ptr %slot_628, i32 0, i32 2
+  %t_822 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_821)
+  store { ptr, i64 } %t_822, ptr %slot_823
+  %t_824 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_823)
+  store %hkl_std.string.String %t_824, ptr %slot_825
   store i1 true, ptr %live_826
+  %t_827 = load %hkl_std.string.String, ptr %slot_825
+  %t_828 = getelementptr %hkl_hklc.load.Pending, ptr %slot_628, i32 0, i32 3
+  %t_829 = load i1, ptr %t_828
+  %t_830 = getelementptr %hkl_hklc.load.Pending, ptr %slot_628, i32 0, i32 4
+  %t_831 = load i64, ptr %t_830
+  store i1 false, ptr %live_812
+  store i1 false, ptr %live_819
   store i1 false, ptr %live_826
-  %t_827 = load %hkl_hklc.ast.Item, ptr %slot_825
-  store %hkl_hklc.ast.Item %t_827, ptr %slot_828
-  store i1 true, ptr %live_829
-  %t_830 = getelementptr %hkl_hklc.ast.Item, ptr %slot_828, i32 0, i32 1
-  %t_833 = getelementptr %hkl_hklc.ast.ItemKind, ptr %t_830, i32 0, i32 0
-  %t_834 = load i32, ptr %t_833
-  %t_835 = icmp eq i32 %t_834, 0
-  br i1 %t_835, label %match_836, label %arm_832
-match_836:
-  %t_837 = getelementptr %hkl_hklc.ast.ItemKind, ptr %t_830, i32 0, i32 1
-  %t_838 = getelementptr { %hkl_hklc.ast.ImportDecl }, ptr %t_837, i32 0, i32 0
-  store ptr %t_838, ptr %slot_839
-  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_840
-  %t_841 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_840)
-  store %hkl_std.string.String %t_841, ptr %slot_842
-  store i1 true, ptr %live_843
-  store i1 false, ptr %live_843
-  %t_844 = load %hkl_std.string.String, ptr %slot_842
-  store %hkl_std.string.String %t_844, ptr %slot_845
-  store i1 true, ptr %live_846
-  %t_847 = load ptr, ptr %slot_839
-  %t_848 = getelementptr %hkl_hklc.ast.ImportDecl, ptr %t_847, i32 0, i32 0
-  %t_849 = getelementptr %hkl_hklc.load.Pending, ptr %slot_551, i32 0, i32 4
-  %t_850 = load i64, ptr %t_849
-  %t_851 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_231)
-  store { ptr, i64 } %t_851, ptr %slot_852
-  %t_853 = call %hkl_std.string.String @hkl_f_hklc.load.find_module(ptr %t_848, i64 %t_850, ptr %slot_445, ptr %slot_243, ptr %slot_852, ptr %slot_491, ptr %slot_845)
-  store %hkl_std.string.String %t_853, ptr %slot_854
-  store i1 true, ptr %live_855
-  store i1 false, ptr %live_855
-  %t_856 = load %hkl_std.string.String, ptr %slot_854
-  store %hkl_std.string.String %t_856, ptr %slot_857
-  store i1 true, ptr %live_858
-  %t_859 = call i64 @hkl_m_std.string.String_len(ptr %slot_857)
-  store i64 %t_859, ptr %slot_860
-  %t_861 = load i64, ptr %slot_860
-  %t_862 = icmp sgt i64 %t_861, 0
-  br i1 %t_862, label %then_863, label %else_864
-then_863:
-  %t_866 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_857)
-  store { ptr, i64 } %t_866, ptr %slot_867
-  %t_868 = getelementptr %hkl_hklc.ast.Item, ptr %slot_828, i32 0, i32 2
-  %t_869 = load %hkl_hklc.token.Span, ptr %t_868
-  %t_870 = call %hkl_hklc.ast.Diag @hkl_f_hklc.ast.problem(ptr %slot_867, %hkl_hklc.token.Span %t_869)
-  store %hkl_hklc.ast.Diag %t_870, ptr %slot_871
-  store i1 true, ptr %live_872
-  %t_873 = load %hkl_hklc.ast.Diag, ptr %slot_871
-  store i1 false, ptr %live_872
-  call void @hkl_m_std.list.List__hklc.ast.Diag_push(ptr %slot_439, %hkl_hklc.ast.Diag %t_873)
-  %t_874 = load i1, ptr %live_872
-  br i1 %t_874, label %then_875, label %end_876
-then_875:
-  call void @hkl_drop_hklc.ast.Diag(ptr %slot_871)
-  store i1 false, ptr %live_872
-  br label %end_876
-end_876:
-  br label %end_865
-else_864:
-  %t_877 = call %hkl_std.list.List__std.string.String @hkl_m_std.list.List__std.string.String_new()
-  store %hkl_std.list.List__std.string.String %t_877, ptr %slot_878
-  store i1 true, ptr %live_879
-  store i1 false, ptr %live_879
-  %t_880 = load %hkl_std.list.List__std.string.String, ptr %slot_878
-  store %hkl_std.list.List__std.string.String %t_880, ptr %slot_881
-  store i1 true, ptr %live_882
-  %t_883 = load ptr, ptr %slot_839
-  %t_884 = getelementptr %hkl_hklc.ast.ImportDecl, ptr %t_883, i32 0, i32 1
-  %t_887 = getelementptr { i1, %hkl_std.string.String }, ptr %t_884, i32 0, i32 0
-  %t_888 = load i1, ptr %t_887
-  br i1 %t_888, label %match_889, label %arm_886
-match_889:
-  %t_890 = getelementptr { i1, %hkl_std.string.String }, ptr %t_884, i32 0, i32 1
-  store ptr %t_890, ptr %slot_891
-  %t_892 = load ptr, ptr %slot_891
-  %t_893 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_892)
-  store { ptr, i64 } %t_893, ptr %slot_894
-  %t_895 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_894)
-  store %hkl_std.string.String %t_895, ptr %slot_896
-  store i1 true, ptr %live_897
-  %t_898 = load %hkl_std.string.String, ptr %slot_896
-  store i1 false, ptr %live_897
-  call void @hkl_m_std.list.List__std.string.String_push(ptr %slot_881, %hkl_std.string.String %t_898)
-  %t_899 = load i1, ptr %live_897
-  br i1 %t_899, label %then_900, label %end_901
-then_900:
-  call void @hkl_drop_std.string.String(ptr %slot_896)
-  store i1 false, ptr %live_897
-  br label %end_901
-end_901:
-  br label %end_885
-arm_886:
-  %t_903 = getelementptr { i1, %hkl_std.string.String }, ptr %t_884, i32 0, i32 0
-  %t_904 = load i1, ptr %t_903
-  %t_905 = xor i1 %t_904, true
-  br i1 %t_905, label %match_906, label %arm_902
-match_906:
-  %t_907 = load ptr, ptr %slot_839
-  %t_908 = getelementptr %hkl_hklc.ast.ImportDecl, ptr %t_907, i32 0, i32 0
-  %t_909 = call i64 @hkl_m_std.list.List__std.string.String_len(ptr %t_908)
-  store i64 %t_909, ptr %slot_910
-  %t_911 = load i64, ptr %slot_910
-  store i64 0, ptr %slot_912
-  br label %for_913
-for_913:
-  %t_917 = load i64, ptr %slot_912
-  %t_918 = icmp slt i64 %t_917, %t_911
-  br i1 %t_918, label %body_914, label %end_916
-body_914:
-  %t_919 = load ptr, ptr %slot_839
-  %t_920 = getelementptr %hkl_hklc.ast.ImportDecl, ptr %t_919, i32 0, i32 0
-  %t_921 = load i64, ptr %slot_912
-  %t_922 = call ptr @hkl_m_std.list.List__std.string.String_at(ptr %t_920, i64 %t_921)
-  %t_923 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_922)
-  store { ptr, i64 } %t_923, ptr %slot_924
-  %t_925 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_924)
-  store %hkl_std.string.String %t_925, ptr %slot_926
-  store i1 true, ptr %live_927
-  %t_928 = load %hkl_std.string.String, ptr %slot_926
-  store i1 false, ptr %live_927
-  call void @hkl_m_std.list.List__std.string.String_push(ptr %slot_881, %hkl_std.string.String %t_928)
-  %t_929 = load i1, ptr %live_927
-  br i1 %t_929, label %then_930, label %end_931
-then_930:
-  call void @hkl_drop_std.string.String(ptr %slot_926)
-  store i1 false, ptr %live_927
-  br label %end_931
-end_931:
-  br label %step_915
-step_915:
-  %t_932 = load i64, ptr %slot_912
-  %t_933 = add i64 %t_932, 1
-  store i64 %t_933, ptr %slot_912
-  br label %for_913
-end_916:
-  br label %end_885
-arm_902:
-  br label %end_885
-end_885:
-  store i1 false, ptr %live_882
-  %t_934 = load %hkl_std.list.List__std.string.String, ptr %slot_881
-  %t_935 = load ptr, ptr %slot_839
-  %t_936 = getelementptr %hkl_hklc.ast.ImportDecl, ptr %t_935, i32 0, i32 2
-  %t_937 = call { i1, %hkl_std.list.List__std.string.String } @hkl_f_hklc.load.copy_listed(ptr %t_936)
-  store { i1, %hkl_std.list.List__std.string.String } %t_937, ptr %slot_938
-  store i1 true, ptr %live_939
-  %t_940 = load { i1, %hkl_std.list.List__std.string.String }, ptr %slot_938
-  store i1 false, ptr %live_846
-  %t_941 = load %hkl_std.string.String, ptr %slot_845
-  %t_942 = getelementptr %hkl_hklc.ast.Item, ptr %slot_828, i32 0, i32 2
-  %t_943 = load %hkl_hklc.token.Span, ptr %t_942
-  %t_944 = getelementptr %hkl_hklc.ast.Item, ptr %slot_828, i32 0, i32 0
-  %t_945 = insertvalue %hkl_hklc.ast.Visibility zeroinitializer, i32 2, 0
-  %t_946 = load %hkl_hklc.ast.Visibility, ptr %t_944
-  store %hkl_hklc.ast.Visibility %t_946, ptr %slot_947
-  store %hkl_hklc.ast.Visibility %t_945, ptr %slot_948
-  %t_949 = call i1 @hkl_eq_hklc.ast.Visibility(ptr %slot_947, ptr %slot_948)
-  store i1 false, ptr %live_939
-  %t_950 = insertvalue %hkl_hklc.load.Wanted zeroinitializer, %hkl_std.list.List__std.string.String %t_934, 0
-  %t_951 = insertvalue %hkl_hklc.load.Wanted %t_950, { i1, %hkl_std.list.List__std.string.String } %t_940, 1
-  %t_952 = insertvalue %hkl_hklc.load.Wanted %t_951, %hkl_std.string.String %t_941, 2
-  %t_953 = insertvalue %hkl_hklc.load.Wanted %t_952, %hkl_hklc.token.Span %t_943, 3
-  %t_954 = insertvalue %hkl_hklc.load.Wanted %t_953, i1 %t_949, 4
-  call void @hkl_m_std.list.List__hklc.load.Wanted_push(ptr %slot_810, %hkl_hklc.load.Wanted %t_954)
-  %t_955 = load i1, ptr %live_939
-  br i1 %t_955, label %then_956, label %end_957
-then_956:
-  call void @hkl_drop_opt_std.list.List__std.string.String(ptr %slot_938)
-  store i1 false, ptr %live_939
-  br label %end_957
-end_957:
-  %t_958 = load i1, ptr %live_882
-  br i1 %t_958, label %then_959, label %end_960
-then_959:
-  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_881)
-  store i1 false, ptr %live_882
-  br label %end_960
-end_960:
-  %t_961 = load i1, ptr %live_879
-  br i1 %t_961, label %then_962, label %end_963
-then_962:
-  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_878)
-  store i1 false, ptr %live_879
-  br label %end_963
-end_963:
-  br label %end_865
-end_865:
-  %t_964 = load i1, ptr %live_858
-  br i1 %t_964, label %then_965, label %end_966
-then_965:
-  call void @hkl_drop_std.string.String(ptr %slot_857)
-  store i1 false, ptr %live_858
-  br label %end_966
-end_966:
-  %t_967 = load i1, ptr %live_855
-  br i1 %t_967, label %then_968, label %end_969
-then_968:
-  call void @hkl_drop_std.string.String(ptr %slot_854)
-  store i1 false, ptr %live_855
-  br label %end_969
-end_969:
-  %t_970 = load i1, ptr %live_846
-  br i1 %t_970, label %then_971, label %end_972
-then_971:
-  call void @hkl_drop_std.string.String(ptr %slot_845)
-  store i1 false, ptr %live_846
-  br label %end_972
-end_972:
-  %t_973 = load i1, ptr %live_843
-  br i1 %t_973, label %then_974, label %end_975
-then_974:
-  call void @hkl_drop_std.string.String(ptr %slot_842)
-  store i1 false, ptr %live_843
-  br label %end_975
-end_975:
-  %t_976 = load i1, ptr %live_829
-  br i1 %t_976, label %then_977, label %end_978
-then_977:
-  call void @hkl_drop_hklc.ast.Item(ptr %slot_828)
-  store i1 false, ptr %live_829
-  br label %end_978
-end_978:
-  %t_979 = load i1, ptr %live_826
+  %t_832 = insertvalue %hkl_hklc.load.Pending zeroinitializer, %hkl_std.string.String %t_813, 0
+  %t_833 = insertvalue %hkl_hklc.load.Pending %t_832, %hkl_std.string.String %t_820, 1
+  %t_834 = insertvalue %hkl_hklc.load.Pending %t_833, %hkl_std.string.String %t_827, 2
+  %t_835 = insertvalue %hkl_hklc.load.Pending %t_834, i1 %t_829, 3
+  %t_836 = insertvalue %hkl_hklc.load.Pending %t_835, i64 %t_831, 4
+  call void @hkl_m_std.list.List__hklc.load.Pending_push(ptr %slot_614, %hkl_hklc.load.Pending %t_836)
+  %t_837 = load i1, ptr %live_826
+  br i1 %t_837, label %then_838, label %end_839
+then_838:
+  call void @hkl_drop_std.string.String(ptr %slot_825)
+  store i1 false, ptr %live_826
+  br label %end_839
+end_839:
+  %t_840 = load i1, ptr %live_819
+  br i1 %t_840, label %then_841, label %end_842
+then_841:
+  call void @hkl_drop_std.string.String(ptr %slot_818)
+  store i1 false, ptr %live_819
+  br label %end_842
+end_842:
+  %t_843 = load i1, ptr %live_812
+  br i1 %t_843, label %then_844, label %end_845
+then_844:
+  call void @hkl_drop_std.string.String(ptr %slot_811)
+  store i1 false, ptr %live_812
+  br label %end_845
+end_845:
+  %t_846 = getelementptr %hkl_hklc.load.Pending, ptr %slot_628, i32 0, i32 0
+  %t_847 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_846)
+  store { ptr, i64 } %t_847, ptr %slot_848
+  %t_849 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_848)
+  store %hkl_std.string.String %t_849, ptr %slot_850
+  store i1 true, ptr %live_851
+  %t_852 = load %hkl_std.string.String, ptr %slot_850
+  %t_853 = call i64 @hkl_m_std.list.List__hklc.link.LinkFile_len(ptr %slot_515)
+  store i64 %t_853, ptr %slot_854
+  %t_855 = load i64, ptr %slot_854
+  store i1 false, ptr %live_851
+  call void @hkl_m_std.map.Map__std.string.String__int64_insert(ptr %slot_509, %hkl_std.string.String %t_852, i64 %t_855)
+  %t_856 = load i1, ptr %live_851
+  br i1 %t_856, label %then_857, label %end_858
+then_857:
+  call void @hkl_drop_std.string.String(ptr %slot_850)
+  store i1 false, ptr %live_851
+  br label %end_858
+end_858:
+  %t_859 = getelementptr %hkl_hklc.load.Pending, ptr %slot_628, i32 0, i32 1
+  %t_860 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_859)
+  store { ptr, i64 } %t_860, ptr %slot_861
+  %t_862 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_861)
+  store %hkl_std.string.String %t_862, ptr %slot_863
+  store i1 true, ptr %live_864
+  %t_865 = load %hkl_std.string.String, ptr %slot_863
+  store i1 false, ptr %live_864
+  call void @hkl_m_std.list.List__std.string.String_push(ptr %slot_521, %hkl_std.string.String %t_865)
+  %t_866 = load i1, ptr %live_864
+  br i1 %t_866, label %then_867, label %end_868
+then_867:
+  call void @hkl_drop_std.string.String(ptr %slot_863)
+  store i1 false, ptr %live_864
+  br label %end_868
+end_868:
+  %t_869 = call %hkl_std.list.List__hklc.ast.Item @hkl_m_std.list.List__hklc.ast.Item_new()
+  store %hkl_std.list.List__hklc.ast.Item %t_869, ptr %slot_870
+  store i1 true, ptr %live_871
+  %t_872 = load %hkl_std.list.List__hklc.ast.Item, ptr %slot_870
+  %t_873 = call %hkl_std.list.List__hklc.link.LinkImport @hkl_m_std.list.List__hklc.link.LinkImport_new()
+  store %hkl_std.list.List__hklc.link.LinkImport %t_873, ptr %slot_874
+  store i1 true, ptr %live_875
+  %t_876 = load %hkl_std.list.List__hklc.link.LinkImport, ptr %slot_874
+  %t_877 = getelementptr %hkl_hklc.load.Pending, ptr %slot_628, i32 0, i32 4
+  %t_878 = load i64, ptr %t_877
+  store i1 false, ptr %live_871
+  store i1 false, ptr %live_875
+  %t_879 = insertvalue %hkl_hklc.link.LinkFile zeroinitializer, %hkl_std.list.List__hklc.ast.Item %t_872, 0
+  %t_880 = insertvalue %hkl_hklc.link.LinkFile %t_879, %hkl_std.list.List__hklc.link.LinkImport %t_876, 1
+  %t_881 = insertvalue %hkl_hklc.link.LinkFile %t_880, i64 %t_878, 2
+  store %hkl_hklc.link.LinkFile %t_881, ptr %slot_882
+  store i1 true, ptr %live_883
+  %t_884 = call %hkl_std.list.List__hklc.load.Wanted @hkl_m_std.list.List__hklc.load.Wanted_new()
+  store %hkl_std.list.List__hklc.load.Wanted %t_884, ptr %slot_885
+  store i1 true, ptr %live_886
+  store i1 false, ptr %live_886
+  %t_887 = load %hkl_std.list.List__hklc.load.Wanted, ptr %slot_885
+  store %hkl_std.list.List__hklc.load.Wanted %t_887, ptr %slot_888
+  store i1 true, ptr %live_889
+  call void @hkl_m_std.list.List__hklc.ast.Item_reverse(ptr %slot_758)
+  br label %while_890
+while_890:
+  %t_894 = call i64 @hkl_m_std.list.List__hklc.ast.Item_len(ptr %slot_758)
+  store i64 %t_894, ptr %slot_895
+  %t_896 = load i64, ptr %slot_895
+  %t_897 = icmp sgt i64 %t_896, 0
+  br i1 %t_897, label %body_891, label %leave_892
+leave_892:
+  br label %end_893
+body_891:
+  %t_898 = call i64 @hkl_m_std.list.List__hklc.ast.Item_len(ptr %slot_758)
+  store i64 %t_898, ptr %slot_899
+  %t_900 = load i64, ptr %slot_899
+  %t_901 = call i64 @hkl_sub_int64(i64 %t_900, i64 1)
+  %t_902 = call %hkl_hklc.ast.Item @hkl_m_std.list.List__hklc.ast.Item_remove(ptr %slot_758, i64 %t_901)
+  store %hkl_hklc.ast.Item %t_902, ptr %slot_903
+  store i1 true, ptr %live_904
+  store i1 false, ptr %live_904
+  %t_905 = load %hkl_hklc.ast.Item, ptr %slot_903
+  store %hkl_hklc.ast.Item %t_905, ptr %slot_906
+  store i1 true, ptr %live_907
+  %t_908 = getelementptr %hkl_hklc.ast.Item, ptr %slot_906, i32 0, i32 1
+  %t_911 = getelementptr %hkl_hklc.ast.ItemKind, ptr %t_908, i32 0, i32 0
+  %t_912 = load i32, ptr %t_911
+  %t_913 = icmp eq i32 %t_912, 0
+  br i1 %t_913, label %match_914, label %arm_910
+match_914:
+  %t_915 = getelementptr %hkl_hklc.ast.ItemKind, ptr %t_908, i32 0, i32 1
+  %t_916 = getelementptr { %hkl_hklc.ast.ImportDecl }, ptr %t_915, i32 0, i32 0
+  store ptr %t_916, ptr %slot_917
+  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_918
+  %t_919 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_918)
+  store %hkl_std.string.String %t_919, ptr %slot_920
+  store i1 true, ptr %live_921
+  store i1 false, ptr %live_921
+  %t_922 = load %hkl_std.string.String, ptr %slot_920
+  store %hkl_std.string.String %t_922, ptr %slot_923
+  store i1 true, ptr %live_924
+  %t_925 = load ptr, ptr %slot_917
+  %t_926 = getelementptr %hkl_hklc.ast.ImportDecl, ptr %t_925, i32 0, i32 0
+  %t_927 = getelementptr %hkl_hklc.load.Pending, ptr %slot_628, i32 0, i32 4
+  %t_928 = load i64, ptr %t_927
+  %t_929 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_244)
+  store { ptr, i64 } %t_929, ptr %slot_930
+  %t_931 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_231)
+  store { ptr, i64 } %t_931, ptr %slot_932
+  %t_933 = call %hkl_std.string.String @hkl_f_hklc.load.find_module(ptr %t_926, i64 %t_928, ptr %slot_487, ptr %slot_279, ptr %slot_930, ptr %slot_932, ptr %slot_533, ptr %slot_923)
+  store %hkl_std.string.String %t_933, ptr %slot_934
+  store i1 true, ptr %live_935
+  store i1 false, ptr %live_935
+  %t_936 = load %hkl_std.string.String, ptr %slot_934
+  store %hkl_std.string.String %t_936, ptr %slot_937
+  store i1 true, ptr %live_938
+  %t_939 = call i64 @hkl_m_std.string.String_len(ptr %slot_937)
+  store i64 %t_939, ptr %slot_940
+  %t_941 = load i64, ptr %slot_940
+  %t_942 = icmp sgt i64 %t_941, 0
+  br i1 %t_942, label %then_943, label %else_944
+then_943:
+  %t_946 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_937)
+  store { ptr, i64 } %t_946, ptr %slot_947
+  %t_948 = getelementptr %hkl_hklc.ast.Item, ptr %slot_906, i32 0, i32 2
+  %t_949 = load %hkl_hklc.token.Span, ptr %t_948
+  %t_950 = call %hkl_hklc.ast.Diag @hkl_f_hklc.ast.problem(ptr %slot_947, %hkl_hklc.token.Span %t_949)
+  store %hkl_hklc.ast.Diag %t_950, ptr %slot_951
+  store i1 true, ptr %live_952
+  %t_953 = load %hkl_hklc.ast.Diag, ptr %slot_951
+  store i1 false, ptr %live_952
+  call void @hkl_m_std.list.List__hklc.ast.Diag_push(ptr %slot_481, %hkl_hklc.ast.Diag %t_953)
+  %t_954 = load i1, ptr %live_952
+  br i1 %t_954, label %then_955, label %end_956
+then_955:
+  call void @hkl_drop_hklc.ast.Diag(ptr %slot_951)
+  store i1 false, ptr %live_952
+  br label %end_956
+end_956:
+  br label %end_945
+else_944:
+  %t_957 = call %hkl_std.list.List__std.string.String @hkl_m_std.list.List__std.string.String_new()
+  store %hkl_std.list.List__std.string.String %t_957, ptr %slot_958
+  store i1 true, ptr %live_959
+  store i1 false, ptr %live_959
+  %t_960 = load %hkl_std.list.List__std.string.String, ptr %slot_958
+  store %hkl_std.list.List__std.string.String %t_960, ptr %slot_961
+  store i1 true, ptr %live_962
+  %t_963 = load ptr, ptr %slot_917
+  %t_964 = getelementptr %hkl_hklc.ast.ImportDecl, ptr %t_963, i32 0, i32 1
+  %t_967 = getelementptr { i1, %hkl_std.string.String }, ptr %t_964, i32 0, i32 0
+  %t_968 = load i1, ptr %t_967
+  br i1 %t_968, label %match_969, label %arm_966
+match_969:
+  %t_970 = getelementptr { i1, %hkl_std.string.String }, ptr %t_964, i32 0, i32 1
+  store ptr %t_970, ptr %slot_971
+  %t_972 = load ptr, ptr %slot_971
+  %t_973 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_972)
+  store { ptr, i64 } %t_973, ptr %slot_974
+  %t_975 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_974)
+  store %hkl_std.string.String %t_975, ptr %slot_976
+  store i1 true, ptr %live_977
+  %t_978 = load %hkl_std.string.String, ptr %slot_976
+  store i1 false, ptr %live_977
+  call void @hkl_m_std.list.List__std.string.String_push(ptr %slot_961, %hkl_std.string.String %t_978)
+  %t_979 = load i1, ptr %live_977
   br i1 %t_979, label %then_980, label %end_981
 then_980:
-  call void @hkl_drop_hklc.ast.Item(ptr %slot_825)
-  store i1 false, ptr %live_826
+  call void @hkl_drop_std.string.String(ptr %slot_976)
+  store i1 false, ptr %live_977
   br label %end_981
 end_981:
-  br label %while_812
-dead_983:
-  %t_982 = load i1, ptr %live_858
-  br i1 %t_982, label %then_984, label %end_985
-then_984:
-  call void @hkl_drop_std.string.String(ptr %slot_857)
-  store i1 false, ptr %live_858
-  br label %end_985
-end_985:
-  %t_986 = load i1, ptr %live_855
-  br i1 %t_986, label %then_987, label %end_988
-then_987:
-  call void @hkl_drop_std.string.String(ptr %slot_854)
-  store i1 false, ptr %live_855
-  br label %end_988
-end_988:
-  %t_989 = load i1, ptr %live_846
-  br i1 %t_989, label %then_990, label %end_991
-then_990:
-  call void @hkl_drop_std.string.String(ptr %slot_845)
-  store i1 false, ptr %live_846
-  br label %end_991
-end_991:
-  %t_992 = load i1, ptr %live_843
-  br i1 %t_992, label %then_993, label %end_994
-then_993:
-  call void @hkl_drop_std.string.String(ptr %slot_842)
-  store i1 false, ptr %live_843
-  br label %end_994
-end_994:
-  br label %end_831
-arm_832:
-  br label %end_831
-arm_995:
-  br label %end_831
-end_831:
-  %t_996 = getelementptr %hkl_hklc.link.LinkFile, ptr %slot_804, i32 0, i32 0
-  store i1 false, ptr %live_829
-  %t_997 = load %hkl_hklc.ast.Item, ptr %slot_828
-  call void @hkl_m_std.list.List__hklc.ast.Item_push(ptr %t_996, %hkl_hklc.ast.Item %t_997)
-  %t_998 = load i1, ptr %live_829
-  br i1 %t_998, label %then_999, label %end_1000
-then_999:
-  call void @hkl_drop_hklc.ast.Item(ptr %slot_828)
-  store i1 false, ptr %live_829
-  br label %end_1000
-end_1000:
-  %t_1001 = load i1, ptr %live_826
-  br i1 %t_1001, label %then_1002, label %end_1003
-then_1002:
-  call void @hkl_drop_hklc.ast.Item(ptr %slot_825)
-  store i1 false, ptr %live_826
-  br label %end_1003
-end_1003:
-  br label %while_812
-end_815:
-  store i1 false, ptr %live_805
-  %t_1004 = load %hkl_hklc.link.LinkFile, ptr %slot_804
-  call void @hkl_m_std.list.List__hklc.link.LinkFile_push(ptr %slot_473, %hkl_hklc.link.LinkFile %t_1004)
-  store i1 false, ptr %live_811
-  %t_1005 = load %hkl_std.list.List__hklc.load.Wanted, ptr %slot_810
-  call void @hkl_m_std.list.List__std.list.List__hklc.load.Wanted_push(ptr %slot_485, %hkl_std.list.List__hklc.load.Wanted %t_1005)
-  %t_1006 = load i1, ptr %live_811
-  br i1 %t_1006, label %then_1007, label %end_1008
-then_1007:
-  call void @hkl_drop_std.list.List__hklc.load.Wanted(ptr %slot_810)
-  store i1 false, ptr %live_811
-  br label %end_1008
-end_1008:
-  %t_1009 = load i1, ptr %live_808
+  br label %end_965
+arm_966:
+  %t_983 = getelementptr { i1, %hkl_std.string.String }, ptr %t_964, i32 0, i32 0
+  %t_984 = load i1, ptr %t_983
+  %t_985 = xor i1 %t_984, true
+  br i1 %t_985, label %match_986, label %arm_982
+match_986:
+  %t_987 = load ptr, ptr %slot_917
+  %t_988 = getelementptr %hkl_hklc.ast.ImportDecl, ptr %t_987, i32 0, i32 0
+  %t_989 = call i64 @hkl_m_std.list.List__std.string.String_len(ptr %t_988)
+  store i64 %t_989, ptr %slot_990
+  %t_991 = load i64, ptr %slot_990
+  store i64 0, ptr %slot_992
+  br label %for_993
+for_993:
+  %t_997 = load i64, ptr %slot_992
+  %t_998 = icmp slt i64 %t_997, %t_991
+  br i1 %t_998, label %body_994, label %end_996
+body_994:
+  %t_999 = load ptr, ptr %slot_917
+  %t_1000 = getelementptr %hkl_hklc.ast.ImportDecl, ptr %t_999, i32 0, i32 0
+  %t_1001 = load i64, ptr %slot_992
+  %t_1002 = call ptr @hkl_m_std.list.List__std.string.String_at(ptr %t_1000, i64 %t_1001)
+  %t_1003 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_1002)
+  store { ptr, i64 } %t_1003, ptr %slot_1004
+  %t_1005 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_1004)
+  store %hkl_std.string.String %t_1005, ptr %slot_1006
+  store i1 true, ptr %live_1007
+  %t_1008 = load %hkl_std.string.String, ptr %slot_1006
+  store i1 false, ptr %live_1007
+  call void @hkl_m_std.list.List__std.string.String_push(ptr %slot_961, %hkl_std.string.String %t_1008)
+  %t_1009 = load i1, ptr %live_1007
   br i1 %t_1009, label %then_1010, label %end_1011
 then_1010:
-  call void @hkl_drop_std.list.List__hklc.load.Wanted(ptr %slot_807)
-  store i1 false, ptr %live_808
+  call void @hkl_drop_std.string.String(ptr %slot_1006)
+  store i1 false, ptr %live_1007
   br label %end_1011
 end_1011:
-  %t_1012 = load i1, ptr %live_805
-  br i1 %t_1012, label %then_1013, label %end_1014
-then_1013:
-  call void @hkl_drop_hklc.link.LinkFile(ptr %slot_804)
-  store i1 false, ptr %live_805
-  br label %end_1014
-end_1014:
-  %t_1015 = load i1, ptr %live_797
-  br i1 %t_1015, label %then_1016, label %end_1017
-then_1016:
-  call void @hkl_drop_std.list.List__hklc.link.LinkImport(ptr %slot_796)
-  store i1 false, ptr %live_797
-  br label %end_1017
-end_1017:
-  %t_1018 = load i1, ptr %live_793
-  br i1 %t_1018, label %then_1019, label %end_1020
-then_1019:
-  call void @hkl_drop_std.list.List__hklc.ast.Item(ptr %slot_792)
-  store i1 false, ptr %live_793
-  br label %end_1020
-end_1020:
-  %t_1021 = load i1, ptr %live_681
-  br i1 %t_1021, label %then_1022, label %end_1023
-then_1022:
-  call void @hkl_drop_std.list.List__hklc.ast.Item(ptr %slot_680)
-  store i1 false, ptr %live_681
-  br label %end_1023
-end_1023:
-  %t_1024 = load i1, ptr %live_678
-  br i1 %t_1024, label %then_1025, label %end_1026
-then_1025:
-  call void @hkl_drop_std.list.List__hklc.ast.Item(ptr %slot_677)
-  store i1 false, ptr %live_678
-  br label %end_1026
-end_1026:
-  %t_1027 = load i1, ptr %live_572
-  br i1 %t_1027, label %then_1028, label %end_1029
-then_1028:
-  call void @hkl_drop_std.string.String(ptr %slot_571)
-  store i1 false, ptr %live_572
-  br label %end_1029
-end_1029:
-  %t_1030 = load i1, ptr %live_569
-  br i1 %t_1030, label %then_1031, label %end_1032
-then_1031:
-  call void @hkl_drop_std.string.String(ptr %slot_568)
-  store i1 false, ptr %live_569
-  br label %end_1032
-end_1032:
-  %t_1033 = load i1, ptr %live_552
-  br i1 %t_1033, label %then_1034, label %end_1035
-then_1034:
-  call void @hkl_drop_hklc.load.Pending(ptr %slot_551)
-  store i1 false, ptr %live_552
-  br label %end_1035
-end_1035:
-  %t_1036 = load i1, ptr %live_549
-  br i1 %t_1036, label %then_1037, label %end_1038
-then_1037:
-  call void @hkl_drop_hklc.load.Pending(ptr %slot_548)
-  store i1 false, ptr %live_549
-  br label %end_1038
-end_1038:
-  br label %while_539
-end_542:
-  %t_1039 = call i64 @hkl_m_std.list.List__hklc.link.LinkFile_len(ptr %slot_473)
-  store i64 %t_1039, ptr %slot_1040
-  %t_1041 = load i64, ptr %slot_1040
-  store i64 0, ptr %slot_1042
-  br label %for_1043
-for_1043:
-  %t_1047 = load i64, ptr %slot_1042
-  %t_1048 = icmp slt i64 %t_1047, %t_1041
-  br i1 %t_1048, label %body_1044, label %end_1046
-body_1044:
-  %t_1049 = load i64, ptr %slot_1042
-  %t_1050 = call ptr @hkl_m_std.list.List__std.list.List__hklc.load.Wanted_at(ptr %slot_485, i64 %t_1049)
-  %t_1051 = call i64 @hkl_m_std.list.List__hklc.load.Wanted_len(ptr %t_1050)
-  store i64 %t_1051, ptr %slot_1052
-  %t_1053 = load i64, ptr %slot_1052
-  store i64 0, ptr %slot_1054
-  br label %for_1055
-for_1055:
-  %t_1059 = load i64, ptr %slot_1054
-  %t_1060 = icmp slt i64 %t_1059, %t_1053
-  br i1 %t_1060, label %body_1056, label %end_1058
-body_1056:
-  %t_1061 = load i64, ptr %slot_1042
-  %t_1062 = call ptr @hkl_m_std.list.List__std.list.List__hklc.load.Wanted_at(ptr %slot_485, i64 %t_1061)
-  %t_1063 = load i64, ptr %slot_1054
-  %t_1064 = call ptr @hkl_m_std.list.List__hklc.load.Wanted_at(ptr %t_1062, i64 %t_1063)
-  store ptr %t_1064, ptr %slot_1065
-  %t_1066 = load ptr, ptr %slot_1065
-  %t_1067 = getelementptr %hkl_hklc.load.Wanted, ptr %t_1066, i32 0, i32 2
-  %t_1068 = call i1 @hkl_m_std.map.Map__std.string.String__int64_contains(ptr %slot_467, ptr %t_1067)
-  store i1 %t_1068, ptr %slot_1069
-  %t_1070 = load i1, ptr %slot_1069
-  br i1 %t_1070, label %then_1071, label %end_1073
-then_1071:
-  %t_1074 = load ptr, ptr %slot_1065
-  %t_1075 = getelementptr %hkl_hklc.load.Wanted, ptr %t_1074, i32 0, i32 2
-  %t_1076 = call ptr @hkl_m_std.map.Map__std.string.String__int64_at(ptr %slot_467, ptr %t_1075)
-  store ptr %t_1076, ptr %slot_1077
-  %t_1078 = load ptr, ptr %slot_1077
-  %t_1079 = load i64, ptr %t_1078
-  store i64 %t_1079, ptr %slot_1080
-  %t_1081 = call %hkl_std.list.List__std.string.String @hkl_m_std.list.List__std.string.String_new()
-  store %hkl_std.list.List__std.string.String %t_1081, ptr %slot_1082
-  store i1 true, ptr %live_1083
-  store i1 false, ptr %live_1083
-  %t_1084 = load %hkl_std.list.List__std.string.String, ptr %slot_1082
-  store %hkl_std.list.List__std.string.String %t_1084, ptr %slot_1085
-  store i1 true, ptr %live_1086
-  %t_1087 = load ptr, ptr %slot_1065
-  %t_1088 = getelementptr %hkl_hklc.load.Wanted, ptr %t_1087, i32 0, i32 0
-  %t_1089 = call i64 @hkl_m_std.list.List__std.string.String_len(ptr %t_1088)
-  store i64 %t_1089, ptr %slot_1090
-  %t_1091 = load i64, ptr %slot_1090
-  store i64 0, ptr %slot_1092
-  br label %for_1093
-for_1093:
-  %t_1097 = load i64, ptr %slot_1092
-  %t_1098 = icmp slt i64 %t_1097, %t_1091
-  br i1 %t_1098, label %body_1094, label %end_1096
-body_1094:
-  %t_1099 = load ptr, ptr %slot_1065
-  %t_1100 = getelementptr %hkl_hklc.load.Wanted, ptr %t_1099, i32 0, i32 0
-  %t_1101 = load i64, ptr %slot_1092
-  %t_1102 = call ptr @hkl_m_std.list.List__std.string.String_at(ptr %t_1100, i64 %t_1101)
-  %t_1103 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_1102)
-  store { ptr, i64 } %t_1103, ptr %slot_1104
-  %t_1105 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_1104)
-  store %hkl_std.string.String %t_1105, ptr %slot_1106
-  store i1 true, ptr %live_1107
-  %t_1108 = load %hkl_std.string.String, ptr %slot_1106
-  store i1 false, ptr %live_1107
-  call void @hkl_m_std.list.List__std.string.String_push(ptr %slot_1085, %hkl_std.string.String %t_1108)
-  %t_1109 = load i1, ptr %live_1107
-  br i1 %t_1109, label %then_1110, label %end_1111
-then_1110:
-  call void @hkl_drop_std.string.String(ptr %slot_1106)
-  store i1 false, ptr %live_1107
-  br label %end_1111
-end_1111:
-  br label %step_1095
-step_1095:
-  %t_1112 = load i64, ptr %slot_1092
-  %t_1113 = add i64 %t_1112, 1
-  store i64 %t_1113, ptr %slot_1092
-  br label %for_1093
-end_1096:
-  %t_1114 = load i64, ptr %slot_1042
-  %t_1115 = call ptr @hkl_m_std.list.List__hklc.link.LinkFile_at(ptr %slot_473, i64 %t_1114)
-  %t_1116 = getelementptr %hkl_hklc.link.LinkFile, ptr %t_1115, i32 0, i32 1
-  store i1 false, ptr %live_1086
-  %t_1117 = load %hkl_std.list.List__std.string.String, ptr %slot_1085
-  %t_1118 = load i64, ptr %slot_1080
-  %t_1119 = load ptr, ptr %slot_1065
-  %t_1120 = getelementptr %hkl_hklc.load.Wanted, ptr %t_1119, i32 0, i32 1
-  %t_1121 = call { i1, %hkl_std.list.List__std.string.String } @hkl_f_hklc.load.copy_listed(ptr %t_1120)
-  store { i1, %hkl_std.list.List__std.string.String } %t_1121, ptr %slot_1122
-  store i1 true, ptr %live_1123
-  %t_1124 = load { i1, %hkl_std.list.List__std.string.String }, ptr %slot_1122
-  %t_1125 = load ptr, ptr %slot_1065
-  %t_1126 = getelementptr %hkl_hklc.load.Wanted, ptr %t_1125, i32 0, i32 3
-  %t_1127 = load %hkl_hklc.token.Span, ptr %t_1126
-  %t_1128 = load ptr, ptr %slot_1065
-  %t_1129 = getelementptr %hkl_hklc.load.Wanted, ptr %t_1128, i32 0, i32 4
-  %t_1130 = load i1, ptr %t_1129
-  store i1 false, ptr %live_1123
-  %t_1131 = insertvalue %hkl_hklc.link.LinkImport zeroinitializer, %hkl_std.list.List__std.string.String %t_1117, 0
-  %t_1132 = insertvalue %hkl_hklc.link.LinkImport %t_1131, i64 %t_1118, 1
-  %t_1133 = insertvalue %hkl_hklc.link.LinkImport %t_1132, { i1, %hkl_std.list.List__std.string.String } %t_1124, 2
-  %t_1134 = insertvalue %hkl_hklc.link.LinkImport %t_1133, %hkl_hklc.token.Span %t_1127, 3
-  %t_1135 = insertvalue %hkl_hklc.link.LinkImport %t_1134, i1 %t_1130, 4
-  call void @hkl_m_std.list.List__hklc.link.LinkImport_push(ptr %t_1116, %hkl_hklc.link.LinkImport %t_1135)
-  %t_1136 = load i1, ptr %live_1123
-  br i1 %t_1136, label %then_1137, label %end_1138
-then_1137:
-  call void @hkl_drop_opt_std.list.List__std.string.String(ptr %slot_1122)
-  store i1 false, ptr %live_1123
-  br label %end_1138
-end_1138:
-  %t_1139 = load i1, ptr %live_1086
-  br i1 %t_1139, label %then_1140, label %end_1141
-then_1140:
-  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_1085)
-  store i1 false, ptr %live_1086
-  br label %end_1141
-end_1141:
-  %t_1142 = load i1, ptr %live_1083
-  br i1 %t_1142, label %then_1143, label %end_1144
-then_1143:
-  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_1082)
-  store i1 false, ptr %live_1083
-  br label %end_1144
-end_1144:
-  br label %end_1073
-end_1073:
-  br label %step_1057
-step_1057:
-  %t_1145 = load i64, ptr %slot_1054
-  %t_1146 = add i64 %t_1145, 1
-  store i64 %t_1146, ptr %slot_1054
-  br label %for_1055
-end_1058:
-  br label %step_1045
-step_1045:
-  %t_1147 = load i64, ptr %slot_1042
-  %t_1148 = add i64 %t_1147, 1
-  store i64 %t_1148, ptr %slot_1042
-  br label %for_1043
+  br label %step_995
+step_995:
+  %t_1012 = load i64, ptr %slot_992
+  %t_1013 = add i64 %t_1012, 1
+  store i64 %t_1013, ptr %slot_992
+  br label %for_993
+end_996:
+  br label %end_965
+arm_982:
+  br label %end_965
+end_965:
+  store i1 false, ptr %live_962
+  %t_1014 = load %hkl_std.list.List__std.string.String, ptr %slot_961
+  %t_1015 = load ptr, ptr %slot_917
+  %t_1016 = getelementptr %hkl_hklc.ast.ImportDecl, ptr %t_1015, i32 0, i32 2
+  %t_1017 = call { i1, %hkl_std.list.List__std.string.String } @hkl_f_hklc.load.copy_listed(ptr %t_1016)
+  store { i1, %hkl_std.list.List__std.string.String } %t_1017, ptr %slot_1018
+  store i1 true, ptr %live_1019
+  %t_1020 = load { i1, %hkl_std.list.List__std.string.String }, ptr %slot_1018
+  store i1 false, ptr %live_924
+  %t_1021 = load %hkl_std.string.String, ptr %slot_923
+  %t_1022 = getelementptr %hkl_hklc.ast.Item, ptr %slot_906, i32 0, i32 2
+  %t_1023 = load %hkl_hklc.token.Span, ptr %t_1022
+  %t_1024 = getelementptr %hkl_hklc.ast.Item, ptr %slot_906, i32 0, i32 0
+  %t_1025 = insertvalue %hkl_hklc.ast.Visibility zeroinitializer, i32 2, 0
+  %t_1026 = load %hkl_hklc.ast.Visibility, ptr %t_1024
+  store %hkl_hklc.ast.Visibility %t_1026, ptr %slot_1027
+  store %hkl_hklc.ast.Visibility %t_1025, ptr %slot_1028
+  %t_1029 = call i1 @hkl_eq_hklc.ast.Visibility(ptr %slot_1027, ptr %slot_1028)
+  store i1 false, ptr %live_1019
+  %t_1030 = insertvalue %hkl_hklc.load.Wanted zeroinitializer, %hkl_std.list.List__std.string.String %t_1014, 0
+  %t_1031 = insertvalue %hkl_hklc.load.Wanted %t_1030, { i1, %hkl_std.list.List__std.string.String } %t_1020, 1
+  %t_1032 = insertvalue %hkl_hklc.load.Wanted %t_1031, %hkl_std.string.String %t_1021, 2
+  %t_1033 = insertvalue %hkl_hklc.load.Wanted %t_1032, %hkl_hklc.token.Span %t_1023, 3
+  %t_1034 = insertvalue %hkl_hklc.load.Wanted %t_1033, i1 %t_1029, 4
+  call void @hkl_m_std.list.List__hklc.load.Wanted_push(ptr %slot_888, %hkl_hklc.load.Wanted %t_1034)
+  %t_1035 = load i1, ptr %live_1019
+  br i1 %t_1035, label %then_1036, label %end_1037
+then_1036:
+  call void @hkl_drop_opt_std.list.List__std.string.String(ptr %slot_1018)
+  store i1 false, ptr %live_1019
+  br label %end_1037
+end_1037:
+  %t_1038 = load i1, ptr %live_962
+  br i1 %t_1038, label %then_1039, label %end_1040
+then_1039:
+  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_961)
+  store i1 false, ptr %live_962
+  br label %end_1040
+end_1040:
+  %t_1041 = load i1, ptr %live_959
+  br i1 %t_1041, label %then_1042, label %end_1043
+then_1042:
+  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_958)
+  store i1 false, ptr %live_959
+  br label %end_1043
+end_1043:
+  br label %end_945
+end_945:
+  %t_1044 = load i1, ptr %live_938
+  br i1 %t_1044, label %then_1045, label %end_1046
+then_1045:
+  call void @hkl_drop_std.string.String(ptr %slot_937)
+  store i1 false, ptr %live_938
+  br label %end_1046
 end_1046:
-  %t_1149 = call ptr @hkl_m_std.list.List__hklc.load.Package_at(ptr %slot_445, i64 0)
-  %t_1150 = getelementptr %hkl_hklc.load.Package, ptr %t_1149, i32 0, i32 4
-  %t_1151 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_1150)
-  store { ptr, i64 } %t_1151, ptr %slot_1152
-  %t_1153 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_1152)
-  store %hkl_std.string.String %t_1153, ptr %slot_1154
-  store i1 true, ptr %live_1155
-  store i1 false, ptr %live_1155
-  %t_1156 = load %hkl_std.string.String, ptr %slot_1154
-  store %hkl_std.string.String %t_1156, ptr %slot_1157
-  store i1 true, ptr %live_1158
-  %t_1159 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_1157)
-  store { ptr, i64 } %t_1159, ptr %slot_1160
-  %t_1161 = call ptr @hkl_m_std.list.List__hklc.load.Package_at(ptr %slot_445, i64 0)
-  %t_1162 = getelementptr %hkl_hklc.load.Package, ptr %t_1161, i32 0, i32 0
-  %t_1163 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_1162)
-  store { ptr, i64 } %t_1163, ptr %slot_1164
-  %t_1165 = call %hkl_std.string.String @hkl_f_hklc.load.icon_problem(ptr %slot_1160, ptr %slot_1164)
-  store %hkl_std.string.String %t_1165, ptr %slot_1166
-  store i1 true, ptr %live_1167
-  store i1 false, ptr %live_1167
-  %t_1168 = load %hkl_std.string.String, ptr %slot_1166
-  store %hkl_std.string.String %t_1168, ptr %slot_1169
-  store i1 true, ptr %live_1170
-  %t_1171 = call i64 @hkl_m_std.string.String_len(ptr %slot_1169)
-  store i64 %t_1171, ptr %slot_1172
-  %t_1173 = load i64, ptr %slot_1172
-  %t_1174 = icmp sgt i64 %t_1173, 0
-  br i1 %t_1174, label %then_1175, label %end_1177
-then_1175:
-  %t_1178 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_1169)
-  store { ptr, i64 } %t_1178, ptr %slot_1179
-  %t_1180 = insertvalue %hkl_hklc.token.Span zeroinitializer, i64 0, 0
-  %t_1181 = insertvalue %hkl_hklc.token.Span %t_1180, i64 0, 1
-  %t_1182 = call %hkl_hklc.ast.Diag @hkl_f_hklc.ast.problem(ptr %slot_1179, %hkl_hklc.token.Span %t_1181)
-  store %hkl_hklc.ast.Diag %t_1182, ptr %slot_1183
-  store i1 true, ptr %live_1184
-  %t_1185 = load %hkl_hklc.ast.Diag, ptr %slot_1183
-  store i1 false, ptr %live_1184
-  call void @hkl_m_std.list.List__hklc.ast.Diag_push(ptr %slot_439, %hkl_hklc.ast.Diag %t_1185)
-  %t_1186 = load i1, ptr %live_1184
-  br i1 %t_1186, label %then_1187, label %end_1188
-then_1187:
-  call void @hkl_drop_hklc.ast.Diag(ptr %slot_1183)
-  store i1 false, ptr %live_1184
-  br label %end_1188
-end_1188:
-  br label %end_1177
-end_1177:
-  %t_1189 = call ptr @hkl_m_std.list.List__hklc.load.Package_at(ptr %slot_445, i64 0)
-  %t_1190 = getelementptr %hkl_hklc.load.Package, ptr %t_1189, i32 0, i32 5
-  %t_1191 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_1190)
-  store { ptr, i64 } %t_1191, ptr %slot_1192
-  %t_1193 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_1192)
-  store %hkl_std.string.String %t_1193, ptr %slot_1194
-  store i1 true, ptr %live_1195
-  store i1 false, ptr %live_1195
-  %t_1196 = load %hkl_std.string.String, ptr %slot_1194
-  store %hkl_std.string.String %t_1196, ptr %slot_1197
-  store i1 true, ptr %live_1198
-  %t_1199 = call ptr @hkl_m_std.list.List__hklc.load.Package_at(ptr %slot_445, i64 0)
-  %t_1200 = getelementptr %hkl_hklc.load.Package, ptr %t_1199, i32 0, i32 6
-  %t_1201 = load i1, ptr %t_1200
-  store i1 %t_1201, ptr %slot_1202
-  br i1 %t_1201, label %rhs_1203, label %end_1204
-rhs_1203:
-  store { ptr, i64 } { ptr @.str.6d30950b1b733c6f, i64 6 }, ptr %slot_1205
-  %t_1206 = call i1 @hkl_m_std.string.String_equals(ptr %slot_1197, ptr %slot_1205)
-  store i1 %t_1206, ptr %slot_1207
-  %t_1208 = load i1, ptr %slot_1207
-  %t_1209 = xor i1 %t_1208, true
-  store i1 %t_1209, ptr %slot_1202
-  br label %end_1204
-end_1204:
-  %t_1210 = load i1, ptr %slot_1202
-  store i1 %t_1210, ptr %slot_1211
-  br i1 %t_1210, label %rhs_1212, label %end_1213
-rhs_1212:
-  store { ptr, i64 } { ptr @.str.b8d89f9e825a53a7, i64 7 }, ptr %slot_1214
-  %t_1215 = call i1 @hkl_m_std.string.String_equals(ptr %slot_1197, ptr %slot_1214)
-  store i1 %t_1215, ptr %slot_1216
-  %t_1217 = load i1, ptr %slot_1216
-  %t_1218 = xor i1 %t_1217, true
-  store i1 %t_1218, ptr %slot_1211
-  br label %end_1213
-end_1213:
-  %t_1219 = load i1, ptr %slot_1211
-  br i1 %t_1219, label %then_1220, label %end_1222
+  %t_1047 = load i1, ptr %live_935
+  br i1 %t_1047, label %then_1048, label %end_1049
+then_1048:
+  call void @hkl_drop_std.string.String(ptr %slot_934)
+  store i1 false, ptr %live_935
+  br label %end_1049
+end_1049:
+  %t_1050 = load i1, ptr %live_924
+  br i1 %t_1050, label %then_1051, label %end_1052
+then_1051:
+  call void @hkl_drop_std.string.String(ptr %slot_923)
+  store i1 false, ptr %live_924
+  br label %end_1052
+end_1052:
+  %t_1053 = load i1, ptr %live_921
+  br i1 %t_1053, label %then_1054, label %end_1055
+then_1054:
+  call void @hkl_drop_std.string.String(ptr %slot_920)
+  store i1 false, ptr %live_921
+  br label %end_1055
+end_1055:
+  %t_1056 = load i1, ptr %live_907
+  br i1 %t_1056, label %then_1057, label %end_1058
+then_1057:
+  call void @hkl_drop_hklc.ast.Item(ptr %slot_906)
+  store i1 false, ptr %live_907
+  br label %end_1058
+end_1058:
+  %t_1059 = load i1, ptr %live_904
+  br i1 %t_1059, label %then_1060, label %end_1061
+then_1060:
+  call void @hkl_drop_hklc.ast.Item(ptr %slot_903)
+  store i1 false, ptr %live_904
+  br label %end_1061
+end_1061:
+  br label %while_890
+dead_1063:
+  %t_1062 = load i1, ptr %live_938
+  br i1 %t_1062, label %then_1064, label %end_1065
+then_1064:
+  call void @hkl_drop_std.string.String(ptr %slot_937)
+  store i1 false, ptr %live_938
+  br label %end_1065
+end_1065:
+  %t_1066 = load i1, ptr %live_935
+  br i1 %t_1066, label %then_1067, label %end_1068
+then_1067:
+  call void @hkl_drop_std.string.String(ptr %slot_934)
+  store i1 false, ptr %live_935
+  br label %end_1068
+end_1068:
+  %t_1069 = load i1, ptr %live_924
+  br i1 %t_1069, label %then_1070, label %end_1071
+then_1070:
+  call void @hkl_drop_std.string.String(ptr %slot_923)
+  store i1 false, ptr %live_924
+  br label %end_1071
+end_1071:
+  %t_1072 = load i1, ptr %live_921
+  br i1 %t_1072, label %then_1073, label %end_1074
+then_1073:
+  call void @hkl_drop_std.string.String(ptr %slot_920)
+  store i1 false, ptr %live_921
+  br label %end_1074
+end_1074:
+  br label %end_909
+arm_910:
+  br label %end_909
+arm_1075:
+  br label %end_909
+end_909:
+  %t_1076 = getelementptr %hkl_hklc.link.LinkFile, ptr %slot_882, i32 0, i32 0
+  store i1 false, ptr %live_907
+  %t_1077 = load %hkl_hklc.ast.Item, ptr %slot_906
+  call void @hkl_m_std.list.List__hklc.ast.Item_push(ptr %t_1076, %hkl_hklc.ast.Item %t_1077)
+  %t_1078 = load i1, ptr %live_907
+  br i1 %t_1078, label %then_1079, label %end_1080
+then_1079:
+  call void @hkl_drop_hklc.ast.Item(ptr %slot_906)
+  store i1 false, ptr %live_907
+  br label %end_1080
+end_1080:
+  %t_1081 = load i1, ptr %live_904
+  br i1 %t_1081, label %then_1082, label %end_1083
+then_1082:
+  call void @hkl_drop_hklc.ast.Item(ptr %slot_903)
+  store i1 false, ptr %live_904
+  br label %end_1083
+end_1083:
+  br label %while_890
+end_893:
+  store i1 false, ptr %live_883
+  %t_1084 = load %hkl_hklc.link.LinkFile, ptr %slot_882
+  call void @hkl_m_std.list.List__hklc.link.LinkFile_push(ptr %slot_515, %hkl_hklc.link.LinkFile %t_1084)
+  store i1 false, ptr %live_889
+  %t_1085 = load %hkl_std.list.List__hklc.load.Wanted, ptr %slot_888
+  call void @hkl_m_std.list.List__std.list.List__hklc.load.Wanted_push(ptr %slot_527, %hkl_std.list.List__hklc.load.Wanted %t_1085)
+  %t_1086 = load i1, ptr %live_889
+  br i1 %t_1086, label %then_1087, label %end_1088
+then_1087:
+  call void @hkl_drop_std.list.List__hklc.load.Wanted(ptr %slot_888)
+  store i1 false, ptr %live_889
+  br label %end_1088
+end_1088:
+  %t_1089 = load i1, ptr %live_886
+  br i1 %t_1089, label %then_1090, label %end_1091
+then_1090:
+  call void @hkl_drop_std.list.List__hklc.load.Wanted(ptr %slot_885)
+  store i1 false, ptr %live_886
+  br label %end_1091
+end_1091:
+  %t_1092 = load i1, ptr %live_883
+  br i1 %t_1092, label %then_1093, label %end_1094
+then_1093:
+  call void @hkl_drop_hklc.link.LinkFile(ptr %slot_882)
+  store i1 false, ptr %live_883
+  br label %end_1094
+end_1094:
+  %t_1095 = load i1, ptr %live_875
+  br i1 %t_1095, label %then_1096, label %end_1097
+then_1096:
+  call void @hkl_drop_std.list.List__hklc.link.LinkImport(ptr %slot_874)
+  store i1 false, ptr %live_875
+  br label %end_1097
+end_1097:
+  %t_1098 = load i1, ptr %live_871
+  br i1 %t_1098, label %then_1099, label %end_1100
+then_1099:
+  call void @hkl_drop_std.list.List__hklc.ast.Item(ptr %slot_870)
+  store i1 false, ptr %live_871
+  br label %end_1100
+end_1100:
+  %t_1101 = load i1, ptr %live_759
+  br i1 %t_1101, label %then_1102, label %end_1103
+then_1102:
+  call void @hkl_drop_std.list.List__hklc.ast.Item(ptr %slot_758)
+  store i1 false, ptr %live_759
+  br label %end_1103
+end_1103:
+  %t_1104 = load i1, ptr %live_756
+  br i1 %t_1104, label %then_1105, label %end_1106
+then_1105:
+  call void @hkl_drop_std.list.List__hklc.ast.Item(ptr %slot_755)
+  store i1 false, ptr %live_756
+  br label %end_1106
+end_1106:
+  %t_1107 = load i1, ptr %live_649
+  br i1 %t_1107, label %then_1108, label %end_1109
+then_1108:
+  call void @hkl_drop_std.string.String(ptr %slot_648)
+  store i1 false, ptr %live_649
+  br label %end_1109
+end_1109:
+  %t_1110 = load i1, ptr %live_646
+  br i1 %t_1110, label %then_1111, label %end_1112
+then_1111:
+  call void @hkl_drop_std.string.String(ptr %slot_645)
+  store i1 false, ptr %live_646
+  br label %end_1112
+end_1112:
+  %t_1113 = load i1, ptr %live_629
+  br i1 %t_1113, label %then_1114, label %end_1115
+then_1114:
+  call void @hkl_drop_hklc.load.Pending(ptr %slot_628)
+  store i1 false, ptr %live_629
+  br label %end_1115
+end_1115:
+  %t_1116 = load i1, ptr %live_626
+  br i1 %t_1116, label %then_1117, label %end_1118
+then_1117:
+  call void @hkl_drop_hklc.load.Pending(ptr %slot_625)
+  store i1 false, ptr %live_626
+  br label %end_1118
+end_1118:
+  br label %while_616
+end_619:
+  %t_1119 = call i64 @hkl_m_std.list.List__hklc.link.LinkFile_len(ptr %slot_515)
+  store i64 %t_1119, ptr %slot_1120
+  %t_1121 = load i64, ptr %slot_1120
+  store i64 0, ptr %slot_1122
+  br label %for_1123
+for_1123:
+  %t_1127 = load i64, ptr %slot_1122
+  %t_1128 = icmp slt i64 %t_1127, %t_1121
+  br i1 %t_1128, label %body_1124, label %end_1126
+body_1124:
+  %t_1129 = load i64, ptr %slot_1122
+  %t_1130 = call ptr @hkl_m_std.list.List__std.list.List__hklc.load.Wanted_at(ptr %slot_527, i64 %t_1129)
+  %t_1131 = call i64 @hkl_m_std.list.List__hklc.load.Wanted_len(ptr %t_1130)
+  store i64 %t_1131, ptr %slot_1132
+  %t_1133 = load i64, ptr %slot_1132
+  store i64 0, ptr %slot_1134
+  br label %for_1135
+for_1135:
+  %t_1139 = load i64, ptr %slot_1134
+  %t_1140 = icmp slt i64 %t_1139, %t_1133
+  br i1 %t_1140, label %body_1136, label %end_1138
+body_1136:
+  %t_1141 = load i64, ptr %slot_1122
+  %t_1142 = call ptr @hkl_m_std.list.List__std.list.List__hklc.load.Wanted_at(ptr %slot_527, i64 %t_1141)
+  %t_1143 = load i64, ptr %slot_1134
+  %t_1144 = call ptr @hkl_m_std.list.List__hklc.load.Wanted_at(ptr %t_1142, i64 %t_1143)
+  store ptr %t_1144, ptr %slot_1145
+  %t_1146 = load ptr, ptr %slot_1145
+  %t_1147 = getelementptr %hkl_hklc.load.Wanted, ptr %t_1146, i32 0, i32 2
+  %t_1148 = call i1 @hkl_m_std.map.Map__std.string.String__int64_contains(ptr %slot_509, ptr %t_1147)
+  store i1 %t_1148, ptr %slot_1149
+  %t_1150 = load i1, ptr %slot_1149
+  br i1 %t_1150, label %then_1151, label %end_1153
+then_1151:
+  %t_1154 = load ptr, ptr %slot_1145
+  %t_1155 = getelementptr %hkl_hklc.load.Wanted, ptr %t_1154, i32 0, i32 2
+  %t_1156 = call ptr @hkl_m_std.map.Map__std.string.String__int64_at(ptr %slot_509, ptr %t_1155)
+  store ptr %t_1156, ptr %slot_1157
+  %t_1158 = load ptr, ptr %slot_1157
+  %t_1159 = load i64, ptr %t_1158
+  store i64 %t_1159, ptr %slot_1160
+  %t_1161 = call %hkl_std.list.List__std.string.String @hkl_m_std.list.List__std.string.String_new()
+  store %hkl_std.list.List__std.string.String %t_1161, ptr %slot_1162
+  store i1 true, ptr %live_1163
+  store i1 false, ptr %live_1163
+  %t_1164 = load %hkl_std.list.List__std.string.String, ptr %slot_1162
+  store %hkl_std.list.List__std.string.String %t_1164, ptr %slot_1165
+  store i1 true, ptr %live_1166
+  %t_1167 = load ptr, ptr %slot_1145
+  %t_1168 = getelementptr %hkl_hklc.load.Wanted, ptr %t_1167, i32 0, i32 0
+  %t_1169 = call i64 @hkl_m_std.list.List__std.string.String_len(ptr %t_1168)
+  store i64 %t_1169, ptr %slot_1170
+  %t_1171 = load i64, ptr %slot_1170
+  store i64 0, ptr %slot_1172
+  br label %for_1173
+for_1173:
+  %t_1177 = load i64, ptr %slot_1172
+  %t_1178 = icmp slt i64 %t_1177, %t_1171
+  br i1 %t_1178, label %body_1174, label %end_1176
+body_1174:
+  %t_1179 = load ptr, ptr %slot_1145
+  %t_1180 = getelementptr %hkl_hklc.load.Wanted, ptr %t_1179, i32 0, i32 0
+  %t_1181 = load i64, ptr %slot_1172
+  %t_1182 = call ptr @hkl_m_std.list.List__std.string.String_at(ptr %t_1180, i64 %t_1181)
+  %t_1183 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_1182)
+  store { ptr, i64 } %t_1183, ptr %slot_1184
+  %t_1185 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_1184)
+  store %hkl_std.string.String %t_1185, ptr %slot_1186
+  store i1 true, ptr %live_1187
+  %t_1188 = load %hkl_std.string.String, ptr %slot_1186
+  store i1 false, ptr %live_1187
+  call void @hkl_m_std.list.List__std.string.String_push(ptr %slot_1165, %hkl_std.string.String %t_1188)
+  %t_1189 = load i1, ptr %live_1187
+  br i1 %t_1189, label %then_1190, label %end_1191
+then_1190:
+  call void @hkl_drop_std.string.String(ptr %slot_1186)
+  store i1 false, ptr %live_1187
+  br label %end_1191
+end_1191:
+  br label %step_1175
+step_1175:
+  %t_1192 = load i64, ptr %slot_1172
+  %t_1193 = add i64 %t_1192, 1
+  store i64 %t_1193, ptr %slot_1172
+  br label %for_1173
+end_1176:
+  %t_1194 = load i64, ptr %slot_1122
+  %t_1195 = call ptr @hkl_m_std.list.List__hklc.link.LinkFile_at(ptr %slot_515, i64 %t_1194)
+  %t_1196 = getelementptr %hkl_hklc.link.LinkFile, ptr %t_1195, i32 0, i32 1
+  store i1 false, ptr %live_1166
+  %t_1197 = load %hkl_std.list.List__std.string.String, ptr %slot_1165
+  %t_1198 = load i64, ptr %slot_1160
+  %t_1199 = load ptr, ptr %slot_1145
+  %t_1200 = getelementptr %hkl_hklc.load.Wanted, ptr %t_1199, i32 0, i32 1
+  %t_1201 = call { i1, %hkl_std.list.List__std.string.String } @hkl_f_hklc.load.copy_listed(ptr %t_1200)
+  store { i1, %hkl_std.list.List__std.string.String } %t_1201, ptr %slot_1202
+  store i1 true, ptr %live_1203
+  %t_1204 = load { i1, %hkl_std.list.List__std.string.String }, ptr %slot_1202
+  %t_1205 = load ptr, ptr %slot_1145
+  %t_1206 = getelementptr %hkl_hklc.load.Wanted, ptr %t_1205, i32 0, i32 3
+  %t_1207 = load %hkl_hklc.token.Span, ptr %t_1206
+  %t_1208 = load ptr, ptr %slot_1145
+  %t_1209 = getelementptr %hkl_hklc.load.Wanted, ptr %t_1208, i32 0, i32 4
+  %t_1210 = load i1, ptr %t_1209
+  store i1 false, ptr %live_1203
+  %t_1211 = insertvalue %hkl_hklc.link.LinkImport zeroinitializer, %hkl_std.list.List__std.string.String %t_1197, 0
+  %t_1212 = insertvalue %hkl_hklc.link.LinkImport %t_1211, i64 %t_1198, 1
+  %t_1213 = insertvalue %hkl_hklc.link.LinkImport %t_1212, { i1, %hkl_std.list.List__std.string.String } %t_1204, 2
+  %t_1214 = insertvalue %hkl_hklc.link.LinkImport %t_1213, %hkl_hklc.token.Span %t_1207, 3
+  %t_1215 = insertvalue %hkl_hklc.link.LinkImport %t_1214, i1 %t_1210, 4
+  call void @hkl_m_std.list.List__hklc.link.LinkImport_push(ptr %t_1196, %hkl_hklc.link.LinkImport %t_1215)
+  %t_1216 = load i1, ptr %live_1203
+  br i1 %t_1216, label %then_1217, label %end_1218
+then_1217:
+  call void @hkl_drop_opt_std.list.List__std.string.String(ptr %slot_1202)
+  store i1 false, ptr %live_1203
+  br label %end_1218
+end_1218:
+  %t_1219 = load i1, ptr %live_1166
+  br i1 %t_1219, label %then_1220, label %end_1221
 then_1220:
-  %t_1223 = call ptr @hkl_m_std.list.List__hklc.load.Package_at(ptr %slot_445, i64 0)
-  %t_1224 = getelementptr %hkl_hklc.load.Package, ptr %t_1223, i32 0, i32 0
-  %t_1225 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_1224)
-  store { ptr, i64 } %t_1225, ptr %slot_1226
-  store { ptr, i64 } { ptr @.str.8eac6e7fac9f2920, i64 8 }, ptr %slot_1227
-  %t_1228 = call %hkl_std.string.String @hkl_f_hklc.load.join_path(ptr %slot_1226, ptr %slot_1227)
-  store %hkl_std.string.String %t_1228, ptr %slot_1229
-  store i1 true, ptr %live_1230
-  store i1 false, ptr %live_1230
-  %t_1231 = load %hkl_std.string.String, ptr %slot_1229
-  store %hkl_std.string.String %t_1231, ptr %slot_1232
-  store i1 true, ptr %live_1233
-  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_1235
-  %t_1236 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_1235)
+  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_1165)
+  store i1 false, ptr %live_1166
+  br label %end_1221
+end_1221:
+  %t_1222 = load i1, ptr %live_1163
+  br i1 %t_1222, label %then_1223, label %end_1224
+then_1223:
+  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_1162)
+  store i1 false, ptr %live_1163
+  br label %end_1224
+end_1224:
+  br label %end_1153
+end_1153:
+  br label %step_1137
+step_1137:
+  %t_1225 = load i64, ptr %slot_1134
+  %t_1226 = add i64 %t_1225, 1
+  store i64 %t_1226, ptr %slot_1134
+  br label %for_1135
+end_1138:
+  br label %step_1125
+step_1125:
+  %t_1227 = load i64, ptr %slot_1122
+  %t_1228 = add i64 %t_1227, 1
+  store i64 %t_1228, ptr %slot_1122
+  br label %for_1123
+end_1126:
+  %t_1229 = call ptr @hkl_m_std.list.List__hklc.load.Package_at(ptr %slot_487, i64 0)
+  %t_1230 = getelementptr %hkl_hklc.load.Package, ptr %t_1229, i32 0, i32 4
+  %t_1231 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_1230)
+  store { ptr, i64 } %t_1231, ptr %slot_1232
+  %t_1233 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_1232)
+  store %hkl_std.string.String %t_1233, ptr %slot_1234
+  store i1 true, ptr %live_1235
+  store i1 false, ptr %live_1235
+  %t_1236 = load %hkl_std.string.String, ptr %slot_1234
   store %hkl_std.string.String %t_1236, ptr %slot_1237
   store i1 true, ptr %live_1238
-  store i1 false, ptr %live_1238
-  %t_1239 = load %hkl_std.string.String, ptr %slot_1237
-  store %hkl_std.string.String %t_1239, ptr %slot_1240
-  store i1 true, ptr %live_1241
-  store { ptr, i64 } { ptr @.str.14c4a18fd144d642, i64 14 }, ptr %slot_1242
-  call void @hkl_m_std.string.String_push_str(ptr %slot_1240, ptr %slot_1242)
-  call void @hkl_m_std.string.String_show(ptr %slot_1232, ptr %slot_1240)
-  store { ptr, i64 } { ptr @.str.712a2de2291e8876, i64 33 }, ptr %slot_1243
-  call void @hkl_m_std.string.String_push_str(ptr %slot_1240, ptr %slot_1243)
-  call void @hkl_m_std.string.String_show(ptr %slot_1197, ptr %slot_1240)
-  store { ptr, i64 } { ptr @.str.562208ba3197399f, i64 1 }, ptr %slot_1244
-  call void @hkl_m_std.string.String_push_str(ptr %slot_1240, ptr %slot_1244)
-  %t_1245 = load %hkl_std.string.String, ptr %slot_1240
-  store %hkl_std.string.String %t_1245, ptr %slot_1234
-  store i1 false, ptr %live_1241
-  %t_1246 = load i1, ptr %live_1241
-  br i1 %t_1246, label %then_1247, label %end_1248
-then_1247:
-  call void @hkl_drop_std.string.String(ptr %slot_1240)
-  store i1 false, ptr %live_1241
-  br label %end_1248
-end_1248:
-  %t_1249 = load i1, ptr %live_1238
-  br i1 %t_1249, label %then_1250, label %end_1251
-then_1250:
-  call void @hkl_drop_std.string.String(ptr %slot_1237)
-  store i1 false, ptr %live_1238
-  br label %end_1251
-end_1251:
-  store i1 true, ptr %live_1252
-  %t_1253 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_1234)
-  store { ptr, i64 } %t_1253, ptr %slot_1254
-  %t_1255 = insertvalue %hkl_hklc.token.Span zeroinitializer, i64 0, 0
-  %t_1256 = insertvalue %hkl_hklc.token.Span %t_1255, i64 0, 1
-  %t_1257 = call %hkl_hklc.ast.Diag @hkl_f_hklc.ast.problem(ptr %slot_1254, %hkl_hklc.token.Span %t_1256)
-  store %hkl_hklc.ast.Diag %t_1257, ptr %slot_1258
-  store i1 true, ptr %live_1259
-  %t_1260 = load %hkl_hklc.ast.Diag, ptr %slot_1258
-  store i1 false, ptr %live_1259
-  call void @hkl_m_std.list.List__hklc.ast.Diag_push(ptr %slot_439, %hkl_hklc.ast.Diag %t_1260)
-  %t_1261 = load i1, ptr %live_1259
-  br i1 %t_1261, label %then_1262, label %end_1263
-then_1262:
-  call void @hkl_drop_hklc.ast.Diag(ptr %slot_1258)
-  store i1 false, ptr %live_1259
-  br label %end_1263
-end_1263:
-  %t_1264 = load i1, ptr %live_1252
-  br i1 %t_1264, label %then_1265, label %end_1266
-then_1265:
-  call void @hkl_drop_std.string.String(ptr %slot_1234)
-  store i1 false, ptr %live_1252
-  br label %end_1266
-end_1266:
-  %t_1267 = load i1, ptr %live_1233
-  br i1 %t_1267, label %then_1268, label %end_1269
-then_1268:
-  call void @hkl_drop_std.string.String(ptr %slot_1232)
-  store i1 false, ptr %live_1233
-  br label %end_1269
-end_1269:
-  %t_1270 = load i1, ptr %live_1230
-  br i1 %t_1270, label %then_1271, label %end_1272
-then_1271:
-  call void @hkl_drop_std.string.String(ptr %slot_1229)
-  store i1 false, ptr %live_1230
-  br label %end_1272
-end_1272:
-  br label %end_1222
-end_1222:
-  %t_1273 = call i64 @hkl_m_std.list.List__hklc.ast.Diag_len(ptr %slot_439)
-  store i64 %t_1273, ptr %slot_1274
-  %t_1275 = load i64, ptr %slot_1274
-  %t_1276 = icmp sgt i64 %t_1275, 0
-  br i1 %t_1276, label %then_1277, label %end_1279
-then_1277:
-  store i1 false, ptr %live_434
-  %t_1280 = load %hkl_std.list.List__hklc.load.SourceFile, ptr %slot_433
-  %t_1281 = call %hkl_std.list.List__hklc.ast.Item @hkl_m_std.list.List__hklc.ast.Item_new()
-  store %hkl_std.list.List__hklc.ast.Item %t_1281, ptr %slot_1282
-  store i1 true, ptr %live_1283
-  %t_1284 = load %hkl_std.list.List__hklc.ast.Item, ptr %slot_1282
-  store i1 false, ptr %live_1283
-  %t_1285 = call %hkl_hklc.ast.Module @hkl_f_hklc.ast.module_of(%hkl_std.list.List__hklc.ast.Item %t_1284)
-  store %hkl_hklc.ast.Module %t_1285, ptr %slot_1286
-  store i1 true, ptr %live_1287
-  %t_1288 = load %hkl_hklc.ast.Module, ptr %slot_1286
-  store i1 false, ptr %live_440
-  %t_1289 = load %hkl_std.list.List__hklc.ast.Diag, ptr %slot_439
-  %t_1290 = call %hkl_hklc.load.Link @hkl_f_hklc.load.no_link()
-  store %hkl_hklc.load.Link %t_1290, ptr %slot_1291
-  store i1 true, ptr %live_1292
-  %t_1293 = load %hkl_hklc.load.Link, ptr %slot_1291
-  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_1294
-  %t_1295 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_1294)
-  store %hkl_std.string.String %t_1295, ptr %slot_1296
-  store i1 true, ptr %live_1297
-  %t_1298 = load %hkl_std.string.String, ptr %slot_1296
-  %t_1299 = call %hkl_hklc.ast.CodeUnits @hkl_f_hklc.ast.no_units()
-  store %hkl_hklc.ast.CodeUnits %t_1299, ptr %slot_1300
-  store i1 true, ptr %live_1301
-  %t_1302 = load %hkl_hklc.ast.CodeUnits, ptr %slot_1300
-  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_1303
-  %t_1304 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_1303)
-  store %hkl_std.string.String %t_1304, ptr %slot_1305
-  store i1 true, ptr %live_1306
-  %t_1307 = load %hkl_std.string.String, ptr %slot_1305
-  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_1308
-  %t_1309 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_1308)
-  store %hkl_std.string.String %t_1309, ptr %slot_1310
-  store i1 true, ptr %live_1311
-  %t_1312 = load %hkl_std.string.String, ptr %slot_1310
-  %t_1313 = call %hkl_std.list.List__std.string.String @hkl_m_std.list.List__std.string.String_new()
-  store %hkl_std.list.List__std.string.String %t_1313, ptr %slot_1314
-  store i1 true, ptr %live_1315
-  %t_1316 = load %hkl_std.list.List__std.string.String, ptr %slot_1314
-  store i1 false, ptr %live_1287
-  store i1 false, ptr %live_1292
-  store i1 false, ptr %live_1297
-  store i1 false, ptr %live_1301
-  store i1 false, ptr %live_1306
-  store i1 false, ptr %live_1311
-  store i1 false, ptr %live_1315
-  %t_1317 = insertvalue %hkl_hklc.load.Loaded zeroinitializer, %hkl_std.list.List__hklc.load.SourceFile %t_1280, 0
-  %t_1318 = insertvalue %hkl_hklc.load.Loaded %t_1317, %hkl_hklc.ast.Module %t_1288, 1
-  %t_1319 = insertvalue %hkl_hklc.load.Loaded %t_1318, %hkl_std.list.List__hklc.ast.Diag %t_1289, 2
-  %t_1320 = insertvalue %hkl_hklc.load.Loaded %t_1319, %hkl_hklc.load.Link %t_1293, 3
-  %t_1321 = insertvalue %hkl_hklc.load.Loaded %t_1320, %hkl_std.string.String %t_1298, 4
-  %t_1322 = insertvalue %hkl_hklc.load.Loaded %t_1321, %hkl_hklc.ast.CodeUnits %t_1302, 5
-  %t_1323 = insertvalue %hkl_hklc.load.Loaded %t_1322, %hkl_std.string.String %t_1307, 6
-  %t_1324 = insertvalue %hkl_hklc.load.Loaded %t_1323, %hkl_std.string.String %t_1312, 7
-  %t_1325 = insertvalue %hkl_hklc.load.Loaded %t_1324, %hkl_std.list.List__std.string.String %t_1316, 8
-  %t_1326 = load i1, ptr %live_1315
+  %t_1239 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_1237)
+  store { ptr, i64 } %t_1239, ptr %slot_1240
+  %t_1241 = call ptr @hkl_m_std.list.List__hklc.load.Package_at(ptr %slot_487, i64 0)
+  %t_1242 = getelementptr %hkl_hklc.load.Package, ptr %t_1241, i32 0, i32 0
+  %t_1243 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_1242)
+  store { ptr, i64 } %t_1243, ptr %slot_1244
+  %t_1245 = call %hkl_std.string.String @hkl_f_hklc.load.icon_problem(ptr %slot_1240, ptr %slot_1244)
+  store %hkl_std.string.String %t_1245, ptr %slot_1246
+  store i1 true, ptr %live_1247
+  store i1 false, ptr %live_1247
+  %t_1248 = load %hkl_std.string.String, ptr %slot_1246
+  store %hkl_std.string.String %t_1248, ptr %slot_1249
+  store i1 true, ptr %live_1250
+  %t_1251 = call i64 @hkl_m_std.string.String_len(ptr %slot_1249)
+  store i64 %t_1251, ptr %slot_1252
+  %t_1253 = load i64, ptr %slot_1252
+  %t_1254 = icmp sgt i64 %t_1253, 0
+  br i1 %t_1254, label %then_1255, label %end_1257
+then_1255:
+  %t_1258 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_1249)
+  store { ptr, i64 } %t_1258, ptr %slot_1259
+  %t_1260 = insertvalue %hkl_hklc.token.Span zeroinitializer, i64 0, 0
+  %t_1261 = insertvalue %hkl_hklc.token.Span %t_1260, i64 0, 1
+  %t_1262 = call %hkl_hklc.ast.Diag @hkl_f_hklc.ast.problem(ptr %slot_1259, %hkl_hklc.token.Span %t_1261)
+  store %hkl_hklc.ast.Diag %t_1262, ptr %slot_1263
+  store i1 true, ptr %live_1264
+  %t_1265 = load %hkl_hklc.ast.Diag, ptr %slot_1263
+  store i1 false, ptr %live_1264
+  call void @hkl_m_std.list.List__hklc.ast.Diag_push(ptr %slot_481, %hkl_hklc.ast.Diag %t_1265)
+  %t_1266 = load i1, ptr %live_1264
+  br i1 %t_1266, label %then_1267, label %end_1268
+then_1267:
+  call void @hkl_drop_hklc.ast.Diag(ptr %slot_1263)
+  store i1 false, ptr %live_1264
+  br label %end_1268
+end_1268:
+  br label %end_1257
+end_1257:
+  %t_1269 = call ptr @hkl_m_std.list.List__hklc.load.Package_at(ptr %slot_487, i64 0)
+  %t_1270 = getelementptr %hkl_hklc.load.Package, ptr %t_1269, i32 0, i32 5
+  %t_1271 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_1270)
+  store { ptr, i64 } %t_1271, ptr %slot_1272
+  %t_1273 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_1272)
+  store %hkl_std.string.String %t_1273, ptr %slot_1274
+  store i1 true, ptr %live_1275
+  store i1 false, ptr %live_1275
+  %t_1276 = load %hkl_std.string.String, ptr %slot_1274
+  store %hkl_std.string.String %t_1276, ptr %slot_1277
+  store i1 true, ptr %live_1278
+  %t_1279 = call ptr @hkl_m_std.list.List__hklc.load.Package_at(ptr %slot_487, i64 0)
+  %t_1280 = getelementptr %hkl_hklc.load.Package, ptr %t_1279, i32 0, i32 6
+  %t_1281 = load i1, ptr %t_1280
+  store i1 %t_1281, ptr %slot_1282
+  br i1 %t_1281, label %rhs_1283, label %end_1284
+rhs_1283:
+  store { ptr, i64 } { ptr @.str.6d30950b1b733c6f, i64 6 }, ptr %slot_1285
+  %t_1286 = call i1 @hkl_m_std.string.String_equals(ptr %slot_1277, ptr %slot_1285)
+  store i1 %t_1286, ptr %slot_1287
+  %t_1288 = load i1, ptr %slot_1287
+  %t_1289 = xor i1 %t_1288, true
+  store i1 %t_1289, ptr %slot_1282
+  br label %end_1284
+end_1284:
+  %t_1290 = load i1, ptr %slot_1282
+  store i1 %t_1290, ptr %slot_1291
+  br i1 %t_1290, label %rhs_1292, label %end_1293
+rhs_1292:
+  store { ptr, i64 } { ptr @.str.b8d89f9e825a53a7, i64 7 }, ptr %slot_1294
+  %t_1295 = call i1 @hkl_m_std.string.String_equals(ptr %slot_1277, ptr %slot_1294)
+  store i1 %t_1295, ptr %slot_1296
+  %t_1297 = load i1, ptr %slot_1296
+  %t_1298 = xor i1 %t_1297, true
+  store i1 %t_1298, ptr %slot_1291
+  br label %end_1293
+end_1293:
+  %t_1299 = load i1, ptr %slot_1291
+  br i1 %t_1299, label %then_1300, label %end_1302
+then_1300:
+  %t_1303 = call ptr @hkl_m_std.list.List__hklc.load.Package_at(ptr %slot_487, i64 0)
+  %t_1304 = getelementptr %hkl_hklc.load.Package, ptr %t_1303, i32 0, i32 0
+  %t_1305 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_1304)
+  store { ptr, i64 } %t_1305, ptr %slot_1306
+  store { ptr, i64 } { ptr @.str.8eac6e7fac9f2920, i64 8 }, ptr %slot_1307
+  %t_1308 = call %hkl_std.string.String @hkl_f_hklc.load.join_path(ptr %slot_1306, ptr %slot_1307)
+  store %hkl_std.string.String %t_1308, ptr %slot_1309
+  store i1 true, ptr %live_1310
+  store i1 false, ptr %live_1310
+  %t_1311 = load %hkl_std.string.String, ptr %slot_1309
+  store %hkl_std.string.String %t_1311, ptr %slot_1312
+  store i1 true, ptr %live_1313
+  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_1315
+  %t_1316 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_1315)
+  store %hkl_std.string.String %t_1316, ptr %slot_1317
+  store i1 true, ptr %live_1318
+  store i1 false, ptr %live_1318
+  %t_1319 = load %hkl_std.string.String, ptr %slot_1317
+  store %hkl_std.string.String %t_1319, ptr %slot_1320
+  store i1 true, ptr %live_1321
+  store { ptr, i64 } { ptr @.str.14c4a18fd144d642, i64 14 }, ptr %slot_1322
+  call void @hkl_m_std.string.String_push_str(ptr %slot_1320, ptr %slot_1322)
+  call void @hkl_m_std.string.String_show(ptr %slot_1312, ptr %slot_1320)
+  store { ptr, i64 } { ptr @.str.712a2de2291e8876, i64 33 }, ptr %slot_1323
+  call void @hkl_m_std.string.String_push_str(ptr %slot_1320, ptr %slot_1323)
+  call void @hkl_m_std.string.String_show(ptr %slot_1277, ptr %slot_1320)
+  store { ptr, i64 } { ptr @.str.562208ba3197399f, i64 1 }, ptr %slot_1324
+  call void @hkl_m_std.string.String_push_str(ptr %slot_1320, ptr %slot_1324)
+  %t_1325 = load %hkl_std.string.String, ptr %slot_1320
+  store %hkl_std.string.String %t_1325, ptr %slot_1314
+  store i1 false, ptr %live_1321
+  %t_1326 = load i1, ptr %live_1321
   br i1 %t_1326, label %then_1327, label %end_1328
 then_1327:
-  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_1314)
-  store i1 false, ptr %live_1315
+  call void @hkl_drop_std.string.String(ptr %slot_1320)
+  store i1 false, ptr %live_1321
   br label %end_1328
 end_1328:
-  %t_1329 = load i1, ptr %live_1311
+  %t_1329 = load i1, ptr %live_1318
   br i1 %t_1329, label %then_1330, label %end_1331
 then_1330:
-  call void @hkl_drop_std.string.String(ptr %slot_1310)
-  store i1 false, ptr %live_1311
+  call void @hkl_drop_std.string.String(ptr %slot_1317)
+  store i1 false, ptr %live_1318
   br label %end_1331
 end_1331:
-  %t_1332 = load i1, ptr %live_1306
-  br i1 %t_1332, label %then_1333, label %end_1334
-then_1333:
-  call void @hkl_drop_std.string.String(ptr %slot_1305)
-  store i1 false, ptr %live_1306
-  br label %end_1334
-end_1334:
-  %t_1335 = load i1, ptr %live_1301
-  br i1 %t_1335, label %then_1336, label %end_1337
-then_1336:
-  call void @hkl_drop_hklc.ast.CodeUnits(ptr %slot_1300)
-  store i1 false, ptr %live_1301
-  br label %end_1337
-end_1337:
-  %t_1338 = load i1, ptr %live_1297
-  br i1 %t_1338, label %then_1339, label %end_1340
-then_1339:
-  call void @hkl_drop_std.string.String(ptr %slot_1296)
-  store i1 false, ptr %live_1297
-  br label %end_1340
-end_1340:
-  %t_1341 = load i1, ptr %live_1292
+  store i1 true, ptr %live_1332
+  %t_1333 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_1314)
+  store { ptr, i64 } %t_1333, ptr %slot_1334
+  %t_1335 = insertvalue %hkl_hklc.token.Span zeroinitializer, i64 0, 0
+  %t_1336 = insertvalue %hkl_hklc.token.Span %t_1335, i64 0, 1
+  %t_1337 = call %hkl_hklc.ast.Diag @hkl_f_hklc.ast.problem(ptr %slot_1334, %hkl_hklc.token.Span %t_1336)
+  store %hkl_hklc.ast.Diag %t_1337, ptr %slot_1338
+  store i1 true, ptr %live_1339
+  %t_1340 = load %hkl_hklc.ast.Diag, ptr %slot_1338
+  store i1 false, ptr %live_1339
+  call void @hkl_m_std.list.List__hklc.ast.Diag_push(ptr %slot_481, %hkl_hklc.ast.Diag %t_1340)
+  %t_1341 = load i1, ptr %live_1339
   br i1 %t_1341, label %then_1342, label %end_1343
 then_1342:
-  call void @hkl_drop_hklc.load.Link(ptr %slot_1291)
-  store i1 false, ptr %live_1292
+  call void @hkl_drop_hklc.ast.Diag(ptr %slot_1338)
+  store i1 false, ptr %live_1339
   br label %end_1343
 end_1343:
-  %t_1344 = load i1, ptr %live_1287
+  %t_1344 = load i1, ptr %live_1332
   br i1 %t_1344, label %then_1345, label %end_1346
 then_1345:
-  call void @hkl_drop_hklc.ast.Module(ptr %slot_1286)
-  store i1 false, ptr %live_1287
+  call void @hkl_drop_std.string.String(ptr %slot_1314)
+  store i1 false, ptr %live_1332
   br label %end_1346
 end_1346:
-  %t_1347 = load i1, ptr %live_1283
+  %t_1347 = load i1, ptr %live_1313
   br i1 %t_1347, label %then_1348, label %end_1349
 then_1348:
-  call void @hkl_drop_std.list.List__hklc.ast.Item(ptr %slot_1282)
-  store i1 false, ptr %live_1283
+  call void @hkl_drop_std.string.String(ptr %slot_1312)
+  store i1 false, ptr %live_1313
   br label %end_1349
 end_1349:
-  %t_1350 = load i1, ptr %live_1198
+  %t_1350 = load i1, ptr %live_1310
   br i1 %t_1350, label %then_1351, label %end_1352
 then_1351:
-  call void @hkl_drop_std.string.String(ptr %slot_1197)
-  store i1 false, ptr %live_1198
+  call void @hkl_drop_std.string.String(ptr %slot_1309)
+  store i1 false, ptr %live_1310
   br label %end_1352
 end_1352:
-  %t_1353 = load i1, ptr %live_1195
-  br i1 %t_1353, label %then_1354, label %end_1355
-then_1354:
-  call void @hkl_drop_std.string.String(ptr %slot_1194)
-  store i1 false, ptr %live_1195
-  br label %end_1355
-end_1355:
-  %t_1356 = load i1, ptr %live_1170
-  br i1 %t_1356, label %then_1357, label %end_1358
+  br label %end_1302
+end_1302:
+  %t_1353 = call i64 @hkl_m_std.list.List__hklc.ast.Diag_len(ptr %slot_481)
+  store i64 %t_1353, ptr %slot_1354
+  %t_1355 = load i64, ptr %slot_1354
+  %t_1356 = icmp sgt i64 %t_1355, 0
+  br i1 %t_1356, label %then_1357, label %end_1359
 then_1357:
-  call void @hkl_drop_std.string.String(ptr %slot_1169)
-  store i1 false, ptr %live_1170
-  br label %end_1358
-end_1358:
-  %t_1359 = load i1, ptr %live_1167
-  br i1 %t_1359, label %then_1360, label %end_1361
-then_1360:
-  call void @hkl_drop_std.string.String(ptr %slot_1166)
-  store i1 false, ptr %live_1167
-  br label %end_1361
-end_1361:
-  %t_1362 = load i1, ptr %live_1158
-  br i1 %t_1362, label %then_1363, label %end_1364
-then_1363:
-  call void @hkl_drop_std.string.String(ptr %slot_1157)
-  store i1 false, ptr %live_1158
-  br label %end_1364
-end_1364:
-  %t_1365 = load i1, ptr %live_1155
-  br i1 %t_1365, label %then_1366, label %end_1367
-then_1366:
-  call void @hkl_drop_std.string.String(ptr %slot_1154)
-  store i1 false, ptr %live_1155
-  br label %end_1367
-end_1367:
-  %t_1368 = load i1, ptr %live_538
-  br i1 %t_1368, label %then_1369, label %end_1370
-then_1369:
-  call void @hkl_drop_std.list.List__hklc.load.Pending(ptr %slot_537)
+  store i1 false, ptr %live_476
+  %t_1360 = load %hkl_std.list.List__hklc.load.SourceFile, ptr %slot_475
+  %t_1361 = call %hkl_std.list.List__hklc.ast.Item @hkl_m_std.list.List__hklc.ast.Item_new()
+  store %hkl_std.list.List__hklc.ast.Item %t_1361, ptr %slot_1362
+  store i1 true, ptr %live_1363
+  %t_1364 = load %hkl_std.list.List__hklc.ast.Item, ptr %slot_1362
+  store i1 false, ptr %live_1363
+  %t_1365 = call %hkl_hklc.ast.Module @hkl_f_hklc.ast.module_of(%hkl_std.list.List__hklc.ast.Item %t_1364)
+  store %hkl_hklc.ast.Module %t_1365, ptr %slot_1366
+  store i1 true, ptr %live_1367
+  %t_1368 = load %hkl_hklc.ast.Module, ptr %slot_1366
+  store i1 false, ptr %live_482
+  %t_1369 = load %hkl_std.list.List__hklc.ast.Diag, ptr %slot_481
+  %t_1370 = call %hkl_hklc.load.Link @hkl_f_hklc.load.no_link()
+  store %hkl_hklc.load.Link %t_1370, ptr %slot_1371
+  store i1 true, ptr %live_1372
+  %t_1373 = load %hkl_hklc.load.Link, ptr %slot_1371
+  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_1374
+  %t_1375 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_1374)
+  store %hkl_std.string.String %t_1375, ptr %slot_1376
+  store i1 true, ptr %live_1377
+  %t_1378 = load %hkl_std.string.String, ptr %slot_1376
+  %t_1379 = call %hkl_hklc.ast.CodeUnits @hkl_f_hklc.ast.no_units()
+  store %hkl_hklc.ast.CodeUnits %t_1379, ptr %slot_1380
+  store i1 true, ptr %live_1381
+  %t_1382 = load %hkl_hklc.ast.CodeUnits, ptr %slot_1380
+  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_1383
+  %t_1384 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_1383)
+  store %hkl_std.string.String %t_1384, ptr %slot_1385
+  store i1 true, ptr %live_1386
+  %t_1387 = load %hkl_std.string.String, ptr %slot_1385
+  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_1388
+  %t_1389 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_1388)
+  store %hkl_std.string.String %t_1389, ptr %slot_1390
+  store i1 true, ptr %live_1391
+  %t_1392 = load %hkl_std.string.String, ptr %slot_1390
+  %t_1393 = call %hkl_std.list.List__std.string.String @hkl_m_std.list.List__std.string.String_new()
+  store %hkl_std.list.List__std.string.String %t_1393, ptr %slot_1394
+  store i1 true, ptr %live_1395
+  %t_1396 = load %hkl_std.list.List__std.string.String, ptr %slot_1394
+  store i1 false, ptr %live_1367
+  store i1 false, ptr %live_1372
+  store i1 false, ptr %live_1377
+  store i1 false, ptr %live_1381
+  store i1 false, ptr %live_1386
+  store i1 false, ptr %live_1391
+  store i1 false, ptr %live_1395
+  %t_1397 = insertvalue %hkl_hklc.load.Loaded zeroinitializer, %hkl_std.list.List__hklc.load.SourceFile %t_1360, 0
+  %t_1398 = insertvalue %hkl_hklc.load.Loaded %t_1397, %hkl_hklc.ast.Module %t_1368, 1
+  %t_1399 = insertvalue %hkl_hklc.load.Loaded %t_1398, %hkl_std.list.List__hklc.ast.Diag %t_1369, 2
+  %t_1400 = insertvalue %hkl_hklc.load.Loaded %t_1399, %hkl_hklc.load.Link %t_1373, 3
+  %t_1401 = insertvalue %hkl_hklc.load.Loaded %t_1400, %hkl_std.string.String %t_1378, 4
+  %t_1402 = insertvalue %hkl_hklc.load.Loaded %t_1401, %hkl_hklc.ast.CodeUnits %t_1382, 5
+  %t_1403 = insertvalue %hkl_hklc.load.Loaded %t_1402, %hkl_std.string.String %t_1387, 6
+  %t_1404 = insertvalue %hkl_hklc.load.Loaded %t_1403, %hkl_std.string.String %t_1392, 7
+  %t_1405 = insertvalue %hkl_hklc.load.Loaded %t_1404, %hkl_std.list.List__std.string.String %t_1396, 8
+  %t_1406 = load i1, ptr %live_1395
+  br i1 %t_1406, label %then_1407, label %end_1408
+then_1407:
+  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_1394)
+  store i1 false, ptr %live_1395
+  br label %end_1408
+end_1408:
+  %t_1409 = load i1, ptr %live_1391
+  br i1 %t_1409, label %then_1410, label %end_1411
+then_1410:
+  call void @hkl_drop_std.string.String(ptr %slot_1390)
+  store i1 false, ptr %live_1391
+  br label %end_1411
+end_1411:
+  %t_1412 = load i1, ptr %live_1386
+  br i1 %t_1412, label %then_1413, label %end_1414
+then_1413:
+  call void @hkl_drop_std.string.String(ptr %slot_1385)
+  store i1 false, ptr %live_1386
+  br label %end_1414
+end_1414:
+  %t_1415 = load i1, ptr %live_1381
+  br i1 %t_1415, label %then_1416, label %end_1417
+then_1416:
+  call void @hkl_drop_hklc.ast.CodeUnits(ptr %slot_1380)
+  store i1 false, ptr %live_1381
+  br label %end_1417
+end_1417:
+  %t_1418 = load i1, ptr %live_1377
+  br i1 %t_1418, label %then_1419, label %end_1420
+then_1419:
+  call void @hkl_drop_std.string.String(ptr %slot_1376)
+  store i1 false, ptr %live_1377
+  br label %end_1420
+end_1420:
+  %t_1421 = load i1, ptr %live_1372
+  br i1 %t_1421, label %then_1422, label %end_1423
+then_1422:
+  call void @hkl_drop_hklc.load.Link(ptr %slot_1371)
+  store i1 false, ptr %live_1372
+  br label %end_1423
+end_1423:
+  %t_1424 = load i1, ptr %live_1367
+  br i1 %t_1424, label %then_1425, label %end_1426
+then_1425:
+  call void @hkl_drop_hklc.ast.Module(ptr %slot_1366)
+  store i1 false, ptr %live_1367
+  br label %end_1426
+end_1426:
+  %t_1427 = load i1, ptr %live_1363
+  br i1 %t_1427, label %then_1428, label %end_1429
+then_1428:
+  call void @hkl_drop_std.list.List__hklc.ast.Item(ptr %slot_1362)
+  store i1 false, ptr %live_1363
+  br label %end_1429
+end_1429:
+  %t_1430 = load i1, ptr %live_1278
+  br i1 %t_1430, label %then_1431, label %end_1432
+then_1431:
+  call void @hkl_drop_std.string.String(ptr %slot_1277)
+  store i1 false, ptr %live_1278
+  br label %end_1432
+end_1432:
+  %t_1433 = load i1, ptr %live_1275
+  br i1 %t_1433, label %then_1434, label %end_1435
+then_1434:
+  call void @hkl_drop_std.string.String(ptr %slot_1274)
+  store i1 false, ptr %live_1275
+  br label %end_1435
+end_1435:
+  %t_1436 = load i1, ptr %live_1250
+  br i1 %t_1436, label %then_1437, label %end_1438
+then_1437:
+  call void @hkl_drop_std.string.String(ptr %slot_1249)
+  store i1 false, ptr %live_1250
+  br label %end_1438
+end_1438:
+  %t_1439 = load i1, ptr %live_1247
+  br i1 %t_1439, label %then_1440, label %end_1441
+then_1440:
+  call void @hkl_drop_std.string.String(ptr %slot_1246)
+  store i1 false, ptr %live_1247
+  br label %end_1441
+end_1441:
+  %t_1442 = load i1, ptr %live_1238
+  br i1 %t_1442, label %then_1443, label %end_1444
+then_1443:
+  call void @hkl_drop_std.string.String(ptr %slot_1237)
+  store i1 false, ptr %live_1238
+  br label %end_1444
+end_1444:
+  %t_1445 = load i1, ptr %live_1235
+  br i1 %t_1445, label %then_1446, label %end_1447
+then_1446:
+  call void @hkl_drop_std.string.String(ptr %slot_1234)
+  store i1 false, ptr %live_1235
+  br label %end_1447
+end_1447:
+  %t_1448 = load i1, ptr %live_615
+  br i1 %t_1448, label %then_1449, label %end_1450
+then_1449:
+  call void @hkl_drop_std.list.List__hklc.load.Pending(ptr %slot_614)
+  store i1 false, ptr %live_615
+  br label %end_1450
+end_1450:
+  %t_1451 = load i1, ptr %live_612
+  br i1 %t_1451, label %then_1452, label %end_1453
+then_1452:
+  call void @hkl_drop_std.list.List__hklc.load.Pending(ptr %slot_611)
+  store i1 false, ptr %live_612
+  br label %end_1453
+end_1453:
+  %t_1454 = load i1, ptr %live_541
+  br i1 %t_1454, label %then_1455, label %end_1456
+then_1455:
+  call void @hkl_drop_std.string.String(ptr %slot_540)
+  store i1 false, ptr %live_541
+  br label %end_1456
+end_1456:
+  %t_1457 = load i1, ptr %live_538
+  br i1 %t_1457, label %then_1458, label %end_1459
+then_1458:
+  call void @hkl_drop_std.string.String(ptr %slot_537)
   store i1 false, ptr %live_538
-  br label %end_1370
-end_1370:
-  %t_1371 = load i1, ptr %live_535
-  br i1 %t_1371, label %then_1372, label %end_1373
-then_1372:
-  call void @hkl_drop_std.list.List__hklc.load.Pending(ptr %slot_534)
-  store i1 false, ptr %live_535
-  br label %end_1373
-end_1373:
-  %t_1374 = load i1, ptr %live_492
-  br i1 %t_1374, label %then_1375, label %end_1376
-then_1375:
-  call void @hkl_drop_std.list.List__hklc.load.Pending(ptr %slot_491)
-  store i1 false, ptr %live_492
-  br label %end_1376
-end_1376:
-  %t_1377 = load i1, ptr %live_489
-  br i1 %t_1377, label %then_1378, label %end_1379
-then_1378:
-  call void @hkl_drop_std.list.List__hklc.load.Pending(ptr %slot_488)
-  store i1 false, ptr %live_489
-  br label %end_1379
-end_1379:
-  %t_1380 = load i1, ptr %live_486
-  br i1 %t_1380, label %then_1381, label %end_1382
-then_1381:
-  call void @hkl_drop_std.list.List__std.list.List__hklc.load.Wanted(ptr %slot_485)
-  store i1 false, ptr %live_486
-  br label %end_1382
-end_1382:
-  %t_1383 = load i1, ptr %live_483
-  br i1 %t_1383, label %then_1384, label %end_1385
-then_1384:
-  call void @hkl_drop_std.list.List__std.list.List__hklc.load.Wanted(ptr %slot_482)
-  store i1 false, ptr %live_483
-  br label %end_1385
-end_1385:
-  %t_1386 = load i1, ptr %live_480
-  br i1 %t_1386, label %then_1387, label %end_1388
-then_1387:
-  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_479)
-  store i1 false, ptr %live_480
-  br label %end_1388
-end_1388:
-  %t_1389 = load i1, ptr %live_477
-  br i1 %t_1389, label %then_1390, label %end_1391
-then_1390:
-  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_476)
-  store i1 false, ptr %live_477
-  br label %end_1391
-end_1391:
-  %t_1392 = load i1, ptr %live_474
-  br i1 %t_1392, label %then_1393, label %end_1394
-then_1393:
-  call void @hkl_drop_std.list.List__hklc.link.LinkFile(ptr %slot_473)
-  store i1 false, ptr %live_474
-  br label %end_1394
-end_1394:
-  %t_1395 = load i1, ptr %live_471
-  br i1 %t_1395, label %then_1396, label %end_1397
-then_1396:
-  call void @hkl_drop_std.list.List__hklc.link.LinkFile(ptr %slot_470)
-  store i1 false, ptr %live_471
-  br label %end_1397
-end_1397:
-  %t_1398 = load i1, ptr %live_468
-  br i1 %t_1398, label %then_1399, label %end_1400
-then_1399:
-  call void @hkl_drop_std.map.Map__std.string.String__int64(ptr %slot_467)
-  store i1 false, ptr %live_468
-  br label %end_1400
-end_1400:
-  %t_1401 = load i1, ptr %live_465
-  br i1 %t_1401, label %then_1402, label %end_1403
-then_1402:
-  call void @hkl_drop_std.map.Map__std.string.String__int64(ptr %slot_464)
-  store i1 false, ptr %live_465
-  br label %end_1403
-end_1403:
-  %t_1404 = load i1, ptr %live_446
-  br i1 %t_1404, label %then_1405, label %end_1406
-then_1405:
-  call void @hkl_drop_std.list.List__hklc.load.Package(ptr %slot_445)
-  store i1 false, ptr %live_446
-  br label %end_1406
-end_1406:
-  %t_1407 = load i1, ptr %live_443
-  br i1 %t_1407, label %then_1408, label %end_1409
-then_1408:
-  call void @hkl_drop_std.list.List__hklc.load.Package(ptr %slot_442)
-  store i1 false, ptr %live_443
-  br label %end_1409
-end_1409:
-  %t_1410 = load i1, ptr %live_440
-  br i1 %t_1410, label %then_1411, label %end_1412
-then_1411:
-  call void @hkl_drop_std.list.List__hklc.ast.Diag(ptr %slot_439)
-  store i1 false, ptr %live_440
-  br label %end_1412
-end_1412:
-  %t_1413 = load i1, ptr %live_437
-  br i1 %t_1413, label %then_1414, label %end_1415
-then_1414:
-  call void @hkl_drop_std.list.List__hklc.ast.Diag(ptr %slot_436)
-  store i1 false, ptr %live_437
-  br label %end_1415
-end_1415:
-  %t_1416 = load i1, ptr %live_434
-  br i1 %t_1416, label %then_1417, label %end_1418
-then_1417:
-  call void @hkl_drop_std.list.List__hklc.load.SourceFile(ptr %slot_433)
-  store i1 false, ptr %live_434
-  br label %end_1418
-end_1418:
-  %t_1419 = load i1, ptr %live_431
-  br i1 %t_1419, label %then_1420, label %end_1421
-then_1420:
-  call void @hkl_drop_std.list.List__hklc.load.SourceFile(ptr %slot_430)
-  store i1 false, ptr %live_431
-  br label %end_1421
-end_1421:
-  %t_1422 = load i1, ptr %live_244
-  br i1 %t_1422, label %then_1423, label %end_1424
-then_1423:
-  call void @hkl_drop_hklc.packages.PackageGraph(ptr %slot_243)
-  store i1 false, ptr %live_244
-  br label %end_1424
-end_1424:
-  %t_1425 = load i1, ptr %live_241
-  br i1 %t_1425, label %then_1426, label %end_1427
-then_1426:
-  call void @hkl_drop_hklc.packages.PackageGraph(ptr %slot_240)
-  store i1 false, ptr %live_241
-  br label %end_1427
-end_1427:
-  %t_1428 = load i1, ptr %live_238
-  br i1 %t_1428, label %then_1429, label %end_1430
-then_1429:
-  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_237)
-  store i1 false, ptr %live_238
-  br label %end_1430
-end_1430:
-  %t_1431 = load i1, ptr %live_232
-  br i1 %t_1431, label %then_1432, label %end_1433
-then_1432:
+  br label %end_1459
+end_1459:
+  %t_1460 = load i1, ptr %live_534
+  br i1 %t_1460, label %then_1461, label %end_1462
+then_1461:
+  call void @hkl_drop_std.list.List__hklc.load.Pending(ptr %slot_533)
+  store i1 false, ptr %live_534
+  br label %end_1462
+end_1462:
+  %t_1463 = load i1, ptr %live_531
+  br i1 %t_1463, label %then_1464, label %end_1465
+then_1464:
+  call void @hkl_drop_std.list.List__hklc.load.Pending(ptr %slot_530)
+  store i1 false, ptr %live_531
+  br label %end_1465
+end_1465:
+  %t_1466 = load i1, ptr %live_528
+  br i1 %t_1466, label %then_1467, label %end_1468
+then_1467:
+  call void @hkl_drop_std.list.List__std.list.List__hklc.load.Wanted(ptr %slot_527)
+  store i1 false, ptr %live_528
+  br label %end_1468
+end_1468:
+  %t_1469 = load i1, ptr %live_525
+  br i1 %t_1469, label %then_1470, label %end_1471
+then_1470:
+  call void @hkl_drop_std.list.List__std.list.List__hklc.load.Wanted(ptr %slot_524)
+  store i1 false, ptr %live_525
+  br label %end_1471
+end_1471:
+  %t_1472 = load i1, ptr %live_522
+  br i1 %t_1472, label %then_1473, label %end_1474
+then_1473:
+  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_521)
+  store i1 false, ptr %live_522
+  br label %end_1474
+end_1474:
+  %t_1475 = load i1, ptr %live_519
+  br i1 %t_1475, label %then_1476, label %end_1477
+then_1476:
+  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_518)
+  store i1 false, ptr %live_519
+  br label %end_1477
+end_1477:
+  %t_1478 = load i1, ptr %live_516
+  br i1 %t_1478, label %then_1479, label %end_1480
+then_1479:
+  call void @hkl_drop_std.list.List__hklc.link.LinkFile(ptr %slot_515)
+  store i1 false, ptr %live_516
+  br label %end_1480
+end_1480:
+  %t_1481 = load i1, ptr %live_513
+  br i1 %t_1481, label %then_1482, label %end_1483
+then_1482:
+  call void @hkl_drop_std.list.List__hklc.link.LinkFile(ptr %slot_512)
+  store i1 false, ptr %live_513
+  br label %end_1483
+end_1483:
+  %t_1484 = load i1, ptr %live_510
+  br i1 %t_1484, label %then_1485, label %end_1486
+then_1485:
+  call void @hkl_drop_std.map.Map__std.string.String__int64(ptr %slot_509)
+  store i1 false, ptr %live_510
+  br label %end_1486
+end_1486:
+  %t_1487 = load i1, ptr %live_507
+  br i1 %t_1487, label %then_1488, label %end_1489
+then_1488:
+  call void @hkl_drop_std.map.Map__std.string.String__int64(ptr %slot_506)
+  store i1 false, ptr %live_507
+  br label %end_1489
+end_1489:
+  %t_1490 = load i1, ptr %live_488
+  br i1 %t_1490, label %then_1491, label %end_1492
+then_1491:
+  call void @hkl_drop_std.list.List__hklc.load.Package(ptr %slot_487)
+  store i1 false, ptr %live_488
+  br label %end_1492
+end_1492:
+  %t_1493 = load i1, ptr %live_485
+  br i1 %t_1493, label %then_1494, label %end_1495
+then_1494:
+  call void @hkl_drop_std.list.List__hklc.load.Package(ptr %slot_484)
+  store i1 false, ptr %live_485
+  br label %end_1495
+end_1495:
+  %t_1496 = load i1, ptr %live_482
+  br i1 %t_1496, label %then_1497, label %end_1498
+then_1497:
+  call void @hkl_drop_std.list.List__hklc.ast.Diag(ptr %slot_481)
+  store i1 false, ptr %live_482
+  br label %end_1498
+end_1498:
+  %t_1499 = load i1, ptr %live_479
+  br i1 %t_1499, label %then_1500, label %end_1501
+then_1500:
+  call void @hkl_drop_std.list.List__hklc.ast.Diag(ptr %slot_478)
+  store i1 false, ptr %live_479
+  br label %end_1501
+end_1501:
+  %t_1502 = load i1, ptr %live_476
+  br i1 %t_1502, label %then_1503, label %end_1504
+then_1503:
+  call void @hkl_drop_std.list.List__hklc.load.SourceFile(ptr %slot_475)
+  store i1 false, ptr %live_476
+  br label %end_1504
+end_1504:
+  %t_1505 = load i1, ptr %live_473
+  br i1 %t_1505, label %then_1506, label %end_1507
+then_1506:
+  call void @hkl_drop_std.list.List__hklc.load.SourceFile(ptr %slot_472)
+  store i1 false, ptr %live_473
+  br label %end_1507
+end_1507:
+  %t_1508 = load i1, ptr %live_280
+  br i1 %t_1508, label %then_1509, label %end_1510
+then_1509:
+  call void @hkl_drop_hklc.packages.PackageGraph(ptr %slot_279)
+  store i1 false, ptr %live_280
+  br label %end_1510
+end_1510:
+  %t_1511 = load i1, ptr %live_277
+  br i1 %t_1511, label %then_1512, label %end_1513
+then_1512:
+  call void @hkl_drop_hklc.packages.PackageGraph(ptr %slot_276)
+  store i1 false, ptr %live_277
+  br label %end_1513
+end_1513:
+  %t_1514 = load i1, ptr %live_274
+  br i1 %t_1514, label %then_1515, label %end_1516
+then_1515:
+  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_273)
+  store i1 false, ptr %live_274
+  br label %end_1516
+end_1516:
+  %t_1517 = load i1, ptr %live_245
+  br i1 %t_1517, label %then_1518, label %end_1519
+then_1518:
+  call void @hkl_drop_std.string.String(ptr %slot_244)
+  store i1 false, ptr %live_245
+  br label %end_1519
+end_1519:
+  %t_1520 = load i1, ptr %live_242
+  br i1 %t_1520, label %then_1521, label %end_1522
+then_1521:
+  call void @hkl_drop_std.string.String(ptr %slot_241)
+  store i1 false, ptr %live_242
+  br label %end_1522
+end_1522:
+  %t_1523 = load i1, ptr %live_232
+  br i1 %t_1523, label %then_1524, label %end_1525
+then_1524:
   call void @hkl_drop_std.string.String(ptr %slot_231)
   store i1 false, ptr %live_232
-  br label %end_1433
-end_1433:
-  %t_1434 = load i1, ptr %live_229
-  br i1 %t_1434, label %then_1435, label %end_1436
-then_1435:
+  br label %end_1525
+end_1525:
+  %t_1526 = load i1, ptr %live_229
+  br i1 %t_1526, label %then_1527, label %end_1528
+then_1527:
   call void @hkl_drop_std.string.String(ptr %slot_228)
   store i1 false, ptr %live_229
-  br label %end_1436
-end_1436:
-  %t_1437 = load i1, ptr %live_188
-  br i1 %t_1437, label %then_1438, label %end_1439
-then_1438:
-  call void @hkl_drop_std.string.String(ptr %slot_187)
-  store i1 false, ptr %live_188
-  br label %end_1439
-end_1439:
-  %t_1440 = load i1, ptr %live_185
-  br i1 %t_1440, label %then_1441, label %end_1442
-then_1441:
-  call void @hkl_drop_std.string.String(ptr %slot_184)
-  store i1 false, ptr %live_185
-  br label %end_1442
-end_1442:
-  %t_1443 = load i1, ptr %live_11
-  br i1 %t_1443, label %then_1444, label %end_1445
-then_1444:
-  call void @hkl_drop_std.string.String(ptr %slot_10)
-  store i1 false, ptr %live_11
-  br label %end_1445
-end_1445:
-  %t_1446 = load i1, ptr %live_8
-  br i1 %t_1446, label %then_1447, label %end_1448
-then_1447:
-  call void @hkl_drop_std.string.String(ptr %slot_7)
-  store i1 false, ptr %live_8
-  br label %end_1448
-end_1448:
-  ret %hkl_hklc.load.Loaded %t_1325
-dead_1450:
-  %t_1449 = load i1, ptr %live_1315
-  br i1 %t_1449, label %then_1451, label %end_1452
-then_1451:
-  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_1314)
-  store i1 false, ptr %live_1315
-  br label %end_1452
-end_1452:
-  %t_1453 = load i1, ptr %live_1311
-  br i1 %t_1453, label %then_1454, label %end_1455
-then_1454:
-  call void @hkl_drop_std.string.String(ptr %slot_1310)
-  store i1 false, ptr %live_1311
-  br label %end_1455
-end_1455:
-  %t_1456 = load i1, ptr %live_1306
-  br i1 %t_1456, label %then_1457, label %end_1458
-then_1457:
-  call void @hkl_drop_std.string.String(ptr %slot_1305)
-  store i1 false, ptr %live_1306
-  br label %end_1458
-end_1458:
-  %t_1459 = load i1, ptr %live_1301
-  br i1 %t_1459, label %then_1460, label %end_1461
-then_1460:
-  call void @hkl_drop_hklc.ast.CodeUnits(ptr %slot_1300)
-  store i1 false, ptr %live_1301
-  br label %end_1461
-end_1461:
-  %t_1462 = load i1, ptr %live_1297
-  br i1 %t_1462, label %then_1463, label %end_1464
-then_1463:
-  call void @hkl_drop_std.string.String(ptr %slot_1296)
-  store i1 false, ptr %live_1297
-  br label %end_1464
-end_1464:
-  %t_1465 = load i1, ptr %live_1292
-  br i1 %t_1465, label %then_1466, label %end_1467
-then_1466:
-  call void @hkl_drop_hklc.load.Link(ptr %slot_1291)
-  store i1 false, ptr %live_1292
-  br label %end_1467
-end_1467:
-  %t_1468 = load i1, ptr %live_1287
-  br i1 %t_1468, label %then_1469, label %end_1470
-then_1469:
-  call void @hkl_drop_hklc.ast.Module(ptr %slot_1286)
-  store i1 false, ptr %live_1287
-  br label %end_1470
-end_1470:
-  %t_1471 = load i1, ptr %live_1283
-  br i1 %t_1471, label %then_1472, label %end_1473
-then_1472:
-  call void @hkl_drop_std.list.List__hklc.ast.Item(ptr %slot_1282)
-  store i1 false, ptr %live_1283
-  br label %end_1473
-end_1473:
-  br label %end_1279
-end_1279:
-  %t_1474 = call %hkl_hklc.load.Link @hkl_f_hklc.load.no_link()
-  store %hkl_hklc.load.Link %t_1474, ptr %slot_1475
-  store i1 true, ptr %live_1476
-  store i1 false, ptr %live_1476
-  %t_1477 = load %hkl_hklc.load.Link, ptr %slot_1475
-  store %hkl_hklc.load.Link %t_1477, ptr %slot_1478
-  store i1 true, ptr %live_1479
-  %t_1480 = call i64 @hkl_m_std.list.List__hklc.load.Package_len(ptr %slot_445)
-  store i64 %t_1480, ptr %slot_1481
-  %t_1482 = load i64, ptr %slot_1481
-  store i64 0, ptr %slot_1483
-  br label %for_1484
-for_1484:
-  %t_1488 = load i64, ptr %slot_1483
-  %t_1489 = icmp slt i64 %t_1488, %t_1482
-  br i1 %t_1489, label %body_1485, label %end_1487
-body_1485:
-  %t_1490 = load i64, ptr %slot_1483
-  %t_1491 = call ptr @hkl_m_std.list.List__hklc.load.Package_at(ptr %slot_445, i64 %t_1490)
-  %t_1492 = getelementptr %hkl_hklc.load.Package, ptr %t_1491, i32 0, i32 3
-  store ptr %t_1492, ptr %slot_1493
-  %t_1494 = load ptr, ptr %slot_1493
-  %t_1495 = getelementptr %hkl_hklc.load.Link, ptr %t_1494, i32 0, i32 0
-  %t_1496 = call i64 @hkl_m_std.list.List__std.string.String_len(ptr %t_1495)
-  store i64 %t_1496, ptr %slot_1497
-  %t_1498 = load i64, ptr %slot_1497
-  store i64 0, ptr %slot_1499
-  br label %for_1500
-for_1500:
-  %t_1504 = load i64, ptr %slot_1499
-  %t_1505 = icmp slt i64 %t_1504, %t_1498
-  br i1 %t_1505, label %body_1501, label %end_1503
-body_1501:
-  %t_1506 = getelementptr %hkl_hklc.load.Link, ptr %slot_1478, i32 0, i32 0
-  %t_1507 = load ptr, ptr %slot_1493
-  %t_1508 = getelementptr %hkl_hklc.load.Link, ptr %t_1507, i32 0, i32 0
-  %t_1509 = load i64, ptr %slot_1499
-  %t_1510 = call ptr @hkl_m_std.list.List__std.string.String_at(ptr %t_1508, i64 %t_1509)
-  %t_1511 = call i1 @hkl_m_std.list.List__std.string.String_contains(ptr %t_1506, ptr %t_1510)
-  store i1 %t_1511, ptr %slot_1512
-  %t_1513 = load i1, ptr %slot_1512
-  %t_1514 = xor i1 %t_1513, true
-  br i1 %t_1514, label %then_1515, label %end_1517
-then_1515:
-  %t_1518 = getelementptr %hkl_hklc.load.Link, ptr %slot_1478, i32 0, i32 0
-  %t_1519 = load ptr, ptr %slot_1493
-  %t_1520 = getelementptr %hkl_hklc.load.Link, ptr %t_1519, i32 0, i32 0
-  %t_1521 = load i64, ptr %slot_1499
-  %t_1522 = call ptr @hkl_m_std.list.List__std.string.String_at(ptr %t_1520, i64 %t_1521)
-  %t_1523 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_1522)
-  store { ptr, i64 } %t_1523, ptr %slot_1524
-  %t_1525 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_1524)
-  store %hkl_std.string.String %t_1525, ptr %slot_1526
-  store i1 true, ptr %live_1527
-  %t_1528 = load %hkl_std.string.String, ptr %slot_1526
-  store i1 false, ptr %live_1527
-  call void @hkl_m_std.list.List__std.string.String_push(ptr %t_1518, %hkl_std.string.String %t_1528)
-  %t_1529 = load i1, ptr %live_1527
+  br label %end_1528
+end_1528:
+  %t_1529 = load i1, ptr %live_188
   br i1 %t_1529, label %then_1530, label %end_1531
 then_1530:
-  call void @hkl_drop_std.string.String(ptr %slot_1526)
-  store i1 false, ptr %live_1527
+  call void @hkl_drop_std.string.String(ptr %slot_187)
+  store i1 false, ptr %live_188
   br label %end_1531
 end_1531:
-  br label %end_1517
-end_1517:
-  br label %step_1502
-step_1502:
-  %t_1532 = load i64, ptr %slot_1499
-  %t_1533 = add i64 %t_1532, 1
-  store i64 %t_1533, ptr %slot_1499
-  br label %for_1500
-end_1503:
-  %t_1534 = load ptr, ptr %slot_1493
-  %t_1535 = getelementptr %hkl_hklc.load.Link, ptr %t_1534, i32 0, i32 1
-  %t_1536 = call i64 @hkl_m_std.list.List__std.string.String_len(ptr %t_1535)
-  store i64 %t_1536, ptr %slot_1537
-  %t_1538 = load i64, ptr %slot_1537
-  store i64 0, ptr %slot_1539
-  br label %for_1540
-for_1540:
-  %t_1544 = load i64, ptr %slot_1539
-  %t_1545 = icmp slt i64 %t_1544, %t_1538
-  br i1 %t_1545, label %body_1541, label %end_1543
-body_1541:
-  %t_1546 = getelementptr %hkl_hklc.load.Link, ptr %slot_1478, i32 0, i32 1
-  %t_1547 = load ptr, ptr %slot_1493
-  %t_1548 = getelementptr %hkl_hklc.load.Link, ptr %t_1547, i32 0, i32 1
-  %t_1549 = load i64, ptr %slot_1539
-  %t_1550 = call ptr @hkl_m_std.list.List__std.string.String_at(ptr %t_1548, i64 %t_1549)
-  %t_1551 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_1550)
-  store { ptr, i64 } %t_1551, ptr %slot_1552
-  %t_1553 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_1552)
-  store %hkl_std.string.String %t_1553, ptr %slot_1554
-  store i1 true, ptr %live_1555
-  %t_1556 = load %hkl_std.string.String, ptr %slot_1554
-  store i1 false, ptr %live_1555
-  call void @hkl_m_std.list.List__std.string.String_push(ptr %t_1546, %hkl_std.string.String %t_1556)
-  %t_1557 = load i1, ptr %live_1555
+  %t_1532 = load i1, ptr %live_185
+  br i1 %t_1532, label %then_1533, label %end_1534
+then_1533:
+  call void @hkl_drop_std.string.String(ptr %slot_184)
+  store i1 false, ptr %live_185
+  br label %end_1534
+end_1534:
+  %t_1535 = load i1, ptr %live_11
+  br i1 %t_1535, label %then_1536, label %end_1537
+then_1536:
+  call void @hkl_drop_std.string.String(ptr %slot_10)
+  store i1 false, ptr %live_11
+  br label %end_1537
+end_1537:
+  %t_1538 = load i1, ptr %live_8
+  br i1 %t_1538, label %then_1539, label %end_1540
+then_1539:
+  call void @hkl_drop_std.string.String(ptr %slot_7)
+  store i1 false, ptr %live_8
+  br label %end_1540
+end_1540:
+  ret %hkl_hklc.load.Loaded %t_1405
+dead_1542:
+  %t_1541 = load i1, ptr %live_1395
+  br i1 %t_1541, label %then_1543, label %end_1544
+then_1543:
+  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_1394)
+  store i1 false, ptr %live_1395
+  br label %end_1544
+end_1544:
+  %t_1545 = load i1, ptr %live_1391
+  br i1 %t_1545, label %then_1546, label %end_1547
+then_1546:
+  call void @hkl_drop_std.string.String(ptr %slot_1390)
+  store i1 false, ptr %live_1391
+  br label %end_1547
+end_1547:
+  %t_1548 = load i1, ptr %live_1386
+  br i1 %t_1548, label %then_1549, label %end_1550
+then_1549:
+  call void @hkl_drop_std.string.String(ptr %slot_1385)
+  store i1 false, ptr %live_1386
+  br label %end_1550
+end_1550:
+  %t_1551 = load i1, ptr %live_1381
+  br i1 %t_1551, label %then_1552, label %end_1553
+then_1552:
+  call void @hkl_drop_hklc.ast.CodeUnits(ptr %slot_1380)
+  store i1 false, ptr %live_1381
+  br label %end_1553
+end_1553:
+  %t_1554 = load i1, ptr %live_1377
+  br i1 %t_1554, label %then_1555, label %end_1556
+then_1555:
+  call void @hkl_drop_std.string.String(ptr %slot_1376)
+  store i1 false, ptr %live_1377
+  br label %end_1556
+end_1556:
+  %t_1557 = load i1, ptr %live_1372
   br i1 %t_1557, label %then_1558, label %end_1559
 then_1558:
-  call void @hkl_drop_std.string.String(ptr %slot_1554)
-  store i1 false, ptr %live_1555
+  call void @hkl_drop_hklc.load.Link(ptr %slot_1371)
+  store i1 false, ptr %live_1372
   br label %end_1559
 end_1559:
-  br label %step_1542
-step_1542:
-  %t_1560 = load i64, ptr %slot_1539
-  %t_1561 = add i64 %t_1560, 1
-  store i64 %t_1561, ptr %slot_1539
-  br label %for_1540
-end_1543:
-  %t_1562 = load ptr, ptr %slot_1493
-  %t_1563 = getelementptr %hkl_hklc.load.Link, ptr %t_1562, i32 0, i32 2
-  %t_1564 = call i64 @hkl_m_std.list.List__std.string.String_len(ptr %t_1563)
-  store i64 %t_1564, ptr %slot_1565
-  %t_1566 = load i64, ptr %slot_1565
-  store i64 0, ptr %slot_1567
-  br label %for_1568
-for_1568:
-  %t_1572 = load i64, ptr %slot_1567
-  %t_1573 = icmp slt i64 %t_1572, %t_1566
-  br i1 %t_1573, label %body_1569, label %end_1571
-body_1569:
-  %t_1574 = getelementptr %hkl_hklc.load.Link, ptr %slot_1478, i32 0, i32 2
-  %t_1575 = load ptr, ptr %slot_1493
-  %t_1576 = getelementptr %hkl_hklc.load.Link, ptr %t_1575, i32 0, i32 2
-  %t_1577 = load i64, ptr %slot_1567
-  %t_1578 = call ptr @hkl_m_std.list.List__std.string.String_at(ptr %t_1576, i64 %t_1577)
-  %t_1579 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_1578)
-  store { ptr, i64 } %t_1579, ptr %slot_1580
-  %t_1581 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_1580)
-  store %hkl_std.string.String %t_1581, ptr %slot_1582
-  store i1 true, ptr %live_1583
-  %t_1584 = load %hkl_std.string.String, ptr %slot_1582
-  store i1 false, ptr %live_1583
-  call void @hkl_m_std.list.List__std.string.String_push(ptr %t_1574, %hkl_std.string.String %t_1584)
-  %t_1585 = load i1, ptr %live_1583
-  br i1 %t_1585, label %then_1586, label %end_1587
-then_1586:
-  call void @hkl_drop_std.string.String(ptr %slot_1582)
-  store i1 false, ptr %live_1583
-  br label %end_1587
-end_1587:
-  br label %step_1570
-step_1570:
-  %t_1588 = load i64, ptr %slot_1567
-  %t_1589 = add i64 %t_1588, 1
-  store i64 %t_1589, ptr %slot_1567
-  br label %for_1568
-end_1571:
-  %t_1590 = load ptr, ptr %slot_1493
-  %t_1591 = getelementptr %hkl_hklc.load.Link, ptr %t_1590, i32 0, i32 3
-  %t_1592 = call i64 @hkl_m_std.list.List__std.string.String_len(ptr %t_1591)
-  store i64 %t_1592, ptr %slot_1593
-  %t_1594 = load i64, ptr %slot_1593
-  store i64 0, ptr %slot_1595
-  br label %for_1596
-for_1596:
-  %t_1600 = load i64, ptr %slot_1595
-  %t_1601 = icmp slt i64 %t_1600, %t_1594
-  br i1 %t_1601, label %body_1597, label %end_1599
-body_1597:
-  %t_1602 = getelementptr %hkl_hklc.load.Link, ptr %slot_1478, i32 0, i32 3
-  %t_1603 = load ptr, ptr %slot_1493
-  %t_1604 = getelementptr %hkl_hklc.load.Link, ptr %t_1603, i32 0, i32 3
-  %t_1605 = load i64, ptr %slot_1595
-  %t_1606 = call ptr @hkl_m_std.list.List__std.string.String_at(ptr %t_1604, i64 %t_1605)
-  %t_1607 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_1606)
-  store { ptr, i64 } %t_1607, ptr %slot_1608
-  %t_1609 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_1608)
-  store %hkl_std.string.String %t_1609, ptr %slot_1610
-  store i1 true, ptr %live_1611
-  %t_1612 = load %hkl_std.string.String, ptr %slot_1610
-  store i1 false, ptr %live_1611
-  call void @hkl_m_std.list.List__std.string.String_push(ptr %t_1602, %hkl_std.string.String %t_1612)
-  %t_1613 = load i1, ptr %live_1611
-  br i1 %t_1613, label %then_1614, label %end_1615
-then_1614:
-  call void @hkl_drop_std.string.String(ptr %slot_1610)
-  store i1 false, ptr %live_1611
-  br label %end_1615
-end_1615:
-  br label %step_1598
-step_1598:
-  %t_1616 = load i64, ptr %slot_1595
-  %t_1617 = add i64 %t_1616, 1
-  store i64 %t_1617, ptr %slot_1595
-  br label %for_1596
-end_1599:
-  br label %step_1486
-step_1486:
-  %t_1618 = load i64, ptr %slot_1483
-  %t_1619 = add i64 %t_1618, 1
-  store i64 %t_1619, ptr %slot_1483
-  br label %for_1484
-end_1487:
-  %t_1620 = sub i64 0, 1
-  store i64 %t_1620, ptr %slot_1621
-  store { ptr, i64 } { ptr @.str.9b7a09e55861c007, i64 7 }, ptr %slot_1622
-  %t_1623 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_1622)
-  store %hkl_std.string.String %t_1623, ptr %slot_1624
-  store i1 true, ptr %live_1625
-  store i1 false, ptr %live_1625
-  %t_1626 = load %hkl_std.string.String, ptr %slot_1624
-  store %hkl_std.string.String %t_1626, ptr %slot_1627
-  store i1 true, ptr %live_1628
-  %t_1629 = call i1 @hkl_m_std.map.Map__std.string.String__int64_contains(ptr %slot_467, ptr %slot_1627)
-  store i1 %t_1629, ptr %slot_1630
-  %t_1631 = load i1, ptr %slot_1630
-  br i1 %t_1631, label %then_1632, label %end_1634
-then_1632:
-  %t_1635 = call ptr @hkl_m_std.map.Map__std.string.String__int64_at(ptr %slot_467, ptr %slot_1627)
-  store ptr %t_1635, ptr %slot_1636
-  %t_1637 = load ptr, ptr %slot_1636
-  %t_1638 = load i64, ptr %t_1637
-  store i64 %t_1638, ptr %slot_1621
-  br label %end_1634
-end_1634:
-  %t_1639 = call %hkl_std.list.List__std.string.String @hkl_f_hklc.load.package_names(ptr %slot_445)
-  store %hkl_std.list.List__std.string.String %t_1639, ptr %slot_1640
-  store i1 true, ptr %live_1641
-  store i1 false, ptr %live_1641
-  %t_1642 = load %hkl_std.list.List__std.string.String, ptr %slot_1640
-  store %hkl_std.list.List__std.string.String %t_1642, ptr %slot_1643
-  store i1 true, ptr %live_1644
-  %t_1645 = call %hkl_std.list.List__std.string.String @hkl_m_std.list.List__std.string.String_new()
-  store %hkl_std.list.List__std.string.String %t_1645, ptr %slot_1646
+  %t_1560 = load i1, ptr %live_1367
+  br i1 %t_1560, label %then_1561, label %end_1562
+then_1561:
+  call void @hkl_drop_hklc.ast.Module(ptr %slot_1366)
+  store i1 false, ptr %live_1367
+  br label %end_1562
+end_1562:
+  %t_1563 = load i1, ptr %live_1363
+  br i1 %t_1563, label %then_1564, label %end_1565
+then_1564:
+  call void @hkl_drop_std.list.List__hklc.ast.Item(ptr %slot_1362)
+  store i1 false, ptr %live_1363
+  br label %end_1565
+end_1565:
+  br label %end_1359
+end_1359:
+  %t_1566 = call %hkl_hklc.load.Link @hkl_f_hklc.load.no_link()
+  store %hkl_hklc.load.Link %t_1566, ptr %slot_1567
+  store i1 true, ptr %live_1568
+  store i1 false, ptr %live_1568
+  %t_1569 = load %hkl_hklc.load.Link, ptr %slot_1567
+  store %hkl_hklc.load.Link %t_1569, ptr %slot_1570
+  store i1 true, ptr %live_1571
+  %t_1572 = call i64 @hkl_m_std.list.List__hklc.load.Package_len(ptr %slot_487)
+  store i64 %t_1572, ptr %slot_1573
+  %t_1574 = load i64, ptr %slot_1573
+  store i64 0, ptr %slot_1575
+  br label %for_1576
+for_1576:
+  %t_1580 = load i64, ptr %slot_1575
+  %t_1581 = icmp slt i64 %t_1580, %t_1574
+  br i1 %t_1581, label %body_1577, label %end_1579
+body_1577:
+  %t_1582 = load i64, ptr %slot_1575
+  %t_1583 = call ptr @hkl_m_std.list.List__hklc.load.Package_at(ptr %slot_487, i64 %t_1582)
+  %t_1584 = getelementptr %hkl_hklc.load.Package, ptr %t_1583, i32 0, i32 3
+  store ptr %t_1584, ptr %slot_1585
+  %t_1586 = load ptr, ptr %slot_1585
+  %t_1587 = getelementptr %hkl_hklc.load.Link, ptr %t_1586, i32 0, i32 0
+  %t_1588 = call i64 @hkl_m_std.list.List__std.string.String_len(ptr %t_1587)
+  store i64 %t_1588, ptr %slot_1589
+  %t_1590 = load i64, ptr %slot_1589
+  store i64 0, ptr %slot_1591
+  br label %for_1592
+for_1592:
+  %t_1596 = load i64, ptr %slot_1591
+  %t_1597 = icmp slt i64 %t_1596, %t_1590
+  br i1 %t_1597, label %body_1593, label %end_1595
+body_1593:
+  %t_1598 = getelementptr %hkl_hklc.load.Link, ptr %slot_1570, i32 0, i32 0
+  %t_1599 = load ptr, ptr %slot_1585
+  %t_1600 = getelementptr %hkl_hklc.load.Link, ptr %t_1599, i32 0, i32 0
+  %t_1601 = load i64, ptr %slot_1591
+  %t_1602 = call ptr @hkl_m_std.list.List__std.string.String_at(ptr %t_1600, i64 %t_1601)
+  %t_1603 = call i1 @hkl_m_std.list.List__std.string.String_contains(ptr %t_1598, ptr %t_1602)
+  store i1 %t_1603, ptr %slot_1604
+  %t_1605 = load i1, ptr %slot_1604
+  %t_1606 = xor i1 %t_1605, true
+  br i1 %t_1606, label %then_1607, label %end_1609
+then_1607:
+  %t_1610 = getelementptr %hkl_hklc.load.Link, ptr %slot_1570, i32 0, i32 0
+  %t_1611 = load ptr, ptr %slot_1585
+  %t_1612 = getelementptr %hkl_hklc.load.Link, ptr %t_1611, i32 0, i32 0
+  %t_1613 = load i64, ptr %slot_1591
+  %t_1614 = call ptr @hkl_m_std.list.List__std.string.String_at(ptr %t_1612, i64 %t_1613)
+  %t_1615 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_1614)
+  store { ptr, i64 } %t_1615, ptr %slot_1616
+  %t_1617 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_1616)
+  store %hkl_std.string.String %t_1617, ptr %slot_1618
+  store i1 true, ptr %live_1619
+  %t_1620 = load %hkl_std.string.String, ptr %slot_1618
+  store i1 false, ptr %live_1619
+  call void @hkl_m_std.list.List__std.string.String_push(ptr %t_1610, %hkl_std.string.String %t_1620)
+  %t_1621 = load i1, ptr %live_1619
+  br i1 %t_1621, label %then_1622, label %end_1623
+then_1622:
+  call void @hkl_drop_std.string.String(ptr %slot_1618)
+  store i1 false, ptr %live_1619
+  br label %end_1623
+end_1623:
+  br label %end_1609
+end_1609:
+  br label %step_1594
+step_1594:
+  %t_1624 = load i64, ptr %slot_1591
+  %t_1625 = add i64 %t_1624, 1
+  store i64 %t_1625, ptr %slot_1591
+  br label %for_1592
+end_1595:
+  %t_1626 = load ptr, ptr %slot_1585
+  %t_1627 = getelementptr %hkl_hklc.load.Link, ptr %t_1626, i32 0, i32 1
+  %t_1628 = call i64 @hkl_m_std.list.List__std.string.String_len(ptr %t_1627)
+  store i64 %t_1628, ptr %slot_1629
+  %t_1630 = load i64, ptr %slot_1629
+  store i64 0, ptr %slot_1631
+  br label %for_1632
+for_1632:
+  %t_1636 = load i64, ptr %slot_1631
+  %t_1637 = icmp slt i64 %t_1636, %t_1630
+  br i1 %t_1637, label %body_1633, label %end_1635
+body_1633:
+  %t_1638 = getelementptr %hkl_hklc.load.Link, ptr %slot_1570, i32 0, i32 1
+  %t_1639 = load ptr, ptr %slot_1585
+  %t_1640 = getelementptr %hkl_hklc.load.Link, ptr %t_1639, i32 0, i32 1
+  %t_1641 = load i64, ptr %slot_1631
+  %t_1642 = call ptr @hkl_m_std.list.List__std.string.String_at(ptr %t_1640, i64 %t_1641)
+  %t_1643 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_1642)
+  store { ptr, i64 } %t_1643, ptr %slot_1644
+  %t_1645 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_1644)
+  store %hkl_std.string.String %t_1645, ptr %slot_1646
   store i1 true, ptr %live_1647
+  %t_1648 = load %hkl_std.string.String, ptr %slot_1646
   store i1 false, ptr %live_1647
-  %t_1648 = load %hkl_std.list.List__std.string.String, ptr %slot_1646
-  store %hkl_std.list.List__std.string.String %t_1648, ptr %slot_1649
-  store i1 true, ptr %live_1650
-  %t_1651 = call %hkl_std.list.List__hklc.token.Span @hkl_m_std.list.List__hklc.token.Span_new()
-  store %hkl_std.list.List__hklc.token.Span %t_1651, ptr %slot_1652
-  store i1 true, ptr %live_1653
-  store i1 false, ptr %live_1653
-  %t_1654 = load %hkl_std.list.List__hklc.token.Span, ptr %slot_1652
-  store %hkl_std.list.List__hklc.token.Span %t_1654, ptr %slot_1655
-  store i1 true, ptr %live_1656
-  %t_1657 = call i64 @hkl_m_std.list.List__hklc.load.Pending_len(ptr %slot_537)
-  store i64 %t_1657, ptr %slot_1658
-  %t_1659 = load i64, ptr %slot_1658
-  store i64 0, ptr %slot_1660
-  br label %for_1661
-for_1661:
-  %t_1665 = load i64, ptr %slot_1660
-  %t_1666 = icmp slt i64 %t_1665, %t_1659
-  br i1 %t_1666, label %body_1662, label %end_1664
-body_1662:
-  %t_1667 = load i64, ptr %slot_1660
-  %t_1668 = call ptr @hkl_m_std.list.List__hklc.load.Pending_at(ptr %slot_537, i64 %t_1667)
-  store ptr %t_1668, ptr %slot_1669
-  %t_1670 = load ptr, ptr %slot_1669
-  %t_1671 = getelementptr %hkl_hklc.load.Pending, ptr %t_1670, i32 0, i32 0
-  %t_1672 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_1671)
-  store { ptr, i64 } %t_1672, ptr %slot_1673
-  %t_1674 = load ptr, ptr %slot_1669
-  %t_1675 = getelementptr %hkl_hklc.load.Pending, ptr %t_1674, i32 0, i32 2
-  %t_1676 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_1675)
-  store { ptr, i64 } %t_1676, ptr %slot_1677
-  %t_1678 = load ptr, ptr %slot_1669
-  %t_1679 = getelementptr %hkl_hklc.load.Pending, ptr %t_1678, i32 0, i32 4
-  %t_1680 = load i64, ptr %t_1679
-  %t_1681 = call %hkl_std.string.String @hkl_f_hklc.load.file_unit(ptr %slot_1673, ptr %slot_1677, i64 %t_1680, ptr %slot_445, ptr %slot_1643)
-  store %hkl_std.string.String %t_1681, ptr %slot_1682
-  store i1 true, ptr %live_1683
-  %t_1684 = load %hkl_std.string.String, ptr %slot_1682
-  store i1 false, ptr %live_1683
-  call void @hkl_m_std.list.List__std.string.String_push(ptr %slot_1649, %hkl_std.string.String %t_1684)
-  %t_1685 = load i1, ptr %live_1683
-  br i1 %t_1685, label %then_1686, label %end_1687
-then_1686:
-  call void @hkl_drop_std.string.String(ptr %slot_1682)
-  store i1 false, ptr %live_1683
-  br label %end_1687
-end_1687:
-  %t_1688 = load i64, ptr %slot_1660
-  %t_1689 = call ptr @hkl_m_std.list.List__hklc.load.SourceFile_at(ptr %slot_433, i64 %t_1688)
-  %t_1690 = getelementptr %hkl_hklc.load.SourceFile, ptr %t_1689, i32 0, i32 1
-  %t_1691 = load i64, ptr %t_1690
-  store i64 %t_1691, ptr %slot_1692
-  %t_1693 = load i64, ptr %slot_1692
-  %t_1694 = load i64, ptr %slot_1692
-  %t_1695 = load i64, ptr %slot_1660
-  %t_1696 = call ptr @hkl_m_std.list.List__hklc.load.SourceFile_at(ptr %slot_433, i64 %t_1695)
-  %t_1697 = getelementptr %hkl_hklc.load.SourceFile, ptr %t_1696, i32 0, i32 2
-  %t_1698 = call i64 @hkl_m_std.string.String_len(ptr %t_1697)
-  store i64 %t_1698, ptr %slot_1699
-  %t_1700 = load i64, ptr %slot_1699
-  %t_1701 = call i64 @hkl_add_int64(i64 %t_1694, i64 %t_1700)
-  %t_1702 = call i64 @hkl_add_int64(i64 %t_1701, i64 1)
-  %t_1703 = insertvalue %hkl_hklc.token.Span zeroinitializer, i64 %t_1693, 0
-  %t_1704 = insertvalue %hkl_hklc.token.Span %t_1703, i64 %t_1702, 1
-  call void @hkl_m_std.list.List__hklc.token.Span_push(ptr %slot_1655, %hkl_hklc.token.Span %t_1704)
-  br label %step_1663
-step_1663:
-  %t_1705 = load i64, ptr %slot_1660
-  %t_1706 = add i64 %t_1705, 1
-  store i64 %t_1706, ptr %slot_1660
-  br label %for_1661
-end_1664:
-  %t_1707 = load i64, ptr %slot_1621
-  %t_1708 = call %hkl_hklc.ast.CodeUnits @hkl_f_hklc.link.link_units(ptr %slot_473, i64 %t_1707, ptr %slot_479, ptr %slot_1649, ptr %slot_1655, ptr %slot_439)
-  store %hkl_hklc.ast.CodeUnits %t_1708, ptr %slot_1709
-  store i1 true, ptr %live_1710
-  store i1 false, ptr %live_1710
-  %t_1711 = load %hkl_hklc.ast.CodeUnits, ptr %slot_1709
-  store %hkl_hklc.ast.CodeUnits %t_1711, ptr %slot_1712
-  store i1 true, ptr %live_1713
-  %t_1714 = call i64 @hkl_m_std.list.List__hklc.ast.Diag_len(ptr %slot_439)
-  store i64 %t_1714, ptr %slot_1715
-  %t_1716 = load i64, ptr %slot_1715
-  %t_1717 = icmp sgt i64 %t_1716, 0
-  br i1 %t_1717, label %then_1718, label %end_1720
-then_1718:
-  store i1 false, ptr %live_434
-  %t_1721 = load %hkl_std.list.List__hklc.load.SourceFile, ptr %slot_433
-  %t_1722 = call %hkl_std.list.List__hklc.ast.Item @hkl_m_std.list.List__hklc.ast.Item_new()
-  store %hkl_std.list.List__hklc.ast.Item %t_1722, ptr %slot_1723
-  store i1 true, ptr %live_1724
-  %t_1725 = load %hkl_std.list.List__hklc.ast.Item, ptr %slot_1723
-  store i1 false, ptr %live_1724
-  %t_1726 = call %hkl_hklc.ast.Module @hkl_f_hklc.ast.module_of(%hkl_std.list.List__hklc.ast.Item %t_1725)
-  store %hkl_hklc.ast.Module %t_1726, ptr %slot_1727
-  store i1 true, ptr %live_1728
-  %t_1729 = load %hkl_hklc.ast.Module, ptr %slot_1727
-  store i1 false, ptr %live_440
-  %t_1730 = load %hkl_std.list.List__hklc.ast.Diag, ptr %slot_439
-  store i1 false, ptr %live_1479
-  %t_1731 = load %hkl_hklc.load.Link, ptr %slot_1478
-  store i1 false, ptr %live_1158
-  %t_1732 = load %hkl_std.string.String, ptr %slot_1157
-  %t_1733 = call %hkl_hklc.ast.CodeUnits @hkl_f_hklc.ast.no_units()
-  store %hkl_hklc.ast.CodeUnits %t_1733, ptr %slot_1734
-  store i1 true, ptr %live_1735
-  %t_1736 = load %hkl_hklc.ast.CodeUnits, ptr %slot_1734
-  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_1737
-  %t_1738 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_1737)
-  store %hkl_std.string.String %t_1738, ptr %slot_1739
-  store i1 true, ptr %live_1740
-  %t_1741 = load %hkl_std.string.String, ptr %slot_1739
-  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_1742
-  %t_1743 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_1742)
-  store %hkl_std.string.String %t_1743, ptr %slot_1744
+  call void @hkl_m_std.list.List__std.string.String_push(ptr %t_1638, %hkl_std.string.String %t_1648)
+  %t_1649 = load i1, ptr %live_1647
+  br i1 %t_1649, label %then_1650, label %end_1651
+then_1650:
+  call void @hkl_drop_std.string.String(ptr %slot_1646)
+  store i1 false, ptr %live_1647
+  br label %end_1651
+end_1651:
+  br label %step_1634
+step_1634:
+  %t_1652 = load i64, ptr %slot_1631
+  %t_1653 = add i64 %t_1652, 1
+  store i64 %t_1653, ptr %slot_1631
+  br label %for_1632
+end_1635:
+  %t_1654 = load ptr, ptr %slot_1585
+  %t_1655 = getelementptr %hkl_hklc.load.Link, ptr %t_1654, i32 0, i32 2
+  %t_1656 = call i64 @hkl_m_std.list.List__std.string.String_len(ptr %t_1655)
+  store i64 %t_1656, ptr %slot_1657
+  %t_1658 = load i64, ptr %slot_1657
+  store i64 0, ptr %slot_1659
+  br label %for_1660
+for_1660:
+  %t_1664 = load i64, ptr %slot_1659
+  %t_1665 = icmp slt i64 %t_1664, %t_1658
+  br i1 %t_1665, label %body_1661, label %end_1663
+body_1661:
+  %t_1666 = getelementptr %hkl_hklc.load.Link, ptr %slot_1570, i32 0, i32 2
+  %t_1667 = load ptr, ptr %slot_1585
+  %t_1668 = getelementptr %hkl_hklc.load.Link, ptr %t_1667, i32 0, i32 2
+  %t_1669 = load i64, ptr %slot_1659
+  %t_1670 = call ptr @hkl_m_std.list.List__std.string.String_at(ptr %t_1668, i64 %t_1669)
+  %t_1671 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_1670)
+  store { ptr, i64 } %t_1671, ptr %slot_1672
+  %t_1673 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_1672)
+  store %hkl_std.string.String %t_1673, ptr %slot_1674
+  store i1 true, ptr %live_1675
+  %t_1676 = load %hkl_std.string.String, ptr %slot_1674
+  store i1 false, ptr %live_1675
+  call void @hkl_m_std.list.List__std.string.String_push(ptr %t_1666, %hkl_std.string.String %t_1676)
+  %t_1677 = load i1, ptr %live_1675
+  br i1 %t_1677, label %then_1678, label %end_1679
+then_1678:
+  call void @hkl_drop_std.string.String(ptr %slot_1674)
+  store i1 false, ptr %live_1675
+  br label %end_1679
+end_1679:
+  br label %step_1662
+step_1662:
+  %t_1680 = load i64, ptr %slot_1659
+  %t_1681 = add i64 %t_1680, 1
+  store i64 %t_1681, ptr %slot_1659
+  br label %for_1660
+end_1663:
+  %t_1682 = load ptr, ptr %slot_1585
+  %t_1683 = getelementptr %hkl_hklc.load.Link, ptr %t_1682, i32 0, i32 3
+  %t_1684 = call i64 @hkl_m_std.list.List__std.string.String_len(ptr %t_1683)
+  store i64 %t_1684, ptr %slot_1685
+  %t_1686 = load i64, ptr %slot_1685
+  store i64 0, ptr %slot_1687
+  br label %for_1688
+for_1688:
+  %t_1692 = load i64, ptr %slot_1687
+  %t_1693 = icmp slt i64 %t_1692, %t_1686
+  br i1 %t_1693, label %body_1689, label %end_1691
+body_1689:
+  %t_1694 = getelementptr %hkl_hklc.load.Link, ptr %slot_1570, i32 0, i32 3
+  %t_1695 = load ptr, ptr %slot_1585
+  %t_1696 = getelementptr %hkl_hklc.load.Link, ptr %t_1695, i32 0, i32 3
+  %t_1697 = load i64, ptr %slot_1687
+  %t_1698 = call ptr @hkl_m_std.list.List__std.string.String_at(ptr %t_1696, i64 %t_1697)
+  %t_1699 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_1698)
+  store { ptr, i64 } %t_1699, ptr %slot_1700
+  %t_1701 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_1700)
+  store %hkl_std.string.String %t_1701, ptr %slot_1702
+  store i1 true, ptr %live_1703
+  %t_1704 = load %hkl_std.string.String, ptr %slot_1702
+  store i1 false, ptr %live_1703
+  call void @hkl_m_std.list.List__std.string.String_push(ptr %t_1694, %hkl_std.string.String %t_1704)
+  %t_1705 = load i1, ptr %live_1703
+  br i1 %t_1705, label %then_1706, label %end_1707
+then_1706:
+  call void @hkl_drop_std.string.String(ptr %slot_1702)
+  store i1 false, ptr %live_1703
+  br label %end_1707
+end_1707:
+  br label %step_1690
+step_1690:
+  %t_1708 = load i64, ptr %slot_1687
+  %t_1709 = add i64 %t_1708, 1
+  store i64 %t_1709, ptr %slot_1687
+  br label %for_1688
+end_1691:
+  br label %step_1578
+step_1578:
+  %t_1710 = load i64, ptr %slot_1575
+  %t_1711 = add i64 %t_1710, 1
+  store i64 %t_1711, ptr %slot_1575
+  br label %for_1576
+end_1579:
+  %t_1712 = sub i64 0, 1
+  store i64 %t_1712, ptr %slot_1713
+  store { ptr, i64 } { ptr @.str.9b7a09e55861c007, i64 7 }, ptr %slot_1714
+  %t_1715 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_1714)
+  store %hkl_std.string.String %t_1715, ptr %slot_1716
+  store i1 true, ptr %live_1717
+  store i1 false, ptr %live_1717
+  %t_1718 = load %hkl_std.string.String, ptr %slot_1716
+  store %hkl_std.string.String %t_1718, ptr %slot_1719
+  store i1 true, ptr %live_1720
+  %t_1721 = call i1 @hkl_m_std.map.Map__std.string.String__int64_contains(ptr %slot_509, ptr %slot_1719)
+  store i1 %t_1721, ptr %slot_1722
+  %t_1723 = load i1, ptr %slot_1722
+  br i1 %t_1723, label %then_1724, label %end_1726
+then_1724:
+  %t_1727 = call ptr @hkl_m_std.map.Map__std.string.String__int64_at(ptr %slot_509, ptr %slot_1719)
+  store ptr %t_1727, ptr %slot_1728
+  %t_1729 = load ptr, ptr %slot_1728
+  %t_1730 = load i64, ptr %t_1729
+  store i64 %t_1730, ptr %slot_1713
+  br label %end_1726
+end_1726:
+  %t_1731 = call %hkl_std.list.List__std.string.String @hkl_f_hklc.load.package_names(ptr %slot_487)
+  store %hkl_std.list.List__std.string.String %t_1731, ptr %slot_1732
+  store i1 true, ptr %live_1733
+  store i1 false, ptr %live_1733
+  %t_1734 = load %hkl_std.list.List__std.string.String, ptr %slot_1732
+  store %hkl_std.list.List__std.string.String %t_1734, ptr %slot_1735
+  store i1 true, ptr %live_1736
+  %t_1737 = call %hkl_std.list.List__std.string.String @hkl_m_std.list.List__std.string.String_new()
+  store %hkl_std.list.List__std.string.String %t_1737, ptr %slot_1738
+  store i1 true, ptr %live_1739
+  store i1 false, ptr %live_1739
+  %t_1740 = load %hkl_std.list.List__std.string.String, ptr %slot_1738
+  store %hkl_std.list.List__std.string.String %t_1740, ptr %slot_1741
+  store i1 true, ptr %live_1742
+  %t_1743 = call %hkl_std.list.List__hklc.token.Span @hkl_m_std.list.List__hklc.token.Span_new()
+  store %hkl_std.list.List__hklc.token.Span %t_1743, ptr %slot_1744
   store i1 true, ptr %live_1745
-  %t_1746 = load %hkl_std.string.String, ptr %slot_1744
-  %t_1747 = call %hkl_std.list.List__std.string.String @hkl_m_std.list.List__std.string.String_new()
-  store %hkl_std.list.List__std.string.String %t_1747, ptr %slot_1748
-  store i1 true, ptr %live_1749
-  %t_1750 = load %hkl_std.list.List__std.string.String, ptr %slot_1748
-  store i1 false, ptr %live_1728
-  store i1 false, ptr %live_1735
-  store i1 false, ptr %live_1740
   store i1 false, ptr %live_1745
-  store i1 false, ptr %live_1749
-  %t_1751 = insertvalue %hkl_hklc.load.Loaded zeroinitializer, %hkl_std.list.List__hklc.load.SourceFile %t_1721, 0
-  %t_1752 = insertvalue %hkl_hklc.load.Loaded %t_1751, %hkl_hklc.ast.Module %t_1729, 1
-  %t_1753 = insertvalue %hkl_hklc.load.Loaded %t_1752, %hkl_std.list.List__hklc.ast.Diag %t_1730, 2
-  %t_1754 = insertvalue %hkl_hklc.load.Loaded %t_1753, %hkl_hklc.load.Link %t_1731, 3
-  %t_1755 = insertvalue %hkl_hklc.load.Loaded %t_1754, %hkl_std.string.String %t_1732, 4
-  %t_1756 = insertvalue %hkl_hklc.load.Loaded %t_1755, %hkl_hklc.ast.CodeUnits %t_1736, 5
-  %t_1757 = insertvalue %hkl_hklc.load.Loaded %t_1756, %hkl_std.string.String %t_1741, 6
-  %t_1758 = insertvalue %hkl_hklc.load.Loaded %t_1757, %hkl_std.string.String %t_1746, 7
-  %t_1759 = insertvalue %hkl_hklc.load.Loaded %t_1758, %hkl_std.list.List__std.string.String %t_1750, 8
-  %t_1760 = load i1, ptr %live_1749
-  br i1 %t_1760, label %then_1761, label %end_1762
-then_1761:
-  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_1748)
-  store i1 false, ptr %live_1749
-  br label %end_1762
-end_1762:
-  %t_1763 = load i1, ptr %live_1745
-  br i1 %t_1763, label %then_1764, label %end_1765
-then_1764:
-  call void @hkl_drop_std.string.String(ptr %slot_1744)
+  %t_1746 = load %hkl_std.list.List__hklc.token.Span, ptr %slot_1744
+  store %hkl_std.list.List__hklc.token.Span %t_1746, ptr %slot_1747
+  store i1 true, ptr %live_1748
+  %t_1749 = call i64 @hkl_m_std.list.List__hklc.load.Pending_len(ptr %slot_614)
+  store i64 %t_1749, ptr %slot_1750
+  %t_1751 = load i64, ptr %slot_1750
+  store i64 0, ptr %slot_1752
+  br label %for_1753
+for_1753:
+  %t_1757 = load i64, ptr %slot_1752
+  %t_1758 = icmp slt i64 %t_1757, %t_1751
+  br i1 %t_1758, label %body_1754, label %end_1756
+body_1754:
+  %t_1759 = load i64, ptr %slot_1752
+  %t_1760 = call ptr @hkl_m_std.list.List__hklc.load.Pending_at(ptr %slot_614, i64 %t_1759)
+  store ptr %t_1760, ptr %slot_1761
+  %t_1762 = load ptr, ptr %slot_1761
+  %t_1763 = getelementptr %hkl_hklc.load.Pending, ptr %t_1762, i32 0, i32 0
+  %t_1764 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_1763)
+  store { ptr, i64 } %t_1764, ptr %slot_1765
+  %t_1766 = load ptr, ptr %slot_1761
+  %t_1767 = getelementptr %hkl_hklc.load.Pending, ptr %t_1766, i32 0, i32 2
+  %t_1768 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_1767)
+  store { ptr, i64 } %t_1768, ptr %slot_1769
+  %t_1770 = load ptr, ptr %slot_1761
+  %t_1771 = getelementptr %hkl_hklc.load.Pending, ptr %t_1770, i32 0, i32 4
+  %t_1772 = load i64, ptr %t_1771
+  %t_1773 = call %hkl_std.string.String @hkl_f_hklc.load.file_unit(ptr %slot_1765, ptr %slot_1769, i64 %t_1772, ptr %slot_487, ptr %slot_1735)
+  store %hkl_std.string.String %t_1773, ptr %slot_1774
+  store i1 true, ptr %live_1775
+  %t_1776 = load %hkl_std.string.String, ptr %slot_1774
+  store i1 false, ptr %live_1775
+  call void @hkl_m_std.list.List__std.string.String_push(ptr %slot_1741, %hkl_std.string.String %t_1776)
+  %t_1777 = load i1, ptr %live_1775
+  br i1 %t_1777, label %then_1778, label %end_1779
+then_1778:
+  call void @hkl_drop_std.string.String(ptr %slot_1774)
+  store i1 false, ptr %live_1775
+  br label %end_1779
+end_1779:
+  %t_1780 = load i64, ptr %slot_1752
+  %t_1781 = call ptr @hkl_m_std.list.List__hklc.load.SourceFile_at(ptr %slot_475, i64 %t_1780)
+  %t_1782 = getelementptr %hkl_hklc.load.SourceFile, ptr %t_1781, i32 0, i32 1
+  %t_1783 = load i64, ptr %t_1782
+  store i64 %t_1783, ptr %slot_1784
+  %t_1785 = load i64, ptr %slot_1784
+  %t_1786 = load i64, ptr %slot_1784
+  %t_1787 = load i64, ptr %slot_1752
+  %t_1788 = call ptr @hkl_m_std.list.List__hklc.load.SourceFile_at(ptr %slot_475, i64 %t_1787)
+  %t_1789 = getelementptr %hkl_hklc.load.SourceFile, ptr %t_1788, i32 0, i32 2
+  %t_1790 = call i64 @hkl_m_std.string.String_len(ptr %t_1789)
+  store i64 %t_1790, ptr %slot_1791
+  %t_1792 = load i64, ptr %slot_1791
+  %t_1793 = call i64 @hkl_add_int64(i64 %t_1786, i64 %t_1792)
+  %t_1794 = call i64 @hkl_add_int64(i64 %t_1793, i64 1)
+  %t_1795 = insertvalue %hkl_hklc.token.Span zeroinitializer, i64 %t_1785, 0
+  %t_1796 = insertvalue %hkl_hklc.token.Span %t_1795, i64 %t_1794, 1
+  call void @hkl_m_std.list.List__hklc.token.Span_push(ptr %slot_1747, %hkl_hklc.token.Span %t_1796)
+  br label %step_1755
+step_1755:
+  %t_1797 = load i64, ptr %slot_1752
+  %t_1798 = add i64 %t_1797, 1
+  store i64 %t_1798, ptr %slot_1752
+  br label %for_1753
+end_1756:
+  %t_1799 = load i64, ptr %slot_1713
+  %t_1800 = call %hkl_hklc.ast.CodeUnits @hkl_f_hklc.link.link_units(ptr %slot_515, i64 %t_1799, ptr %slot_521, ptr %slot_1741, ptr %slot_1747, ptr %slot_481)
+  store %hkl_hklc.ast.CodeUnits %t_1800, ptr %slot_1801
+  store i1 true, ptr %live_1802
+  store i1 false, ptr %live_1802
+  %t_1803 = load %hkl_hklc.ast.CodeUnits, ptr %slot_1801
+  store %hkl_hklc.ast.CodeUnits %t_1803, ptr %slot_1804
+  store i1 true, ptr %live_1805
+  %t_1806 = call i64 @hkl_m_std.list.List__hklc.ast.Diag_len(ptr %slot_481)
+  store i64 %t_1806, ptr %slot_1807
+  %t_1808 = load i64, ptr %slot_1807
+  %t_1809 = icmp sgt i64 %t_1808, 0
+  br i1 %t_1809, label %then_1810, label %end_1812
+then_1810:
+  store i1 false, ptr %live_476
+  %t_1813 = load %hkl_std.list.List__hklc.load.SourceFile, ptr %slot_475
+  %t_1814 = call %hkl_std.list.List__hklc.ast.Item @hkl_m_std.list.List__hklc.ast.Item_new()
+  store %hkl_std.list.List__hklc.ast.Item %t_1814, ptr %slot_1815
+  store i1 true, ptr %live_1816
+  %t_1817 = load %hkl_std.list.List__hklc.ast.Item, ptr %slot_1815
+  store i1 false, ptr %live_1816
+  %t_1818 = call %hkl_hklc.ast.Module @hkl_f_hklc.ast.module_of(%hkl_std.list.List__hklc.ast.Item %t_1817)
+  store %hkl_hklc.ast.Module %t_1818, ptr %slot_1819
+  store i1 true, ptr %live_1820
+  %t_1821 = load %hkl_hklc.ast.Module, ptr %slot_1819
+  store i1 false, ptr %live_482
+  %t_1822 = load %hkl_std.list.List__hklc.ast.Diag, ptr %slot_481
+  store i1 false, ptr %live_1571
+  %t_1823 = load %hkl_hklc.load.Link, ptr %slot_1570
+  store i1 false, ptr %live_1238
+  %t_1824 = load %hkl_std.string.String, ptr %slot_1237
+  %t_1825 = call %hkl_hklc.ast.CodeUnits @hkl_f_hklc.ast.no_units()
+  store %hkl_hklc.ast.CodeUnits %t_1825, ptr %slot_1826
+  store i1 true, ptr %live_1827
+  %t_1828 = load %hkl_hklc.ast.CodeUnits, ptr %slot_1826
+  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_1829
+  %t_1830 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_1829)
+  store %hkl_std.string.String %t_1830, ptr %slot_1831
+  store i1 true, ptr %live_1832
+  %t_1833 = load %hkl_std.string.String, ptr %slot_1831
+  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_1834
+  %t_1835 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_1834)
+  store %hkl_std.string.String %t_1835, ptr %slot_1836
+  store i1 true, ptr %live_1837
+  %t_1838 = load %hkl_std.string.String, ptr %slot_1836
+  %t_1839 = call %hkl_std.list.List__std.string.String @hkl_m_std.list.List__std.string.String_new()
+  store %hkl_std.list.List__std.string.String %t_1839, ptr %slot_1840
+  store i1 true, ptr %live_1841
+  %t_1842 = load %hkl_std.list.List__std.string.String, ptr %slot_1840
+  store i1 false, ptr %live_1820
+  store i1 false, ptr %live_1827
+  store i1 false, ptr %live_1832
+  store i1 false, ptr %live_1837
+  store i1 false, ptr %live_1841
+  %t_1843 = insertvalue %hkl_hklc.load.Loaded zeroinitializer, %hkl_std.list.List__hklc.load.SourceFile %t_1813, 0
+  %t_1844 = insertvalue %hkl_hklc.load.Loaded %t_1843, %hkl_hklc.ast.Module %t_1821, 1
+  %t_1845 = insertvalue %hkl_hklc.load.Loaded %t_1844, %hkl_std.list.List__hklc.ast.Diag %t_1822, 2
+  %t_1846 = insertvalue %hkl_hklc.load.Loaded %t_1845, %hkl_hklc.load.Link %t_1823, 3
+  %t_1847 = insertvalue %hkl_hklc.load.Loaded %t_1846, %hkl_std.string.String %t_1824, 4
+  %t_1848 = insertvalue %hkl_hklc.load.Loaded %t_1847, %hkl_hklc.ast.CodeUnits %t_1828, 5
+  %t_1849 = insertvalue %hkl_hklc.load.Loaded %t_1848, %hkl_std.string.String %t_1833, 6
+  %t_1850 = insertvalue %hkl_hklc.load.Loaded %t_1849, %hkl_std.string.String %t_1838, 7
+  %t_1851 = insertvalue %hkl_hklc.load.Loaded %t_1850, %hkl_std.list.List__std.string.String %t_1842, 8
+  %t_1852 = load i1, ptr %live_1841
+  br i1 %t_1852, label %then_1853, label %end_1854
+then_1853:
+  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_1840)
+  store i1 false, ptr %live_1841
+  br label %end_1854
+end_1854:
+  %t_1855 = load i1, ptr %live_1837
+  br i1 %t_1855, label %then_1856, label %end_1857
+then_1856:
+  call void @hkl_drop_std.string.String(ptr %slot_1836)
+  store i1 false, ptr %live_1837
+  br label %end_1857
+end_1857:
+  %t_1858 = load i1, ptr %live_1832
+  br i1 %t_1858, label %then_1859, label %end_1860
+then_1859:
+  call void @hkl_drop_std.string.String(ptr %slot_1831)
+  store i1 false, ptr %live_1832
+  br label %end_1860
+end_1860:
+  %t_1861 = load i1, ptr %live_1827
+  br i1 %t_1861, label %then_1862, label %end_1863
+then_1862:
+  call void @hkl_drop_hklc.ast.CodeUnits(ptr %slot_1826)
+  store i1 false, ptr %live_1827
+  br label %end_1863
+end_1863:
+  %t_1864 = load i1, ptr %live_1820
+  br i1 %t_1864, label %then_1865, label %end_1866
+then_1865:
+  call void @hkl_drop_hklc.ast.Module(ptr %slot_1819)
+  store i1 false, ptr %live_1820
+  br label %end_1866
+end_1866:
+  %t_1867 = load i1, ptr %live_1816
+  br i1 %t_1867, label %then_1868, label %end_1869
+then_1868:
+  call void @hkl_drop_std.list.List__hklc.ast.Item(ptr %slot_1815)
+  store i1 false, ptr %live_1816
+  br label %end_1869
+end_1869:
+  %t_1870 = load i1, ptr %live_1805
+  br i1 %t_1870, label %then_1871, label %end_1872
+then_1871:
+  call void @hkl_drop_hklc.ast.CodeUnits(ptr %slot_1804)
+  store i1 false, ptr %live_1805
+  br label %end_1872
+end_1872:
+  %t_1873 = load i1, ptr %live_1802
+  br i1 %t_1873, label %then_1874, label %end_1875
+then_1874:
+  call void @hkl_drop_hklc.ast.CodeUnits(ptr %slot_1801)
+  store i1 false, ptr %live_1802
+  br label %end_1875
+end_1875:
+  %t_1876 = load i1, ptr %live_1748
+  br i1 %t_1876, label %then_1877, label %end_1878
+then_1877:
+  call void @hkl_drop_std.list.List__hklc.token.Span(ptr %slot_1747)
+  store i1 false, ptr %live_1748
+  br label %end_1878
+end_1878:
+  %t_1879 = load i1, ptr %live_1745
+  br i1 %t_1879, label %then_1880, label %end_1881
+then_1880:
+  call void @hkl_drop_std.list.List__hklc.token.Span(ptr %slot_1744)
   store i1 false, ptr %live_1745
-  br label %end_1765
-end_1765:
-  %t_1766 = load i1, ptr %live_1740
-  br i1 %t_1766, label %then_1767, label %end_1768
-then_1767:
-  call void @hkl_drop_std.string.String(ptr %slot_1739)
-  store i1 false, ptr %live_1740
-  br label %end_1768
-end_1768:
-  %t_1769 = load i1, ptr %live_1735
-  br i1 %t_1769, label %then_1770, label %end_1771
-then_1770:
-  call void @hkl_drop_hklc.ast.CodeUnits(ptr %slot_1734)
-  store i1 false, ptr %live_1735
-  br label %end_1771
-end_1771:
-  %t_1772 = load i1, ptr %live_1728
-  br i1 %t_1772, label %then_1773, label %end_1774
-then_1773:
-  call void @hkl_drop_hklc.ast.Module(ptr %slot_1727)
-  store i1 false, ptr %live_1728
-  br label %end_1774
-end_1774:
-  %t_1775 = load i1, ptr %live_1724
-  br i1 %t_1775, label %then_1776, label %end_1777
-then_1776:
-  call void @hkl_drop_std.list.List__hklc.ast.Item(ptr %slot_1723)
-  store i1 false, ptr %live_1724
-  br label %end_1777
-end_1777:
-  %t_1778 = load i1, ptr %live_1713
-  br i1 %t_1778, label %then_1779, label %end_1780
-then_1779:
-  call void @hkl_drop_hklc.ast.CodeUnits(ptr %slot_1712)
-  store i1 false, ptr %live_1713
-  br label %end_1780
-end_1780:
-  %t_1781 = load i1, ptr %live_1710
-  br i1 %t_1781, label %then_1782, label %end_1783
-then_1782:
-  call void @hkl_drop_hklc.ast.CodeUnits(ptr %slot_1709)
-  store i1 false, ptr %live_1710
-  br label %end_1783
-end_1783:
-  %t_1784 = load i1, ptr %live_1656
-  br i1 %t_1784, label %then_1785, label %end_1786
-then_1785:
-  call void @hkl_drop_std.list.List__hklc.token.Span(ptr %slot_1655)
-  store i1 false, ptr %live_1656
-  br label %end_1786
-end_1786:
-  %t_1787 = load i1, ptr %live_1653
-  br i1 %t_1787, label %then_1788, label %end_1789
-then_1788:
-  call void @hkl_drop_std.list.List__hklc.token.Span(ptr %slot_1652)
-  store i1 false, ptr %live_1653
-  br label %end_1789
-end_1789:
-  %t_1790 = load i1, ptr %live_1650
-  br i1 %t_1790, label %then_1791, label %end_1792
-then_1791:
-  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_1649)
-  store i1 false, ptr %live_1650
-  br label %end_1792
-end_1792:
-  %t_1793 = load i1, ptr %live_1647
-  br i1 %t_1793, label %then_1794, label %end_1795
-then_1794:
-  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_1646)
-  store i1 false, ptr %live_1647
-  br label %end_1795
-end_1795:
-  %t_1796 = load i1, ptr %live_1644
-  br i1 %t_1796, label %then_1797, label %end_1798
-then_1797:
-  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_1643)
-  store i1 false, ptr %live_1644
-  br label %end_1798
-end_1798:
-  %t_1799 = load i1, ptr %live_1641
-  br i1 %t_1799, label %then_1800, label %end_1801
-then_1800:
-  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_1640)
-  store i1 false, ptr %live_1641
-  br label %end_1801
-end_1801:
-  %t_1802 = load i1, ptr %live_1628
-  br i1 %t_1802, label %then_1803, label %end_1804
-then_1803:
-  call void @hkl_drop_std.string.String(ptr %slot_1627)
-  store i1 false, ptr %live_1628
-  br label %end_1804
-end_1804:
-  %t_1805 = load i1, ptr %live_1625
-  br i1 %t_1805, label %then_1806, label %end_1807
-then_1806:
-  call void @hkl_drop_std.string.String(ptr %slot_1624)
-  store i1 false, ptr %live_1625
-  br label %end_1807
-end_1807:
-  %t_1808 = load i1, ptr %live_1479
-  br i1 %t_1808, label %then_1809, label %end_1810
-then_1809:
-  call void @hkl_drop_hklc.load.Link(ptr %slot_1478)
-  store i1 false, ptr %live_1479
-  br label %end_1810
-end_1810:
-  %t_1811 = load i1, ptr %live_1476
-  br i1 %t_1811, label %then_1812, label %end_1813
-then_1812:
-  call void @hkl_drop_hklc.load.Link(ptr %slot_1475)
-  store i1 false, ptr %live_1476
-  br label %end_1813
-end_1813:
-  %t_1814 = load i1, ptr %live_1198
-  br i1 %t_1814, label %then_1815, label %end_1816
-then_1815:
-  call void @hkl_drop_std.string.String(ptr %slot_1197)
-  store i1 false, ptr %live_1198
-  br label %end_1816
-end_1816:
-  %t_1817 = load i1, ptr %live_1195
-  br i1 %t_1817, label %then_1818, label %end_1819
-then_1818:
-  call void @hkl_drop_std.string.String(ptr %slot_1194)
-  store i1 false, ptr %live_1195
-  br label %end_1819
-end_1819:
-  %t_1820 = load i1, ptr %live_1170
-  br i1 %t_1820, label %then_1821, label %end_1822
-then_1821:
-  call void @hkl_drop_std.string.String(ptr %slot_1169)
-  store i1 false, ptr %live_1170
-  br label %end_1822
-end_1822:
-  %t_1823 = load i1, ptr %live_1167
-  br i1 %t_1823, label %then_1824, label %end_1825
-then_1824:
-  call void @hkl_drop_std.string.String(ptr %slot_1166)
-  store i1 false, ptr %live_1167
-  br label %end_1825
-end_1825:
-  %t_1826 = load i1, ptr %live_1158
-  br i1 %t_1826, label %then_1827, label %end_1828
-then_1827:
-  call void @hkl_drop_std.string.String(ptr %slot_1157)
-  store i1 false, ptr %live_1158
-  br label %end_1828
-end_1828:
-  %t_1829 = load i1, ptr %live_1155
-  br i1 %t_1829, label %then_1830, label %end_1831
-then_1830:
-  call void @hkl_drop_std.string.String(ptr %slot_1154)
-  store i1 false, ptr %live_1155
-  br label %end_1831
-end_1831:
-  %t_1832 = load i1, ptr %live_538
-  br i1 %t_1832, label %then_1833, label %end_1834
-then_1833:
-  call void @hkl_drop_std.list.List__hklc.load.Pending(ptr %slot_537)
+  br label %end_1881
+end_1881:
+  %t_1882 = load i1, ptr %live_1742
+  br i1 %t_1882, label %then_1883, label %end_1884
+then_1883:
+  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_1741)
+  store i1 false, ptr %live_1742
+  br label %end_1884
+end_1884:
+  %t_1885 = load i1, ptr %live_1739
+  br i1 %t_1885, label %then_1886, label %end_1887
+then_1886:
+  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_1738)
+  store i1 false, ptr %live_1739
+  br label %end_1887
+end_1887:
+  %t_1888 = load i1, ptr %live_1736
+  br i1 %t_1888, label %then_1889, label %end_1890
+then_1889:
+  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_1735)
+  store i1 false, ptr %live_1736
+  br label %end_1890
+end_1890:
+  %t_1891 = load i1, ptr %live_1733
+  br i1 %t_1891, label %then_1892, label %end_1893
+then_1892:
+  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_1732)
+  store i1 false, ptr %live_1733
+  br label %end_1893
+end_1893:
+  %t_1894 = load i1, ptr %live_1720
+  br i1 %t_1894, label %then_1895, label %end_1896
+then_1895:
+  call void @hkl_drop_std.string.String(ptr %slot_1719)
+  store i1 false, ptr %live_1720
+  br label %end_1896
+end_1896:
+  %t_1897 = load i1, ptr %live_1717
+  br i1 %t_1897, label %then_1898, label %end_1899
+then_1898:
+  call void @hkl_drop_std.string.String(ptr %slot_1716)
+  store i1 false, ptr %live_1717
+  br label %end_1899
+end_1899:
+  %t_1900 = load i1, ptr %live_1571
+  br i1 %t_1900, label %then_1901, label %end_1902
+then_1901:
+  call void @hkl_drop_hklc.load.Link(ptr %slot_1570)
+  store i1 false, ptr %live_1571
+  br label %end_1902
+end_1902:
+  %t_1903 = load i1, ptr %live_1568
+  br i1 %t_1903, label %then_1904, label %end_1905
+then_1904:
+  call void @hkl_drop_hklc.load.Link(ptr %slot_1567)
+  store i1 false, ptr %live_1568
+  br label %end_1905
+end_1905:
+  %t_1906 = load i1, ptr %live_1278
+  br i1 %t_1906, label %then_1907, label %end_1908
+then_1907:
+  call void @hkl_drop_std.string.String(ptr %slot_1277)
+  store i1 false, ptr %live_1278
+  br label %end_1908
+end_1908:
+  %t_1909 = load i1, ptr %live_1275
+  br i1 %t_1909, label %then_1910, label %end_1911
+then_1910:
+  call void @hkl_drop_std.string.String(ptr %slot_1274)
+  store i1 false, ptr %live_1275
+  br label %end_1911
+end_1911:
+  %t_1912 = load i1, ptr %live_1250
+  br i1 %t_1912, label %then_1913, label %end_1914
+then_1913:
+  call void @hkl_drop_std.string.String(ptr %slot_1249)
+  store i1 false, ptr %live_1250
+  br label %end_1914
+end_1914:
+  %t_1915 = load i1, ptr %live_1247
+  br i1 %t_1915, label %then_1916, label %end_1917
+then_1916:
+  call void @hkl_drop_std.string.String(ptr %slot_1246)
+  store i1 false, ptr %live_1247
+  br label %end_1917
+end_1917:
+  %t_1918 = load i1, ptr %live_1238
+  br i1 %t_1918, label %then_1919, label %end_1920
+then_1919:
+  call void @hkl_drop_std.string.String(ptr %slot_1237)
+  store i1 false, ptr %live_1238
+  br label %end_1920
+end_1920:
+  %t_1921 = load i1, ptr %live_1235
+  br i1 %t_1921, label %then_1922, label %end_1923
+then_1922:
+  call void @hkl_drop_std.string.String(ptr %slot_1234)
+  store i1 false, ptr %live_1235
+  br label %end_1923
+end_1923:
+  %t_1924 = load i1, ptr %live_615
+  br i1 %t_1924, label %then_1925, label %end_1926
+then_1925:
+  call void @hkl_drop_std.list.List__hklc.load.Pending(ptr %slot_614)
+  store i1 false, ptr %live_615
+  br label %end_1926
+end_1926:
+  %t_1927 = load i1, ptr %live_612
+  br i1 %t_1927, label %then_1928, label %end_1929
+then_1928:
+  call void @hkl_drop_std.list.List__hklc.load.Pending(ptr %slot_611)
+  store i1 false, ptr %live_612
+  br label %end_1929
+end_1929:
+  %t_1930 = load i1, ptr %live_541
+  br i1 %t_1930, label %then_1931, label %end_1932
+then_1931:
+  call void @hkl_drop_std.string.String(ptr %slot_540)
+  store i1 false, ptr %live_541
+  br label %end_1932
+end_1932:
+  %t_1933 = load i1, ptr %live_538
+  br i1 %t_1933, label %then_1934, label %end_1935
+then_1934:
+  call void @hkl_drop_std.string.String(ptr %slot_537)
   store i1 false, ptr %live_538
-  br label %end_1834
-end_1834:
-  %t_1835 = load i1, ptr %live_535
-  br i1 %t_1835, label %then_1836, label %end_1837
-then_1836:
-  call void @hkl_drop_std.list.List__hklc.load.Pending(ptr %slot_534)
-  store i1 false, ptr %live_535
-  br label %end_1837
-end_1837:
-  %t_1838 = load i1, ptr %live_492
-  br i1 %t_1838, label %then_1839, label %end_1840
-then_1839:
-  call void @hkl_drop_std.list.List__hklc.load.Pending(ptr %slot_491)
-  store i1 false, ptr %live_492
-  br label %end_1840
-end_1840:
-  %t_1841 = load i1, ptr %live_489
-  br i1 %t_1841, label %then_1842, label %end_1843
-then_1842:
-  call void @hkl_drop_std.list.List__hklc.load.Pending(ptr %slot_488)
-  store i1 false, ptr %live_489
-  br label %end_1843
-end_1843:
-  %t_1844 = load i1, ptr %live_486
-  br i1 %t_1844, label %then_1845, label %end_1846
-then_1845:
-  call void @hkl_drop_std.list.List__std.list.List__hklc.load.Wanted(ptr %slot_485)
-  store i1 false, ptr %live_486
-  br label %end_1846
-end_1846:
-  %t_1847 = load i1, ptr %live_483
-  br i1 %t_1847, label %then_1848, label %end_1849
-then_1848:
-  call void @hkl_drop_std.list.List__std.list.List__hklc.load.Wanted(ptr %slot_482)
-  store i1 false, ptr %live_483
-  br label %end_1849
-end_1849:
-  %t_1850 = load i1, ptr %live_480
-  br i1 %t_1850, label %then_1851, label %end_1852
-then_1851:
-  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_479)
-  store i1 false, ptr %live_480
-  br label %end_1852
-end_1852:
-  %t_1853 = load i1, ptr %live_477
-  br i1 %t_1853, label %then_1854, label %end_1855
-then_1854:
-  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_476)
-  store i1 false, ptr %live_477
-  br label %end_1855
-end_1855:
-  %t_1856 = load i1, ptr %live_474
-  br i1 %t_1856, label %then_1857, label %end_1858
-then_1857:
-  call void @hkl_drop_std.list.List__hklc.link.LinkFile(ptr %slot_473)
-  store i1 false, ptr %live_474
-  br label %end_1858
-end_1858:
-  %t_1859 = load i1, ptr %live_471
-  br i1 %t_1859, label %then_1860, label %end_1861
-then_1860:
-  call void @hkl_drop_std.list.List__hklc.link.LinkFile(ptr %slot_470)
-  store i1 false, ptr %live_471
-  br label %end_1861
-end_1861:
-  %t_1862 = load i1, ptr %live_468
-  br i1 %t_1862, label %then_1863, label %end_1864
-then_1863:
-  call void @hkl_drop_std.map.Map__std.string.String__int64(ptr %slot_467)
-  store i1 false, ptr %live_468
-  br label %end_1864
-end_1864:
-  %t_1865 = load i1, ptr %live_465
-  br i1 %t_1865, label %then_1866, label %end_1867
-then_1866:
-  call void @hkl_drop_std.map.Map__std.string.String__int64(ptr %slot_464)
-  store i1 false, ptr %live_465
-  br label %end_1867
-end_1867:
-  %t_1868 = load i1, ptr %live_446
-  br i1 %t_1868, label %then_1869, label %end_1870
-then_1869:
-  call void @hkl_drop_std.list.List__hklc.load.Package(ptr %slot_445)
-  store i1 false, ptr %live_446
-  br label %end_1870
-end_1870:
-  %t_1871 = load i1, ptr %live_443
-  br i1 %t_1871, label %then_1872, label %end_1873
-then_1872:
-  call void @hkl_drop_std.list.List__hklc.load.Package(ptr %slot_442)
-  store i1 false, ptr %live_443
-  br label %end_1873
-end_1873:
-  %t_1874 = load i1, ptr %live_440
-  br i1 %t_1874, label %then_1875, label %end_1876
-then_1875:
-  call void @hkl_drop_std.list.List__hklc.ast.Diag(ptr %slot_439)
-  store i1 false, ptr %live_440
-  br label %end_1876
-end_1876:
-  %t_1877 = load i1, ptr %live_437
-  br i1 %t_1877, label %then_1878, label %end_1879
-then_1878:
-  call void @hkl_drop_std.list.List__hklc.ast.Diag(ptr %slot_436)
-  store i1 false, ptr %live_437
-  br label %end_1879
-end_1879:
-  %t_1880 = load i1, ptr %live_434
-  br i1 %t_1880, label %then_1881, label %end_1882
-then_1881:
-  call void @hkl_drop_std.list.List__hklc.load.SourceFile(ptr %slot_433)
-  store i1 false, ptr %live_434
-  br label %end_1882
-end_1882:
-  %t_1883 = load i1, ptr %live_431
-  br i1 %t_1883, label %then_1884, label %end_1885
-then_1884:
-  call void @hkl_drop_std.list.List__hklc.load.SourceFile(ptr %slot_430)
-  store i1 false, ptr %live_431
-  br label %end_1885
-end_1885:
-  %t_1886 = load i1, ptr %live_244
-  br i1 %t_1886, label %then_1887, label %end_1888
-then_1887:
-  call void @hkl_drop_hklc.packages.PackageGraph(ptr %slot_243)
-  store i1 false, ptr %live_244
-  br label %end_1888
-end_1888:
-  %t_1889 = load i1, ptr %live_241
-  br i1 %t_1889, label %then_1890, label %end_1891
-then_1890:
-  call void @hkl_drop_hklc.packages.PackageGraph(ptr %slot_240)
-  store i1 false, ptr %live_241
-  br label %end_1891
-end_1891:
-  %t_1892 = load i1, ptr %live_238
-  br i1 %t_1892, label %then_1893, label %end_1894
-then_1893:
-  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_237)
-  store i1 false, ptr %live_238
-  br label %end_1894
-end_1894:
-  %t_1895 = load i1, ptr %live_232
-  br i1 %t_1895, label %then_1896, label %end_1897
-then_1896:
+  br label %end_1935
+end_1935:
+  %t_1936 = load i1, ptr %live_534
+  br i1 %t_1936, label %then_1937, label %end_1938
+then_1937:
+  call void @hkl_drop_std.list.List__hklc.load.Pending(ptr %slot_533)
+  store i1 false, ptr %live_534
+  br label %end_1938
+end_1938:
+  %t_1939 = load i1, ptr %live_531
+  br i1 %t_1939, label %then_1940, label %end_1941
+then_1940:
+  call void @hkl_drop_std.list.List__hklc.load.Pending(ptr %slot_530)
+  store i1 false, ptr %live_531
+  br label %end_1941
+end_1941:
+  %t_1942 = load i1, ptr %live_528
+  br i1 %t_1942, label %then_1943, label %end_1944
+then_1943:
+  call void @hkl_drop_std.list.List__std.list.List__hklc.load.Wanted(ptr %slot_527)
+  store i1 false, ptr %live_528
+  br label %end_1944
+end_1944:
+  %t_1945 = load i1, ptr %live_525
+  br i1 %t_1945, label %then_1946, label %end_1947
+then_1946:
+  call void @hkl_drop_std.list.List__std.list.List__hklc.load.Wanted(ptr %slot_524)
+  store i1 false, ptr %live_525
+  br label %end_1947
+end_1947:
+  %t_1948 = load i1, ptr %live_522
+  br i1 %t_1948, label %then_1949, label %end_1950
+then_1949:
+  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_521)
+  store i1 false, ptr %live_522
+  br label %end_1950
+end_1950:
+  %t_1951 = load i1, ptr %live_519
+  br i1 %t_1951, label %then_1952, label %end_1953
+then_1952:
+  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_518)
+  store i1 false, ptr %live_519
+  br label %end_1953
+end_1953:
+  %t_1954 = load i1, ptr %live_516
+  br i1 %t_1954, label %then_1955, label %end_1956
+then_1955:
+  call void @hkl_drop_std.list.List__hklc.link.LinkFile(ptr %slot_515)
+  store i1 false, ptr %live_516
+  br label %end_1956
+end_1956:
+  %t_1957 = load i1, ptr %live_513
+  br i1 %t_1957, label %then_1958, label %end_1959
+then_1958:
+  call void @hkl_drop_std.list.List__hklc.link.LinkFile(ptr %slot_512)
+  store i1 false, ptr %live_513
+  br label %end_1959
+end_1959:
+  %t_1960 = load i1, ptr %live_510
+  br i1 %t_1960, label %then_1961, label %end_1962
+then_1961:
+  call void @hkl_drop_std.map.Map__std.string.String__int64(ptr %slot_509)
+  store i1 false, ptr %live_510
+  br label %end_1962
+end_1962:
+  %t_1963 = load i1, ptr %live_507
+  br i1 %t_1963, label %then_1964, label %end_1965
+then_1964:
+  call void @hkl_drop_std.map.Map__std.string.String__int64(ptr %slot_506)
+  store i1 false, ptr %live_507
+  br label %end_1965
+end_1965:
+  %t_1966 = load i1, ptr %live_488
+  br i1 %t_1966, label %then_1967, label %end_1968
+then_1967:
+  call void @hkl_drop_std.list.List__hklc.load.Package(ptr %slot_487)
+  store i1 false, ptr %live_488
+  br label %end_1968
+end_1968:
+  %t_1969 = load i1, ptr %live_485
+  br i1 %t_1969, label %then_1970, label %end_1971
+then_1970:
+  call void @hkl_drop_std.list.List__hklc.load.Package(ptr %slot_484)
+  store i1 false, ptr %live_485
+  br label %end_1971
+end_1971:
+  %t_1972 = load i1, ptr %live_482
+  br i1 %t_1972, label %then_1973, label %end_1974
+then_1973:
+  call void @hkl_drop_std.list.List__hklc.ast.Diag(ptr %slot_481)
+  store i1 false, ptr %live_482
+  br label %end_1974
+end_1974:
+  %t_1975 = load i1, ptr %live_479
+  br i1 %t_1975, label %then_1976, label %end_1977
+then_1976:
+  call void @hkl_drop_std.list.List__hklc.ast.Diag(ptr %slot_478)
+  store i1 false, ptr %live_479
+  br label %end_1977
+end_1977:
+  %t_1978 = load i1, ptr %live_476
+  br i1 %t_1978, label %then_1979, label %end_1980
+then_1979:
+  call void @hkl_drop_std.list.List__hklc.load.SourceFile(ptr %slot_475)
+  store i1 false, ptr %live_476
+  br label %end_1980
+end_1980:
+  %t_1981 = load i1, ptr %live_473
+  br i1 %t_1981, label %then_1982, label %end_1983
+then_1982:
+  call void @hkl_drop_std.list.List__hklc.load.SourceFile(ptr %slot_472)
+  store i1 false, ptr %live_473
+  br label %end_1983
+end_1983:
+  %t_1984 = load i1, ptr %live_280
+  br i1 %t_1984, label %then_1985, label %end_1986
+then_1985:
+  call void @hkl_drop_hklc.packages.PackageGraph(ptr %slot_279)
+  store i1 false, ptr %live_280
+  br label %end_1986
+end_1986:
+  %t_1987 = load i1, ptr %live_277
+  br i1 %t_1987, label %then_1988, label %end_1989
+then_1988:
+  call void @hkl_drop_hklc.packages.PackageGraph(ptr %slot_276)
+  store i1 false, ptr %live_277
+  br label %end_1989
+end_1989:
+  %t_1990 = load i1, ptr %live_274
+  br i1 %t_1990, label %then_1991, label %end_1992
+then_1991:
+  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_273)
+  store i1 false, ptr %live_274
+  br label %end_1992
+end_1992:
+  %t_1993 = load i1, ptr %live_245
+  br i1 %t_1993, label %then_1994, label %end_1995
+then_1994:
+  call void @hkl_drop_std.string.String(ptr %slot_244)
+  store i1 false, ptr %live_245
+  br label %end_1995
+end_1995:
+  %t_1996 = load i1, ptr %live_242
+  br i1 %t_1996, label %then_1997, label %end_1998
+then_1997:
+  call void @hkl_drop_std.string.String(ptr %slot_241)
+  store i1 false, ptr %live_242
+  br label %end_1998
+end_1998:
+  %t_1999 = load i1, ptr %live_232
+  br i1 %t_1999, label %then_2000, label %end_2001
+then_2000:
   call void @hkl_drop_std.string.String(ptr %slot_231)
   store i1 false, ptr %live_232
-  br label %end_1897
-end_1897:
-  %t_1898 = load i1, ptr %live_229
-  br i1 %t_1898, label %then_1899, label %end_1900
-then_1899:
+  br label %end_2001
+end_2001:
+  %t_2002 = load i1, ptr %live_229
+  br i1 %t_2002, label %then_2003, label %end_2004
+then_2003:
   call void @hkl_drop_std.string.String(ptr %slot_228)
   store i1 false, ptr %live_229
-  br label %end_1900
-end_1900:
-  %t_1901 = load i1, ptr %live_188
-  br i1 %t_1901, label %then_1902, label %end_1903
-then_1902:
+  br label %end_2004
+end_2004:
+  %t_2005 = load i1, ptr %live_188
+  br i1 %t_2005, label %then_2006, label %end_2007
+then_2006:
   call void @hkl_drop_std.string.String(ptr %slot_187)
   store i1 false, ptr %live_188
-  br label %end_1903
-end_1903:
-  %t_1904 = load i1, ptr %live_185
-  br i1 %t_1904, label %then_1905, label %end_1906
-then_1905:
+  br label %end_2007
+end_2007:
+  %t_2008 = load i1, ptr %live_185
+  br i1 %t_2008, label %then_2009, label %end_2010
+then_2009:
   call void @hkl_drop_std.string.String(ptr %slot_184)
   store i1 false, ptr %live_185
-  br label %end_1906
-end_1906:
-  %t_1907 = load i1, ptr %live_11
-  br i1 %t_1907, label %then_1908, label %end_1909
-then_1908:
+  br label %end_2010
+end_2010:
+  %t_2011 = load i1, ptr %live_11
+  br i1 %t_2011, label %then_2012, label %end_2013
+then_2012:
   call void @hkl_drop_std.string.String(ptr %slot_10)
   store i1 false, ptr %live_11
-  br label %end_1909
-end_1909:
-  %t_1910 = load i1, ptr %live_8
-  br i1 %t_1910, label %then_1911, label %end_1912
-then_1911:
+  br label %end_2013
+end_2013:
+  %t_2014 = load i1, ptr %live_8
+  br i1 %t_2014, label %then_2015, label %end_2016
+then_2015:
   call void @hkl_drop_std.string.String(ptr %slot_7)
   store i1 false, ptr %live_8
-  br label %end_1912
-end_1912:
-  ret %hkl_hklc.load.Loaded %t_1759
-dead_1914:
-  %t_1913 = load i1, ptr %live_1749
-  br i1 %t_1913, label %then_1915, label %end_1916
-then_1915:
-  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_1748)
-  store i1 false, ptr %live_1749
-  br label %end_1916
-end_1916:
-  %t_1917 = load i1, ptr %live_1745
-  br i1 %t_1917, label %then_1918, label %end_1919
-then_1918:
-  call void @hkl_drop_std.string.String(ptr %slot_1744)
-  store i1 false, ptr %live_1745
-  br label %end_1919
-end_1919:
-  %t_1920 = load i1, ptr %live_1740
-  br i1 %t_1920, label %then_1921, label %end_1922
-then_1921:
-  call void @hkl_drop_std.string.String(ptr %slot_1739)
-  store i1 false, ptr %live_1740
-  br label %end_1922
-end_1922:
-  %t_1923 = load i1, ptr %live_1735
-  br i1 %t_1923, label %then_1924, label %end_1925
-then_1924:
-  call void @hkl_drop_hklc.ast.CodeUnits(ptr %slot_1734)
-  store i1 false, ptr %live_1735
-  br label %end_1925
-end_1925:
-  %t_1926 = load i1, ptr %live_1728
-  br i1 %t_1926, label %then_1927, label %end_1928
-then_1927:
-  call void @hkl_drop_hklc.ast.Module(ptr %slot_1727)
-  store i1 false, ptr %live_1728
-  br label %end_1928
-end_1928:
-  %t_1929 = load i1, ptr %live_1724
-  br i1 %t_1929, label %then_1930, label %end_1931
-then_1930:
-  call void @hkl_drop_std.list.List__hklc.ast.Item(ptr %slot_1723)
-  store i1 false, ptr %live_1724
-  br label %end_1931
-end_1931:
-  br label %end_1720
-end_1720:
-  %t_1932 = call %hkl_std.list.List__hklc.ast.Item @hkl_m_std.list.List__hklc.ast.Item_new()
-  store %hkl_std.list.List__hklc.ast.Item %t_1932, ptr %slot_1933
-  store i1 true, ptr %live_1934
-  store i1 false, ptr %live_1934
-  %t_1935 = load %hkl_std.list.List__hklc.ast.Item, ptr %slot_1933
-  store %hkl_std.list.List__hklc.ast.Item %t_1935, ptr %slot_1936
-  store i1 true, ptr %live_1937
-  %t_1938 = call %hkl_std.list.List__int64 @hkl_m_std.list.List__int64_new()
-  store %hkl_std.list.List__int64 %t_1938, ptr %slot_1939
-  store i1 true, ptr %live_1940
-  store i1 false, ptr %live_1940
-  %t_1941 = load %hkl_std.list.List__int64, ptr %slot_1939
-  store %hkl_std.list.List__int64 %t_1941, ptr %slot_1942
-  store i1 true, ptr %live_1943
-  %t_1944 = call %hkl_std.list.List__std.list.List__hklc.ast.FileImport @hkl_m_std.list.List__std.list.List__hklc.ast.FileImport_new()
-  store %hkl_std.list.List__std.list.List__hklc.ast.FileImport %t_1944, ptr %slot_1945
-  store i1 true, ptr %live_1946
-  store i1 false, ptr %live_1946
-  %t_1947 = load %hkl_std.list.List__std.list.List__hklc.ast.FileImport, ptr %slot_1945
-  store %hkl_std.list.List__std.list.List__hklc.ast.FileImport %t_1947, ptr %slot_1948
-  store i1 true, ptr %live_1949
-  %t_1950 = call %hkl_std.list.List__int64 @hkl_m_std.list.List__int64_new()
-  store %hkl_std.list.List__int64 %t_1950, ptr %slot_1951
-  store i1 true, ptr %live_1952
-  store i1 false, ptr %live_1952
-  %t_1953 = load %hkl_std.list.List__int64, ptr %slot_1951
-  store %hkl_std.list.List__int64 %t_1953, ptr %slot_1954
-  store i1 true, ptr %live_1955
-  %t_1956 = call i64 @hkl_m_std.list.List__hklc.link.LinkFile_len(ptr %slot_473)
-  store i64 %t_1956, ptr %slot_1957
-  %t_1958 = load i64, ptr %slot_1957
-  store i64 0, ptr %slot_1959
-  br label %for_1960
-for_1960:
-  %t_1964 = load i64, ptr %slot_1959
-  %t_1965 = icmp slt i64 %t_1964, %t_1958
-  br i1 %t_1965, label %body_1961, label %end_1963
-body_1961:
-  %t_1966 = load i64, ptr %slot_1959
-  %t_1967 = call ptr @hkl_m_std.list.List__hklc.load.SourceFile_at(ptr %slot_433, i64 %t_1966)
-  %t_1968 = getelementptr %hkl_hklc.load.SourceFile, ptr %t_1967, i32 0, i32 1
-  %t_1969 = load i64, ptr %t_1968
-  call void @hkl_m_std.list.List__int64_push(ptr %slot_1942, i64 %t_1969)
-  %t_1970 = load i64, ptr %slot_1959
-  %t_1971 = call ptr @hkl_m_std.list.List__hklc.link.LinkFile_at(ptr %slot_473, i64 %t_1970)
-  %t_1972 = getelementptr %hkl_hklc.link.LinkFile, ptr %t_1971, i32 0, i32 2
-  %t_1973 = load i64, ptr %t_1972
-  call void @hkl_m_std.list.List__int64_push(ptr %slot_1954, i64 %t_1973)
-  %t_1974 = call %hkl_std.list.List__hklc.ast.FileImport @hkl_m_std.list.List__hklc.ast.FileImport_new()
-  store %hkl_std.list.List__hklc.ast.FileImport %t_1974, ptr %slot_1975
-  store i1 true, ptr %live_1976
-  store i1 false, ptr %live_1976
-  %t_1977 = load %hkl_std.list.List__hklc.ast.FileImport, ptr %slot_1975
-  store %hkl_std.list.List__hklc.ast.FileImport %t_1977, ptr %slot_1978
-  store i1 true, ptr %live_1979
-  %t_1980 = load i64, ptr %slot_1959
-  %t_1981 = call ptr @hkl_m_std.list.List__hklc.link.LinkFile_at(ptr %slot_473, i64 %t_1980)
-  %t_1982 = getelementptr %hkl_hklc.link.LinkFile, ptr %t_1981, i32 0, i32 1
-  %t_1983 = call i64 @hkl_m_std.list.List__hklc.link.LinkImport_len(ptr %t_1982)
-  store i64 %t_1983, ptr %slot_1984
-  %t_1985 = load i64, ptr %slot_1984
-  store i64 0, ptr %slot_1986
-  br label %for_1987
-for_1987:
-  %t_1991 = load i64, ptr %slot_1986
-  %t_1992 = icmp slt i64 %t_1991, %t_1985
-  br i1 %t_1992, label %body_1988, label %end_1990
-body_1988:
-  %t_1993 = load i64, ptr %slot_1959
-  %t_1994 = call ptr @hkl_m_std.list.List__hklc.link.LinkFile_at(ptr %slot_473, i64 %t_1993)
-  %t_1995 = getelementptr %hkl_hklc.link.LinkFile, ptr %t_1994, i32 0, i32 1
-  %t_1996 = load i64, ptr %slot_1986
-  %t_1997 = call ptr @hkl_m_std.list.List__hklc.link.LinkImport_at(ptr %t_1995, i64 %t_1996)
-  %t_1998 = getelementptr %hkl_hklc.link.LinkImport, ptr %t_1997, i32 0, i32 1
-  %t_1999 = load i64, ptr %t_1998
-  %t_2000 = load i64, ptr %slot_1959
-  %t_2001 = call ptr @hkl_m_std.list.List__hklc.link.LinkFile_at(ptr %slot_473, i64 %t_2000)
-  %t_2002 = getelementptr %hkl_hklc.link.LinkFile, ptr %t_2001, i32 0, i32 1
-  %t_2003 = load i64, ptr %slot_1986
-  %t_2004 = call ptr @hkl_m_std.list.List__hklc.link.LinkImport_at(ptr %t_2002, i64 %t_2003)
-  %t_2005 = getelementptr %hkl_hklc.link.LinkImport, ptr %t_2004, i32 0, i32 2
-  %t_2006 = call { i1, %hkl_std.list.List__std.string.String } @hkl_f_hklc.load.copy_listed(ptr %t_2005)
-  store { i1, %hkl_std.list.List__std.string.String } %t_2006, ptr %slot_2007
-  store i1 true, ptr %live_2008
-  %t_2009 = load { i1, %hkl_std.list.List__std.string.String }, ptr %slot_2007
-  store i1 false, ptr %live_2008
-  %t_2010 = insertvalue %hkl_hklc.ast.FileImport zeroinitializer, i64 %t_1999, 0
-  %t_2011 = insertvalue %hkl_hklc.ast.FileImport %t_2010, { i1, %hkl_std.list.List__std.string.String } %t_2009, 1
-  call void @hkl_m_std.list.List__hklc.ast.FileImport_push(ptr %slot_1978, %hkl_hklc.ast.FileImport %t_2011)
-  %t_2012 = load i1, ptr %live_2008
-  br i1 %t_2012, label %then_2013, label %end_2014
-then_2013:
-  call void @hkl_drop_opt_std.list.List__std.string.String(ptr %slot_2007)
-  store i1 false, ptr %live_2008
-  br label %end_2014
-end_2014:
-  br label %step_1989
-step_1989:
-  %t_2015 = load i64, ptr %slot_1986
-  %t_2016 = add i64 %t_2015, 1
-  store i64 %t_2016, ptr %slot_1986
-  br label %for_1987
-end_1990:
-  store i1 false, ptr %live_1979
-  %t_2017 = load %hkl_std.list.List__hklc.ast.FileImport, ptr %slot_1978
-  call void @hkl_m_std.list.List__std.list.List__hklc.ast.FileImport_push(ptr %slot_1948, %hkl_std.list.List__hklc.ast.FileImport %t_2017)
-  %t_2018 = load i64, ptr %slot_1959
-  %t_2019 = call ptr @hkl_m_std.list.List__hklc.link.LinkFile_at(ptr %slot_473, i64 %t_2018)
-  %t_2020 = getelementptr %hkl_hklc.link.LinkFile, ptr %t_2019, i32 0, i32 0
-  call void @hkl_f_hklc.load.move_all(ptr %t_2020, ptr %slot_1936)
-  %t_2021 = load i1, ptr %live_1979
+  br label %end_2016
+end_2016:
+  ret %hkl_hklc.load.Loaded %t_1851
+dead_2018:
+  %t_2017 = load i1, ptr %live_1841
+  br i1 %t_2017, label %then_2019, label %end_2020
+then_2019:
+  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_1840)
+  store i1 false, ptr %live_1841
+  br label %end_2020
+end_2020:
+  %t_2021 = load i1, ptr %live_1837
   br i1 %t_2021, label %then_2022, label %end_2023
 then_2022:
-  call void @hkl_drop_std.list.List__hklc.ast.FileImport(ptr %slot_1978)
-  store i1 false, ptr %live_1979
+  call void @hkl_drop_std.string.String(ptr %slot_1836)
+  store i1 false, ptr %live_1837
   br label %end_2023
 end_2023:
-  %t_2024 = load i1, ptr %live_1976
+  %t_2024 = load i1, ptr %live_1832
   br i1 %t_2024, label %then_2025, label %end_2026
 then_2025:
-  call void @hkl_drop_std.list.List__hklc.ast.FileImport(ptr %slot_1975)
-  store i1 false, ptr %live_1976
+  call void @hkl_drop_std.string.String(ptr %slot_1831)
+  store i1 false, ptr %live_1832
   br label %end_2026
 end_2026:
-  br label %step_1962
-step_1962:
-  %t_2027 = load i64, ptr %slot_1959
-  %t_2028 = add i64 %t_2027, 1
-  store i64 %t_2028, ptr %slot_1959
-  br label %for_1960
-end_1963:
-  %t_2029 = call %hkl_std.list.List__std.list.List__std.string.String @hkl_m_std.list.List__std.list.List__std.string.String_new()
-  store %hkl_std.list.List__std.list.List__std.string.String %t_2029, ptr %slot_2030
-  store i1 true, ptr %live_2031
-  store i1 false, ptr %live_2031
-  %t_2032 = load %hkl_std.list.List__std.list.List__std.string.String, ptr %slot_2030
-  store %hkl_std.list.List__std.list.List__std.string.String %t_2032, ptr %slot_2033
-  store i1 true, ptr %live_2034
-  %t_2035 = call i64 @hkl_m_std.list.List__hklc.load.Pending_len(ptr %slot_537)
-  store i64 %t_2035, ptr %slot_2036
-  %t_2037 = load i64, ptr %slot_2036
-  store i64 0, ptr %slot_2038
-  br label %for_2039
-for_2039:
-  %t_2043 = load i64, ptr %slot_2038
-  %t_2044 = icmp slt i64 %t_2043, %t_2037
-  br i1 %t_2044, label %body_2040, label %end_2042
-body_2040:
-  %t_2045 = load i64, ptr %slot_2038
-  %t_2046 = call ptr @hkl_m_std.list.List__hklc.load.Pending_at(ptr %slot_537, i64 %t_2045)
-  %t_2047 = call %hkl_std.list.List__std.string.String @hkl_f_hklc.load.import_paths_of(ptr %t_2046, ptr %slot_445)
-  store %hkl_std.list.List__std.string.String %t_2047, ptr %slot_2048
-  store i1 true, ptr %live_2049
-  %t_2050 = load %hkl_std.list.List__std.string.String, ptr %slot_2048
-  store i1 false, ptr %live_2049
-  call void @hkl_m_std.list.List__std.list.List__std.string.String_push(ptr %slot_2033, %hkl_std.list.List__std.string.String %t_2050)
-  %t_2051 = load i1, ptr %live_2049
-  br i1 %t_2051, label %then_2052, label %end_2053
-then_2052:
-  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_2048)
-  store i1 false, ptr %live_2049
-  br label %end_2053
-end_2053:
-  br label %step_2041
-step_2041:
-  %t_2054 = load i64, ptr %slot_2038
-  %t_2055 = add i64 %t_2054, 1
-  store i64 %t_2055, ptr %slot_2038
-  br label %for_2039
-end_2042:
-  store i1 false, ptr %live_1937
-  %t_2056 = load %hkl_std.list.List__hklc.ast.Item, ptr %slot_1936
-  store i1 false, ptr %live_1943
-  %t_2057 = load %hkl_std.list.List__int64, ptr %slot_1942
-  store i1 false, ptr %live_1949
-  %t_2058 = load %hkl_std.list.List__std.list.List__hklc.ast.FileImport, ptr %slot_1948
-  store i1 false, ptr %live_480
-  %t_2059 = load %hkl_std.list.List__std.string.String, ptr %slot_479
-  store i1 false, ptr %live_1955
-  %t_2060 = load %hkl_std.list.List__int64, ptr %slot_1954
-  %t_2061 = load i64, ptr %slot_1621
-  %t_2062 = call %hkl_std.list.List__hklc.ast.Written @hkl_m_std.list.List__hklc.ast.Written_new()
-  store %hkl_std.list.List__hklc.ast.Written %t_2062, ptr %slot_2063
-  store i1 true, ptr %live_2064
-  %t_2065 = load %hkl_std.list.List__hklc.ast.Written, ptr %slot_2063
-  store i1 false, ptr %live_2034
-  %t_2066 = load %hkl_std.list.List__std.list.List__std.string.String, ptr %slot_2033
-  store i1 false, ptr %live_2064
-  %t_2067 = insertvalue %hkl_hklc.ast.Module zeroinitializer, %hkl_std.list.List__hklc.ast.Item %t_2056, 0
-  %t_2068 = insertvalue %hkl_hklc.ast.Module %t_2067, %hkl_std.list.List__int64 %t_2057, 1
-  %t_2069 = insertvalue %hkl_hklc.ast.Module %t_2068, %hkl_std.list.List__std.list.List__hklc.ast.FileImport %t_2058, 2
-  %t_2070 = insertvalue %hkl_hklc.ast.Module %t_2069, %hkl_std.list.List__std.string.String %t_2059, 3
-  %t_2071 = insertvalue %hkl_hklc.ast.Module %t_2070, %hkl_std.list.List__int64 %t_2060, 4
-  %t_2072 = insertvalue %hkl_hklc.ast.Module %t_2071, i64 %t_2061, 5
-  %t_2073 = insertvalue %hkl_hklc.ast.Module %t_2072, %hkl_std.list.List__hklc.ast.Written %t_2065, 6
-  %t_2074 = insertvalue %hkl_hklc.ast.Module %t_2073, %hkl_std.list.List__std.list.List__std.string.String %t_2066, 7
-  store %hkl_hklc.ast.Module %t_2074, ptr %slot_2075
-  store i1 true, ptr %live_2076
-  %t_2077 = call ptr @hkl_m_std.list.List__std.string.String_at(ptr %slot_1643, i64 0)
-  %t_2078 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_2077)
-  store { ptr, i64 } %t_2078, ptr %slot_2079
-  %t_2080 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_2079)
-  store %hkl_std.string.String %t_2080, ptr %slot_2081
-  store i1 true, ptr %live_2082
-  store i1 false, ptr %live_2082
-  %t_2083 = load %hkl_std.string.String, ptr %slot_2081
-  store %hkl_std.string.String %t_2083, ptr %slot_2084
-  store i1 true, ptr %live_2085
-  %t_2086 = call %hkl_std.list.List__std.string.String @hkl_m_std.list.List__std.string.String_new()
-  store %hkl_std.list.List__std.string.String %t_2086, ptr %slot_2087
-  store i1 true, ptr %live_2088
-  store i1 false, ptr %live_2088
-  %t_2089 = load %hkl_std.list.List__std.string.String, ptr %slot_2087
-  store %hkl_std.list.List__std.string.String %t_2089, ptr %slot_2090
-  store i1 true, ptr %live_2091
-  %t_2092 = getelementptr %hkl_hklc.packages.PackageGraph, ptr %slot_243, i32 0, i32 2
-  %t_2093 = call i64 @hkl_m_std.list.List__std.string.String_len(ptr %t_2092)
-  store i64 %t_2093, ptr %slot_2094
-  %t_2095 = load i64, ptr %slot_2094
-  store i64 0, ptr %slot_2096
-  br label %for_2097
-for_2097:
-  %t_2101 = load i64, ptr %slot_2096
-  %t_2102 = icmp slt i64 %t_2101, %t_2095
-  br i1 %t_2102, label %body_2098, label %end_2100
-body_2098:
-  %t_2103 = getelementptr %hkl_hklc.packages.PackageGraph, ptr %slot_243, i32 0, i32 2
-  %t_2104 = load i64, ptr %slot_2096
-  %t_2105 = call ptr @hkl_m_std.list.List__std.string.String_at(ptr %t_2103, i64 %t_2104)
-  %t_2106 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_2105)
-  store { ptr, i64 } %t_2106, ptr %slot_2107
-  %t_2108 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_2107)
-  store %hkl_std.string.String %t_2108, ptr %slot_2109
-  store i1 true, ptr %live_2110
-  %t_2111 = load %hkl_std.string.String, ptr %slot_2109
-  store i1 false, ptr %live_2110
-  call void @hkl_m_std.list.List__std.string.String_push(ptr %slot_2090, %hkl_std.string.String %t_2111)
-  %t_2112 = load i1, ptr %live_2110
-  br i1 %t_2112, label %then_2113, label %end_2114
-then_2113:
-  call void @hkl_drop_std.string.String(ptr %slot_2109)
-  store i1 false, ptr %live_2110
-  br label %end_2114
-end_2114:
-  br label %step_2099
-step_2099:
-  %t_2115 = load i64, ptr %slot_2096
-  %t_2116 = add i64 %t_2115, 1
-  store i64 %t_2116, ptr %slot_2096
-  br label %for_2097
-end_2100:
-  store i1 false, ptr %live_434
-  %t_2117 = load %hkl_std.list.List__hklc.load.SourceFile, ptr %slot_433
-  store i1 false, ptr %live_2076
-  %t_2118 = load %hkl_hklc.ast.Module, ptr %slot_2075
-  store i1 false, ptr %live_440
-  %t_2119 = load %hkl_std.list.List__hklc.ast.Diag, ptr %slot_439
-  store i1 false, ptr %live_1479
-  %t_2120 = load %hkl_hklc.load.Link, ptr %slot_1478
-  store i1 false, ptr %live_1158
-  %t_2121 = load %hkl_std.string.String, ptr %slot_1157
-  store i1 false, ptr %live_1713
-  %t_2122 = load %hkl_hklc.ast.CodeUnits, ptr %slot_1712
-  store i1 false, ptr %live_1198
-  %t_2123 = load %hkl_std.string.String, ptr %slot_1197
-  store i1 false, ptr %live_2085
-  %t_2124 = load %hkl_std.string.String, ptr %slot_2084
-  store i1 false, ptr %live_2091
-  %t_2125 = load %hkl_std.list.List__std.string.String, ptr %slot_2090
-  %t_2126 = insertvalue %hkl_hklc.load.Loaded zeroinitializer, %hkl_std.list.List__hklc.load.SourceFile %t_2117, 0
-  %t_2127 = insertvalue %hkl_hklc.load.Loaded %t_2126, %hkl_hklc.ast.Module %t_2118, 1
-  %t_2128 = insertvalue %hkl_hklc.load.Loaded %t_2127, %hkl_std.list.List__hklc.ast.Diag %t_2119, 2
-  %t_2129 = insertvalue %hkl_hklc.load.Loaded %t_2128, %hkl_hklc.load.Link %t_2120, 3
-  %t_2130 = insertvalue %hkl_hklc.load.Loaded %t_2129, %hkl_std.string.String %t_2121, 4
-  %t_2131 = insertvalue %hkl_hklc.load.Loaded %t_2130, %hkl_hklc.ast.CodeUnits %t_2122, 5
-  %t_2132 = insertvalue %hkl_hklc.load.Loaded %t_2131, %hkl_std.string.String %t_2123, 6
-  %t_2133 = insertvalue %hkl_hklc.load.Loaded %t_2132, %hkl_std.string.String %t_2124, 7
-  %t_2134 = insertvalue %hkl_hklc.load.Loaded %t_2133, %hkl_std.list.List__std.string.String %t_2125, 8
-  %t_2135 = load i1, ptr %live_2091
-  br i1 %t_2135, label %then_2136, label %end_2137
-then_2136:
-  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_2090)
-  store i1 false, ptr %live_2091
-  br label %end_2137
-end_2137:
-  %t_2138 = load i1, ptr %live_2088
-  br i1 %t_2138, label %then_2139, label %end_2140
-then_2139:
-  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_2087)
-  store i1 false, ptr %live_2088
-  br label %end_2140
-end_2140:
-  %t_2141 = load i1, ptr %live_2085
-  br i1 %t_2141, label %then_2142, label %end_2143
-then_2142:
-  call void @hkl_drop_std.string.String(ptr %slot_2084)
-  store i1 false, ptr %live_2085
-  br label %end_2143
-end_2143:
-  %t_2144 = load i1, ptr %live_2082
-  br i1 %t_2144, label %then_2145, label %end_2146
-then_2145:
-  call void @hkl_drop_std.string.String(ptr %slot_2081)
-  store i1 false, ptr %live_2082
-  br label %end_2146
+  %t_2027 = load i1, ptr %live_1827
+  br i1 %t_2027, label %then_2028, label %end_2029
+then_2028:
+  call void @hkl_drop_hklc.ast.CodeUnits(ptr %slot_1826)
+  store i1 false, ptr %live_1827
+  br label %end_2029
+end_2029:
+  %t_2030 = load i1, ptr %live_1820
+  br i1 %t_2030, label %then_2031, label %end_2032
+then_2031:
+  call void @hkl_drop_hklc.ast.Module(ptr %slot_1819)
+  store i1 false, ptr %live_1820
+  br label %end_2032
+end_2032:
+  %t_2033 = load i1, ptr %live_1816
+  br i1 %t_2033, label %then_2034, label %end_2035
+then_2034:
+  call void @hkl_drop_std.list.List__hklc.ast.Item(ptr %slot_1815)
+  store i1 false, ptr %live_1816
+  br label %end_2035
+end_2035:
+  br label %end_1812
+end_1812:
+  %t_2036 = call %hkl_std.list.List__hklc.ast.Item @hkl_m_std.list.List__hklc.ast.Item_new()
+  store %hkl_std.list.List__hklc.ast.Item %t_2036, ptr %slot_2037
+  store i1 true, ptr %live_2038
+  store i1 false, ptr %live_2038
+  %t_2039 = load %hkl_std.list.List__hklc.ast.Item, ptr %slot_2037
+  store %hkl_std.list.List__hklc.ast.Item %t_2039, ptr %slot_2040
+  store i1 true, ptr %live_2041
+  %t_2042 = call %hkl_std.list.List__int64 @hkl_m_std.list.List__int64_new()
+  store %hkl_std.list.List__int64 %t_2042, ptr %slot_2043
+  store i1 true, ptr %live_2044
+  store i1 false, ptr %live_2044
+  %t_2045 = load %hkl_std.list.List__int64, ptr %slot_2043
+  store %hkl_std.list.List__int64 %t_2045, ptr %slot_2046
+  store i1 true, ptr %live_2047
+  %t_2048 = call %hkl_std.list.List__std.list.List__hklc.ast.FileImport @hkl_m_std.list.List__std.list.List__hklc.ast.FileImport_new()
+  store %hkl_std.list.List__std.list.List__hklc.ast.FileImport %t_2048, ptr %slot_2049
+  store i1 true, ptr %live_2050
+  store i1 false, ptr %live_2050
+  %t_2051 = load %hkl_std.list.List__std.list.List__hklc.ast.FileImport, ptr %slot_2049
+  store %hkl_std.list.List__std.list.List__hklc.ast.FileImport %t_2051, ptr %slot_2052
+  store i1 true, ptr %live_2053
+  %t_2054 = call %hkl_std.list.List__int64 @hkl_m_std.list.List__int64_new()
+  store %hkl_std.list.List__int64 %t_2054, ptr %slot_2055
+  store i1 true, ptr %live_2056
+  store i1 false, ptr %live_2056
+  %t_2057 = load %hkl_std.list.List__int64, ptr %slot_2055
+  store %hkl_std.list.List__int64 %t_2057, ptr %slot_2058
+  store i1 true, ptr %live_2059
+  %t_2060 = call i64 @hkl_m_std.list.List__hklc.link.LinkFile_len(ptr %slot_515)
+  store i64 %t_2060, ptr %slot_2061
+  %t_2062 = load i64, ptr %slot_2061
+  store i64 0, ptr %slot_2063
+  br label %for_2064
+for_2064:
+  %t_2068 = load i64, ptr %slot_2063
+  %t_2069 = icmp slt i64 %t_2068, %t_2062
+  br i1 %t_2069, label %body_2065, label %end_2067
+body_2065:
+  %t_2070 = load i64, ptr %slot_2063
+  %t_2071 = call ptr @hkl_m_std.list.List__hklc.load.SourceFile_at(ptr %slot_475, i64 %t_2070)
+  %t_2072 = getelementptr %hkl_hklc.load.SourceFile, ptr %t_2071, i32 0, i32 1
+  %t_2073 = load i64, ptr %t_2072
+  call void @hkl_m_std.list.List__int64_push(ptr %slot_2046, i64 %t_2073)
+  %t_2074 = load i64, ptr %slot_2063
+  %t_2075 = call ptr @hkl_m_std.list.List__hklc.link.LinkFile_at(ptr %slot_515, i64 %t_2074)
+  %t_2076 = getelementptr %hkl_hklc.link.LinkFile, ptr %t_2075, i32 0, i32 2
+  %t_2077 = load i64, ptr %t_2076
+  call void @hkl_m_std.list.List__int64_push(ptr %slot_2058, i64 %t_2077)
+  %t_2078 = call %hkl_std.list.List__hklc.ast.FileImport @hkl_m_std.list.List__hklc.ast.FileImport_new()
+  store %hkl_std.list.List__hklc.ast.FileImport %t_2078, ptr %slot_2079
+  store i1 true, ptr %live_2080
+  store i1 false, ptr %live_2080
+  %t_2081 = load %hkl_std.list.List__hklc.ast.FileImport, ptr %slot_2079
+  store %hkl_std.list.List__hklc.ast.FileImport %t_2081, ptr %slot_2082
+  store i1 true, ptr %live_2083
+  %t_2084 = load i64, ptr %slot_2063
+  %t_2085 = call ptr @hkl_m_std.list.List__hklc.link.LinkFile_at(ptr %slot_515, i64 %t_2084)
+  %t_2086 = getelementptr %hkl_hklc.link.LinkFile, ptr %t_2085, i32 0, i32 1
+  %t_2087 = call i64 @hkl_m_std.list.List__hklc.link.LinkImport_len(ptr %t_2086)
+  store i64 %t_2087, ptr %slot_2088
+  %t_2089 = load i64, ptr %slot_2088
+  store i64 0, ptr %slot_2090
+  br label %for_2091
+for_2091:
+  %t_2095 = load i64, ptr %slot_2090
+  %t_2096 = icmp slt i64 %t_2095, %t_2089
+  br i1 %t_2096, label %body_2092, label %end_2094
+body_2092:
+  %t_2097 = load i64, ptr %slot_2063
+  %t_2098 = call ptr @hkl_m_std.list.List__hklc.link.LinkFile_at(ptr %slot_515, i64 %t_2097)
+  %t_2099 = getelementptr %hkl_hklc.link.LinkFile, ptr %t_2098, i32 0, i32 1
+  %t_2100 = load i64, ptr %slot_2090
+  %t_2101 = call ptr @hkl_m_std.list.List__hklc.link.LinkImport_at(ptr %t_2099, i64 %t_2100)
+  %t_2102 = getelementptr %hkl_hklc.link.LinkImport, ptr %t_2101, i32 0, i32 1
+  %t_2103 = load i64, ptr %t_2102
+  %t_2104 = load i64, ptr %slot_2063
+  %t_2105 = call ptr @hkl_m_std.list.List__hklc.link.LinkFile_at(ptr %slot_515, i64 %t_2104)
+  %t_2106 = getelementptr %hkl_hklc.link.LinkFile, ptr %t_2105, i32 0, i32 1
+  %t_2107 = load i64, ptr %slot_2090
+  %t_2108 = call ptr @hkl_m_std.list.List__hklc.link.LinkImport_at(ptr %t_2106, i64 %t_2107)
+  %t_2109 = getelementptr %hkl_hklc.link.LinkImport, ptr %t_2108, i32 0, i32 2
+  %t_2110 = call { i1, %hkl_std.list.List__std.string.String } @hkl_f_hklc.load.copy_listed(ptr %t_2109)
+  store { i1, %hkl_std.list.List__std.string.String } %t_2110, ptr %slot_2111
+  store i1 true, ptr %live_2112
+  %t_2113 = load { i1, %hkl_std.list.List__std.string.String }, ptr %slot_2111
+  store i1 false, ptr %live_2112
+  %t_2114 = insertvalue %hkl_hklc.ast.FileImport zeroinitializer, i64 %t_2103, 0
+  %t_2115 = insertvalue %hkl_hklc.ast.FileImport %t_2114, { i1, %hkl_std.list.List__std.string.String } %t_2113, 1
+  call void @hkl_m_std.list.List__hklc.ast.FileImport_push(ptr %slot_2082, %hkl_hklc.ast.FileImport %t_2115)
+  %t_2116 = load i1, ptr %live_2112
+  br i1 %t_2116, label %then_2117, label %end_2118
+then_2117:
+  call void @hkl_drop_opt_std.list.List__std.string.String(ptr %slot_2111)
+  store i1 false, ptr %live_2112
+  br label %end_2118
+end_2118:
+  br label %step_2093
+step_2093:
+  %t_2119 = load i64, ptr %slot_2090
+  %t_2120 = add i64 %t_2119, 1
+  store i64 %t_2120, ptr %slot_2090
+  br label %for_2091
+end_2094:
+  store i1 false, ptr %live_2083
+  %t_2121 = load %hkl_std.list.List__hklc.ast.FileImport, ptr %slot_2082
+  call void @hkl_m_std.list.List__std.list.List__hklc.ast.FileImport_push(ptr %slot_2052, %hkl_std.list.List__hklc.ast.FileImport %t_2121)
+  %t_2122 = load i64, ptr %slot_2063
+  %t_2123 = call ptr @hkl_m_std.list.List__hklc.link.LinkFile_at(ptr %slot_515, i64 %t_2122)
+  %t_2124 = getelementptr %hkl_hklc.link.LinkFile, ptr %t_2123, i32 0, i32 0
+  call void @hkl_f_hklc.load.move_all(ptr %t_2124, ptr %slot_2040)
+  %t_2125 = load i1, ptr %live_2083
+  br i1 %t_2125, label %then_2126, label %end_2127
+then_2126:
+  call void @hkl_drop_std.list.List__hklc.ast.FileImport(ptr %slot_2082)
+  store i1 false, ptr %live_2083
+  br label %end_2127
+end_2127:
+  %t_2128 = load i1, ptr %live_2080
+  br i1 %t_2128, label %then_2129, label %end_2130
+then_2129:
+  call void @hkl_drop_std.list.List__hklc.ast.FileImport(ptr %slot_2079)
+  store i1 false, ptr %live_2080
+  br label %end_2130
+end_2130:
+  br label %step_2066
+step_2066:
+  %t_2131 = load i64, ptr %slot_2063
+  %t_2132 = add i64 %t_2131, 1
+  store i64 %t_2132, ptr %slot_2063
+  br label %for_2064
+end_2067:
+  %t_2133 = call %hkl_std.list.List__std.list.List__std.string.String @hkl_m_std.list.List__std.list.List__std.string.String_new()
+  store %hkl_std.list.List__std.list.List__std.string.String %t_2133, ptr %slot_2134
+  store i1 true, ptr %live_2135
+  store i1 false, ptr %live_2135
+  %t_2136 = load %hkl_std.list.List__std.list.List__std.string.String, ptr %slot_2134
+  store %hkl_std.list.List__std.list.List__std.string.String %t_2136, ptr %slot_2137
+  store i1 true, ptr %live_2138
+  %t_2139 = call i64 @hkl_m_std.list.List__hklc.load.Pending_len(ptr %slot_614)
+  store i64 %t_2139, ptr %slot_2140
+  %t_2141 = load i64, ptr %slot_2140
+  store i64 0, ptr %slot_2142
+  br label %for_2143
+for_2143:
+  %t_2147 = load i64, ptr %slot_2142
+  %t_2148 = icmp slt i64 %t_2147, %t_2141
+  br i1 %t_2148, label %body_2144, label %end_2146
+body_2144:
+  %t_2149 = load i64, ptr %slot_2142
+  %t_2150 = call ptr @hkl_m_std.list.List__hklc.load.Pending_at(ptr %slot_614, i64 %t_2149)
+  %t_2151 = call %hkl_std.list.List__std.string.String @hkl_f_hklc.load.import_paths_of(ptr %t_2150, ptr %slot_487)
+  store %hkl_std.list.List__std.string.String %t_2151, ptr %slot_2152
+  store i1 true, ptr %live_2153
+  %t_2154 = load %hkl_std.list.List__std.string.String, ptr %slot_2152
+  store i1 false, ptr %live_2153
+  call void @hkl_m_std.list.List__std.list.List__std.string.String_push(ptr %slot_2137, %hkl_std.list.List__std.string.String %t_2154)
+  %t_2155 = load i1, ptr %live_2153
+  br i1 %t_2155, label %then_2156, label %end_2157
+then_2156:
+  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_2152)
+  store i1 false, ptr %live_2153
+  br label %end_2157
+end_2157:
+  br label %step_2145
+step_2145:
+  %t_2158 = load i64, ptr %slot_2142
+  %t_2159 = add i64 %t_2158, 1
+  store i64 %t_2159, ptr %slot_2142
+  br label %for_2143
 end_2146:
-  %t_2147 = load i1, ptr %live_2076
-  br i1 %t_2147, label %then_2148, label %end_2149
-then_2148:
-  call void @hkl_drop_hklc.ast.Module(ptr %slot_2075)
-  store i1 false, ptr %live_2076
-  br label %end_2149
-end_2149:
-  %t_2150 = load i1, ptr %live_2064
-  br i1 %t_2150, label %then_2151, label %end_2152
-then_2151:
-  call void @hkl_drop_std.list.List__hklc.ast.Written(ptr %slot_2063)
-  store i1 false, ptr %live_2064
-  br label %end_2152
-end_2152:
-  %t_2153 = load i1, ptr %live_2034
-  br i1 %t_2153, label %then_2154, label %end_2155
-then_2154:
-  call void @hkl_drop_std.list.List__std.list.List__std.string.String(ptr %slot_2033)
-  store i1 false, ptr %live_2034
-  br label %end_2155
-end_2155:
-  %t_2156 = load i1, ptr %live_2031
-  br i1 %t_2156, label %then_2157, label %end_2158
-then_2157:
-  call void @hkl_drop_std.list.List__std.list.List__std.string.String(ptr %slot_2030)
-  store i1 false, ptr %live_2031
-  br label %end_2158
-end_2158:
-  %t_2159 = load i1, ptr %live_1955
-  br i1 %t_2159, label %then_2160, label %end_2161
-then_2160:
-  call void @hkl_drop_std.list.List__int64(ptr %slot_1954)
-  store i1 false, ptr %live_1955
-  br label %end_2161
-end_2161:
-  %t_2162 = load i1, ptr %live_1952
-  br i1 %t_2162, label %then_2163, label %end_2164
-then_2163:
-  call void @hkl_drop_std.list.List__int64(ptr %slot_1951)
-  store i1 false, ptr %live_1952
-  br label %end_2164
-end_2164:
-  %t_2165 = load i1, ptr %live_1949
-  br i1 %t_2165, label %then_2166, label %end_2167
-then_2166:
-  call void @hkl_drop_std.list.List__std.list.List__hklc.ast.FileImport(ptr %slot_1948)
-  store i1 false, ptr %live_1949
-  br label %end_2167
-end_2167:
-  %t_2168 = load i1, ptr %live_1946
-  br i1 %t_2168, label %then_2169, label %end_2170
-then_2169:
-  call void @hkl_drop_std.list.List__std.list.List__hklc.ast.FileImport(ptr %slot_1945)
-  store i1 false, ptr %live_1946
-  br label %end_2170
-end_2170:
-  %t_2171 = load i1, ptr %live_1943
-  br i1 %t_2171, label %then_2172, label %end_2173
-then_2172:
-  call void @hkl_drop_std.list.List__int64(ptr %slot_1942)
-  store i1 false, ptr %live_1943
-  br label %end_2173
-end_2173:
-  %t_2174 = load i1, ptr %live_1940
-  br i1 %t_2174, label %then_2175, label %end_2176
-then_2175:
-  call void @hkl_drop_std.list.List__int64(ptr %slot_1939)
-  store i1 false, ptr %live_1940
-  br label %end_2176
-end_2176:
-  %t_2177 = load i1, ptr %live_1937
-  br i1 %t_2177, label %then_2178, label %end_2179
-then_2178:
-  call void @hkl_drop_std.list.List__hklc.ast.Item(ptr %slot_1936)
-  store i1 false, ptr %live_1937
-  br label %end_2179
-end_2179:
-  %t_2180 = load i1, ptr %live_1934
-  br i1 %t_2180, label %then_2181, label %end_2182
-then_2181:
-  call void @hkl_drop_std.list.List__hklc.ast.Item(ptr %slot_1933)
-  store i1 false, ptr %live_1934
-  br label %end_2182
-end_2182:
-  %t_2183 = load i1, ptr %live_1713
-  br i1 %t_2183, label %then_2184, label %end_2185
-then_2184:
-  call void @hkl_drop_hklc.ast.CodeUnits(ptr %slot_1712)
-  store i1 false, ptr %live_1713
-  br label %end_2185
-end_2185:
-  %t_2186 = load i1, ptr %live_1710
-  br i1 %t_2186, label %then_2187, label %end_2188
-then_2187:
-  call void @hkl_drop_hklc.ast.CodeUnits(ptr %slot_1709)
-  store i1 false, ptr %live_1710
-  br label %end_2188
-end_2188:
-  %t_2189 = load i1, ptr %live_1656
-  br i1 %t_2189, label %then_2190, label %end_2191
-then_2190:
-  call void @hkl_drop_std.list.List__hklc.token.Span(ptr %slot_1655)
-  store i1 false, ptr %live_1656
-  br label %end_2191
-end_2191:
-  %t_2192 = load i1, ptr %live_1653
-  br i1 %t_2192, label %then_2193, label %end_2194
-then_2193:
-  call void @hkl_drop_std.list.List__hklc.token.Span(ptr %slot_1652)
-  store i1 false, ptr %live_1653
-  br label %end_2194
-end_2194:
-  %t_2195 = load i1, ptr %live_1650
-  br i1 %t_2195, label %then_2196, label %end_2197
-then_2196:
-  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_1649)
-  store i1 false, ptr %live_1650
-  br label %end_2197
-end_2197:
-  %t_2198 = load i1, ptr %live_1647
-  br i1 %t_2198, label %then_2199, label %end_2200
-then_2199:
-  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_1646)
-  store i1 false, ptr %live_1647
-  br label %end_2200
-end_2200:
-  %t_2201 = load i1, ptr %live_1644
-  br i1 %t_2201, label %then_2202, label %end_2203
-then_2202:
-  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_1643)
-  store i1 false, ptr %live_1644
-  br label %end_2203
-end_2203:
-  %t_2204 = load i1, ptr %live_1641
-  br i1 %t_2204, label %then_2205, label %end_2206
-then_2205:
-  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_1640)
-  store i1 false, ptr %live_1641
-  br label %end_2206
-end_2206:
-  %t_2207 = load i1, ptr %live_1628
-  br i1 %t_2207, label %then_2208, label %end_2209
-then_2208:
-  call void @hkl_drop_std.string.String(ptr %slot_1627)
-  store i1 false, ptr %live_1628
-  br label %end_2209
-end_2209:
-  %t_2210 = load i1, ptr %live_1625
-  br i1 %t_2210, label %then_2211, label %end_2212
-then_2211:
-  call void @hkl_drop_std.string.String(ptr %slot_1624)
-  store i1 false, ptr %live_1625
-  br label %end_2212
-end_2212:
-  %t_2213 = load i1, ptr %live_1479
-  br i1 %t_2213, label %then_2214, label %end_2215
-then_2214:
-  call void @hkl_drop_hklc.load.Link(ptr %slot_1478)
-  store i1 false, ptr %live_1479
-  br label %end_2215
-end_2215:
-  %t_2216 = load i1, ptr %live_1476
+  store i1 false, ptr %live_2041
+  %t_2160 = load %hkl_std.list.List__hklc.ast.Item, ptr %slot_2040
+  store i1 false, ptr %live_2047
+  %t_2161 = load %hkl_std.list.List__int64, ptr %slot_2046
+  store i1 false, ptr %live_2053
+  %t_2162 = load %hkl_std.list.List__std.list.List__hklc.ast.FileImport, ptr %slot_2052
+  store i1 false, ptr %live_522
+  %t_2163 = load %hkl_std.list.List__std.string.String, ptr %slot_521
+  store i1 false, ptr %live_2059
+  %t_2164 = load %hkl_std.list.List__int64, ptr %slot_2058
+  %t_2165 = load i64, ptr %slot_1713
+  %t_2166 = call %hkl_std.list.List__hklc.ast.Written @hkl_m_std.list.List__hklc.ast.Written_new()
+  store %hkl_std.list.List__hklc.ast.Written %t_2166, ptr %slot_2167
+  store i1 true, ptr %live_2168
+  %t_2169 = load %hkl_std.list.List__hklc.ast.Written, ptr %slot_2167
+  store i1 false, ptr %live_2138
+  %t_2170 = load %hkl_std.list.List__std.list.List__std.string.String, ptr %slot_2137
+  store i1 false, ptr %live_2168
+  %t_2171 = insertvalue %hkl_hklc.ast.Module zeroinitializer, %hkl_std.list.List__hklc.ast.Item %t_2160, 0
+  %t_2172 = insertvalue %hkl_hklc.ast.Module %t_2171, %hkl_std.list.List__int64 %t_2161, 1
+  %t_2173 = insertvalue %hkl_hklc.ast.Module %t_2172, %hkl_std.list.List__std.list.List__hklc.ast.FileImport %t_2162, 2
+  %t_2174 = insertvalue %hkl_hklc.ast.Module %t_2173, %hkl_std.list.List__std.string.String %t_2163, 3
+  %t_2175 = insertvalue %hkl_hklc.ast.Module %t_2174, %hkl_std.list.List__int64 %t_2164, 4
+  %t_2176 = insertvalue %hkl_hklc.ast.Module %t_2175, i64 %t_2165, 5
+  %t_2177 = insertvalue %hkl_hklc.ast.Module %t_2176, %hkl_std.list.List__hklc.ast.Written %t_2169, 6
+  %t_2178 = insertvalue %hkl_hklc.ast.Module %t_2177, %hkl_std.list.List__std.list.List__std.string.String %t_2170, 7
+  store %hkl_hklc.ast.Module %t_2178, ptr %slot_2179
+  store i1 true, ptr %live_2180
+  %t_2181 = call ptr @hkl_m_std.list.List__std.string.String_at(ptr %slot_1735, i64 0)
+  %t_2182 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_2181)
+  store { ptr, i64 } %t_2182, ptr %slot_2183
+  %t_2184 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_2183)
+  store %hkl_std.string.String %t_2184, ptr %slot_2185
+  store i1 true, ptr %live_2186
+  store i1 false, ptr %live_2186
+  %t_2187 = load %hkl_std.string.String, ptr %slot_2185
+  store %hkl_std.string.String %t_2187, ptr %slot_2188
+  store i1 true, ptr %live_2189
+  %t_2190 = call %hkl_std.list.List__std.string.String @hkl_m_std.list.List__std.string.String_new()
+  store %hkl_std.list.List__std.string.String %t_2190, ptr %slot_2191
+  store i1 true, ptr %live_2192
+  store i1 false, ptr %live_2192
+  %t_2193 = load %hkl_std.list.List__std.string.String, ptr %slot_2191
+  store %hkl_std.list.List__std.string.String %t_2193, ptr %slot_2194
+  store i1 true, ptr %live_2195
+  %t_2196 = getelementptr %hkl_hklc.packages.PackageGraph, ptr %slot_279, i32 0, i32 2
+  %t_2197 = call i64 @hkl_m_std.list.List__std.string.String_len(ptr %t_2196)
+  store i64 %t_2197, ptr %slot_2198
+  %t_2199 = load i64, ptr %slot_2198
+  store i64 0, ptr %slot_2200
+  br label %for_2201
+for_2201:
+  %t_2205 = load i64, ptr %slot_2200
+  %t_2206 = icmp slt i64 %t_2205, %t_2199
+  br i1 %t_2206, label %body_2202, label %end_2204
+body_2202:
+  %t_2207 = getelementptr %hkl_hklc.packages.PackageGraph, ptr %slot_279, i32 0, i32 2
+  %t_2208 = load i64, ptr %slot_2200
+  %t_2209 = call ptr @hkl_m_std.list.List__std.string.String_at(ptr %t_2207, i64 %t_2208)
+  %t_2210 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %t_2209)
+  store { ptr, i64 } %t_2210, ptr %slot_2211
+  %t_2212 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_2211)
+  store %hkl_std.string.String %t_2212, ptr %slot_2213
+  store i1 true, ptr %live_2214
+  %t_2215 = load %hkl_std.string.String, ptr %slot_2213
+  store i1 false, ptr %live_2214
+  call void @hkl_m_std.list.List__std.string.String_push(ptr %slot_2194, %hkl_std.string.String %t_2215)
+  %t_2216 = load i1, ptr %live_2214
   br i1 %t_2216, label %then_2217, label %end_2218
 then_2217:
-  call void @hkl_drop_hklc.load.Link(ptr %slot_1475)
-  store i1 false, ptr %live_1476
+  call void @hkl_drop_std.string.String(ptr %slot_2213)
+  store i1 false, ptr %live_2214
   br label %end_2218
 end_2218:
-  %t_2219 = load i1, ptr %live_1198
-  br i1 %t_2219, label %then_2220, label %end_2221
-then_2220:
-  call void @hkl_drop_std.string.String(ptr %slot_1197)
-  store i1 false, ptr %live_1198
-  br label %end_2221
-end_2221:
-  %t_2222 = load i1, ptr %live_1195
-  br i1 %t_2222, label %then_2223, label %end_2224
-then_2223:
-  call void @hkl_drop_std.string.String(ptr %slot_1194)
-  store i1 false, ptr %live_1195
-  br label %end_2224
-end_2224:
-  %t_2225 = load i1, ptr %live_1170
-  br i1 %t_2225, label %then_2226, label %end_2227
-then_2226:
-  call void @hkl_drop_std.string.String(ptr %slot_1169)
-  store i1 false, ptr %live_1170
-  br label %end_2227
-end_2227:
-  %t_2228 = load i1, ptr %live_1167
-  br i1 %t_2228, label %then_2229, label %end_2230
-then_2229:
-  call void @hkl_drop_std.string.String(ptr %slot_1166)
-  store i1 false, ptr %live_1167
-  br label %end_2230
-end_2230:
-  %t_2231 = load i1, ptr %live_1158
-  br i1 %t_2231, label %then_2232, label %end_2233
-then_2232:
-  call void @hkl_drop_std.string.String(ptr %slot_1157)
-  store i1 false, ptr %live_1158
-  br label %end_2233
-end_2233:
-  %t_2234 = load i1, ptr %live_1155
-  br i1 %t_2234, label %then_2235, label %end_2236
-then_2235:
-  call void @hkl_drop_std.string.String(ptr %slot_1154)
-  store i1 false, ptr %live_1155
-  br label %end_2236
-end_2236:
-  %t_2237 = load i1, ptr %live_538
-  br i1 %t_2237, label %then_2238, label %end_2239
-then_2238:
-  call void @hkl_drop_std.list.List__hklc.load.Pending(ptr %slot_537)
+  br label %step_2203
+step_2203:
+  %t_2219 = load i64, ptr %slot_2200
+  %t_2220 = add i64 %t_2219, 1
+  store i64 %t_2220, ptr %slot_2200
+  br label %for_2201
+end_2204:
+  store i1 false, ptr %live_476
+  %t_2221 = load %hkl_std.list.List__hklc.load.SourceFile, ptr %slot_475
+  store i1 false, ptr %live_2180
+  %t_2222 = load %hkl_hklc.ast.Module, ptr %slot_2179
+  store i1 false, ptr %live_482
+  %t_2223 = load %hkl_std.list.List__hklc.ast.Diag, ptr %slot_481
+  store i1 false, ptr %live_1571
+  %t_2224 = load %hkl_hklc.load.Link, ptr %slot_1570
+  store i1 false, ptr %live_1238
+  %t_2225 = load %hkl_std.string.String, ptr %slot_1237
+  store i1 false, ptr %live_1805
+  %t_2226 = load %hkl_hklc.ast.CodeUnits, ptr %slot_1804
+  store i1 false, ptr %live_1278
+  %t_2227 = load %hkl_std.string.String, ptr %slot_1277
+  store i1 false, ptr %live_2189
+  %t_2228 = load %hkl_std.string.String, ptr %slot_2188
+  store i1 false, ptr %live_2195
+  %t_2229 = load %hkl_std.list.List__std.string.String, ptr %slot_2194
+  %t_2230 = insertvalue %hkl_hklc.load.Loaded zeroinitializer, %hkl_std.list.List__hklc.load.SourceFile %t_2221, 0
+  %t_2231 = insertvalue %hkl_hklc.load.Loaded %t_2230, %hkl_hklc.ast.Module %t_2222, 1
+  %t_2232 = insertvalue %hkl_hklc.load.Loaded %t_2231, %hkl_std.list.List__hklc.ast.Diag %t_2223, 2
+  %t_2233 = insertvalue %hkl_hklc.load.Loaded %t_2232, %hkl_hklc.load.Link %t_2224, 3
+  %t_2234 = insertvalue %hkl_hklc.load.Loaded %t_2233, %hkl_std.string.String %t_2225, 4
+  %t_2235 = insertvalue %hkl_hklc.load.Loaded %t_2234, %hkl_hklc.ast.CodeUnits %t_2226, 5
+  %t_2236 = insertvalue %hkl_hklc.load.Loaded %t_2235, %hkl_std.string.String %t_2227, 6
+  %t_2237 = insertvalue %hkl_hklc.load.Loaded %t_2236, %hkl_std.string.String %t_2228, 7
+  %t_2238 = insertvalue %hkl_hklc.load.Loaded %t_2237, %hkl_std.list.List__std.string.String %t_2229, 8
+  %t_2239 = load i1, ptr %live_2195
+  br i1 %t_2239, label %then_2240, label %end_2241
+then_2240:
+  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_2194)
+  store i1 false, ptr %live_2195
+  br label %end_2241
+end_2241:
+  %t_2242 = load i1, ptr %live_2192
+  br i1 %t_2242, label %then_2243, label %end_2244
+then_2243:
+  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_2191)
+  store i1 false, ptr %live_2192
+  br label %end_2244
+end_2244:
+  %t_2245 = load i1, ptr %live_2189
+  br i1 %t_2245, label %then_2246, label %end_2247
+then_2246:
+  call void @hkl_drop_std.string.String(ptr %slot_2188)
+  store i1 false, ptr %live_2189
+  br label %end_2247
+end_2247:
+  %t_2248 = load i1, ptr %live_2186
+  br i1 %t_2248, label %then_2249, label %end_2250
+then_2249:
+  call void @hkl_drop_std.string.String(ptr %slot_2185)
+  store i1 false, ptr %live_2186
+  br label %end_2250
+end_2250:
+  %t_2251 = load i1, ptr %live_2180
+  br i1 %t_2251, label %then_2252, label %end_2253
+then_2252:
+  call void @hkl_drop_hklc.ast.Module(ptr %slot_2179)
+  store i1 false, ptr %live_2180
+  br label %end_2253
+end_2253:
+  %t_2254 = load i1, ptr %live_2168
+  br i1 %t_2254, label %then_2255, label %end_2256
+then_2255:
+  call void @hkl_drop_std.list.List__hklc.ast.Written(ptr %slot_2167)
+  store i1 false, ptr %live_2168
+  br label %end_2256
+end_2256:
+  %t_2257 = load i1, ptr %live_2138
+  br i1 %t_2257, label %then_2258, label %end_2259
+then_2258:
+  call void @hkl_drop_std.list.List__std.list.List__std.string.String(ptr %slot_2137)
+  store i1 false, ptr %live_2138
+  br label %end_2259
+end_2259:
+  %t_2260 = load i1, ptr %live_2135
+  br i1 %t_2260, label %then_2261, label %end_2262
+then_2261:
+  call void @hkl_drop_std.list.List__std.list.List__std.string.String(ptr %slot_2134)
+  store i1 false, ptr %live_2135
+  br label %end_2262
+end_2262:
+  %t_2263 = load i1, ptr %live_2059
+  br i1 %t_2263, label %then_2264, label %end_2265
+then_2264:
+  call void @hkl_drop_std.list.List__int64(ptr %slot_2058)
+  store i1 false, ptr %live_2059
+  br label %end_2265
+end_2265:
+  %t_2266 = load i1, ptr %live_2056
+  br i1 %t_2266, label %then_2267, label %end_2268
+then_2267:
+  call void @hkl_drop_std.list.List__int64(ptr %slot_2055)
+  store i1 false, ptr %live_2056
+  br label %end_2268
+end_2268:
+  %t_2269 = load i1, ptr %live_2053
+  br i1 %t_2269, label %then_2270, label %end_2271
+then_2270:
+  call void @hkl_drop_std.list.List__std.list.List__hklc.ast.FileImport(ptr %slot_2052)
+  store i1 false, ptr %live_2053
+  br label %end_2271
+end_2271:
+  %t_2272 = load i1, ptr %live_2050
+  br i1 %t_2272, label %then_2273, label %end_2274
+then_2273:
+  call void @hkl_drop_std.list.List__std.list.List__hklc.ast.FileImport(ptr %slot_2049)
+  store i1 false, ptr %live_2050
+  br label %end_2274
+end_2274:
+  %t_2275 = load i1, ptr %live_2047
+  br i1 %t_2275, label %then_2276, label %end_2277
+then_2276:
+  call void @hkl_drop_std.list.List__int64(ptr %slot_2046)
+  store i1 false, ptr %live_2047
+  br label %end_2277
+end_2277:
+  %t_2278 = load i1, ptr %live_2044
+  br i1 %t_2278, label %then_2279, label %end_2280
+then_2279:
+  call void @hkl_drop_std.list.List__int64(ptr %slot_2043)
+  store i1 false, ptr %live_2044
+  br label %end_2280
+end_2280:
+  %t_2281 = load i1, ptr %live_2041
+  br i1 %t_2281, label %then_2282, label %end_2283
+then_2282:
+  call void @hkl_drop_std.list.List__hklc.ast.Item(ptr %slot_2040)
+  store i1 false, ptr %live_2041
+  br label %end_2283
+end_2283:
+  %t_2284 = load i1, ptr %live_2038
+  br i1 %t_2284, label %then_2285, label %end_2286
+then_2285:
+  call void @hkl_drop_std.list.List__hklc.ast.Item(ptr %slot_2037)
+  store i1 false, ptr %live_2038
+  br label %end_2286
+end_2286:
+  %t_2287 = load i1, ptr %live_1805
+  br i1 %t_2287, label %then_2288, label %end_2289
+then_2288:
+  call void @hkl_drop_hklc.ast.CodeUnits(ptr %slot_1804)
+  store i1 false, ptr %live_1805
+  br label %end_2289
+end_2289:
+  %t_2290 = load i1, ptr %live_1802
+  br i1 %t_2290, label %then_2291, label %end_2292
+then_2291:
+  call void @hkl_drop_hklc.ast.CodeUnits(ptr %slot_1801)
+  store i1 false, ptr %live_1802
+  br label %end_2292
+end_2292:
+  %t_2293 = load i1, ptr %live_1748
+  br i1 %t_2293, label %then_2294, label %end_2295
+then_2294:
+  call void @hkl_drop_std.list.List__hklc.token.Span(ptr %slot_1747)
+  store i1 false, ptr %live_1748
+  br label %end_2295
+end_2295:
+  %t_2296 = load i1, ptr %live_1745
+  br i1 %t_2296, label %then_2297, label %end_2298
+then_2297:
+  call void @hkl_drop_std.list.List__hklc.token.Span(ptr %slot_1744)
+  store i1 false, ptr %live_1745
+  br label %end_2298
+end_2298:
+  %t_2299 = load i1, ptr %live_1742
+  br i1 %t_2299, label %then_2300, label %end_2301
+then_2300:
+  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_1741)
+  store i1 false, ptr %live_1742
+  br label %end_2301
+end_2301:
+  %t_2302 = load i1, ptr %live_1739
+  br i1 %t_2302, label %then_2303, label %end_2304
+then_2303:
+  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_1738)
+  store i1 false, ptr %live_1739
+  br label %end_2304
+end_2304:
+  %t_2305 = load i1, ptr %live_1736
+  br i1 %t_2305, label %then_2306, label %end_2307
+then_2306:
+  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_1735)
+  store i1 false, ptr %live_1736
+  br label %end_2307
+end_2307:
+  %t_2308 = load i1, ptr %live_1733
+  br i1 %t_2308, label %then_2309, label %end_2310
+then_2309:
+  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_1732)
+  store i1 false, ptr %live_1733
+  br label %end_2310
+end_2310:
+  %t_2311 = load i1, ptr %live_1720
+  br i1 %t_2311, label %then_2312, label %end_2313
+then_2312:
+  call void @hkl_drop_std.string.String(ptr %slot_1719)
+  store i1 false, ptr %live_1720
+  br label %end_2313
+end_2313:
+  %t_2314 = load i1, ptr %live_1717
+  br i1 %t_2314, label %then_2315, label %end_2316
+then_2315:
+  call void @hkl_drop_std.string.String(ptr %slot_1716)
+  store i1 false, ptr %live_1717
+  br label %end_2316
+end_2316:
+  %t_2317 = load i1, ptr %live_1571
+  br i1 %t_2317, label %then_2318, label %end_2319
+then_2318:
+  call void @hkl_drop_hklc.load.Link(ptr %slot_1570)
+  store i1 false, ptr %live_1571
+  br label %end_2319
+end_2319:
+  %t_2320 = load i1, ptr %live_1568
+  br i1 %t_2320, label %then_2321, label %end_2322
+then_2321:
+  call void @hkl_drop_hklc.load.Link(ptr %slot_1567)
+  store i1 false, ptr %live_1568
+  br label %end_2322
+end_2322:
+  %t_2323 = load i1, ptr %live_1278
+  br i1 %t_2323, label %then_2324, label %end_2325
+then_2324:
+  call void @hkl_drop_std.string.String(ptr %slot_1277)
+  store i1 false, ptr %live_1278
+  br label %end_2325
+end_2325:
+  %t_2326 = load i1, ptr %live_1275
+  br i1 %t_2326, label %then_2327, label %end_2328
+then_2327:
+  call void @hkl_drop_std.string.String(ptr %slot_1274)
+  store i1 false, ptr %live_1275
+  br label %end_2328
+end_2328:
+  %t_2329 = load i1, ptr %live_1250
+  br i1 %t_2329, label %then_2330, label %end_2331
+then_2330:
+  call void @hkl_drop_std.string.String(ptr %slot_1249)
+  store i1 false, ptr %live_1250
+  br label %end_2331
+end_2331:
+  %t_2332 = load i1, ptr %live_1247
+  br i1 %t_2332, label %then_2333, label %end_2334
+then_2333:
+  call void @hkl_drop_std.string.String(ptr %slot_1246)
+  store i1 false, ptr %live_1247
+  br label %end_2334
+end_2334:
+  %t_2335 = load i1, ptr %live_1238
+  br i1 %t_2335, label %then_2336, label %end_2337
+then_2336:
+  call void @hkl_drop_std.string.String(ptr %slot_1237)
+  store i1 false, ptr %live_1238
+  br label %end_2337
+end_2337:
+  %t_2338 = load i1, ptr %live_1235
+  br i1 %t_2338, label %then_2339, label %end_2340
+then_2339:
+  call void @hkl_drop_std.string.String(ptr %slot_1234)
+  store i1 false, ptr %live_1235
+  br label %end_2340
+end_2340:
+  %t_2341 = load i1, ptr %live_615
+  br i1 %t_2341, label %then_2342, label %end_2343
+then_2342:
+  call void @hkl_drop_std.list.List__hklc.load.Pending(ptr %slot_614)
+  store i1 false, ptr %live_615
+  br label %end_2343
+end_2343:
+  %t_2344 = load i1, ptr %live_612
+  br i1 %t_2344, label %then_2345, label %end_2346
+then_2345:
+  call void @hkl_drop_std.list.List__hklc.load.Pending(ptr %slot_611)
+  store i1 false, ptr %live_612
+  br label %end_2346
+end_2346:
+  %t_2347 = load i1, ptr %live_541
+  br i1 %t_2347, label %then_2348, label %end_2349
+then_2348:
+  call void @hkl_drop_std.string.String(ptr %slot_540)
+  store i1 false, ptr %live_541
+  br label %end_2349
+end_2349:
+  %t_2350 = load i1, ptr %live_538
+  br i1 %t_2350, label %then_2351, label %end_2352
+then_2351:
+  call void @hkl_drop_std.string.String(ptr %slot_537)
   store i1 false, ptr %live_538
-  br label %end_2239
-end_2239:
-  %t_2240 = load i1, ptr %live_535
-  br i1 %t_2240, label %then_2241, label %end_2242
-then_2241:
-  call void @hkl_drop_std.list.List__hklc.load.Pending(ptr %slot_534)
-  store i1 false, ptr %live_535
-  br label %end_2242
-end_2242:
-  %t_2243 = load i1, ptr %live_492
-  br i1 %t_2243, label %then_2244, label %end_2245
-then_2244:
-  call void @hkl_drop_std.list.List__hklc.load.Pending(ptr %slot_491)
-  store i1 false, ptr %live_492
-  br label %end_2245
-end_2245:
-  %t_2246 = load i1, ptr %live_489
-  br i1 %t_2246, label %then_2247, label %end_2248
-then_2247:
-  call void @hkl_drop_std.list.List__hklc.load.Pending(ptr %slot_488)
-  store i1 false, ptr %live_489
-  br label %end_2248
-end_2248:
-  %t_2249 = load i1, ptr %live_486
-  br i1 %t_2249, label %then_2250, label %end_2251
-then_2250:
-  call void @hkl_drop_std.list.List__std.list.List__hklc.load.Wanted(ptr %slot_485)
-  store i1 false, ptr %live_486
-  br label %end_2251
-end_2251:
-  %t_2252 = load i1, ptr %live_483
-  br i1 %t_2252, label %then_2253, label %end_2254
-then_2253:
-  call void @hkl_drop_std.list.List__std.list.List__hklc.load.Wanted(ptr %slot_482)
-  store i1 false, ptr %live_483
-  br label %end_2254
-end_2254:
-  %t_2255 = load i1, ptr %live_480
-  br i1 %t_2255, label %then_2256, label %end_2257
-then_2256:
-  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_479)
-  store i1 false, ptr %live_480
-  br label %end_2257
-end_2257:
-  %t_2258 = load i1, ptr %live_477
-  br i1 %t_2258, label %then_2259, label %end_2260
-then_2259:
-  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_476)
-  store i1 false, ptr %live_477
-  br label %end_2260
-end_2260:
-  %t_2261 = load i1, ptr %live_474
-  br i1 %t_2261, label %then_2262, label %end_2263
-then_2262:
-  call void @hkl_drop_std.list.List__hklc.link.LinkFile(ptr %slot_473)
-  store i1 false, ptr %live_474
-  br label %end_2263
-end_2263:
-  %t_2264 = load i1, ptr %live_471
-  br i1 %t_2264, label %then_2265, label %end_2266
-then_2265:
-  call void @hkl_drop_std.list.List__hklc.link.LinkFile(ptr %slot_470)
-  store i1 false, ptr %live_471
-  br label %end_2266
-end_2266:
-  %t_2267 = load i1, ptr %live_468
-  br i1 %t_2267, label %then_2268, label %end_2269
-then_2268:
-  call void @hkl_drop_std.map.Map__std.string.String__int64(ptr %slot_467)
-  store i1 false, ptr %live_468
-  br label %end_2269
-end_2269:
-  %t_2270 = load i1, ptr %live_465
-  br i1 %t_2270, label %then_2271, label %end_2272
-then_2271:
-  call void @hkl_drop_std.map.Map__std.string.String__int64(ptr %slot_464)
-  store i1 false, ptr %live_465
-  br label %end_2272
-end_2272:
-  %t_2273 = load i1, ptr %live_446
-  br i1 %t_2273, label %then_2274, label %end_2275
-then_2274:
-  call void @hkl_drop_std.list.List__hklc.load.Package(ptr %slot_445)
-  store i1 false, ptr %live_446
-  br label %end_2275
-end_2275:
-  %t_2276 = load i1, ptr %live_443
-  br i1 %t_2276, label %then_2277, label %end_2278
-then_2277:
-  call void @hkl_drop_std.list.List__hklc.load.Package(ptr %slot_442)
-  store i1 false, ptr %live_443
-  br label %end_2278
-end_2278:
-  %t_2279 = load i1, ptr %live_440
-  br i1 %t_2279, label %then_2280, label %end_2281
-then_2280:
-  call void @hkl_drop_std.list.List__hklc.ast.Diag(ptr %slot_439)
-  store i1 false, ptr %live_440
-  br label %end_2281
-end_2281:
-  %t_2282 = load i1, ptr %live_437
-  br i1 %t_2282, label %then_2283, label %end_2284
-then_2283:
-  call void @hkl_drop_std.list.List__hklc.ast.Diag(ptr %slot_436)
-  store i1 false, ptr %live_437
-  br label %end_2284
-end_2284:
-  %t_2285 = load i1, ptr %live_434
-  br i1 %t_2285, label %then_2286, label %end_2287
-then_2286:
-  call void @hkl_drop_std.list.List__hklc.load.SourceFile(ptr %slot_433)
-  store i1 false, ptr %live_434
-  br label %end_2287
-end_2287:
-  %t_2288 = load i1, ptr %live_431
-  br i1 %t_2288, label %then_2289, label %end_2290
-then_2289:
-  call void @hkl_drop_std.list.List__hklc.load.SourceFile(ptr %slot_430)
-  store i1 false, ptr %live_431
-  br label %end_2290
-end_2290:
-  %t_2291 = load i1, ptr %live_244
-  br i1 %t_2291, label %then_2292, label %end_2293
-then_2292:
-  call void @hkl_drop_hklc.packages.PackageGraph(ptr %slot_243)
-  store i1 false, ptr %live_244
-  br label %end_2293
-end_2293:
-  %t_2294 = load i1, ptr %live_241
-  br i1 %t_2294, label %then_2295, label %end_2296
-then_2295:
-  call void @hkl_drop_hklc.packages.PackageGraph(ptr %slot_240)
-  store i1 false, ptr %live_241
-  br label %end_2296
-end_2296:
-  %t_2297 = load i1, ptr %live_238
-  br i1 %t_2297, label %then_2298, label %end_2299
-then_2298:
-  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_237)
-  store i1 false, ptr %live_238
-  br label %end_2299
-end_2299:
-  %t_2300 = load i1, ptr %live_232
-  br i1 %t_2300, label %then_2301, label %end_2302
-then_2301:
+  br label %end_2352
+end_2352:
+  %t_2353 = load i1, ptr %live_534
+  br i1 %t_2353, label %then_2354, label %end_2355
+then_2354:
+  call void @hkl_drop_std.list.List__hklc.load.Pending(ptr %slot_533)
+  store i1 false, ptr %live_534
+  br label %end_2355
+end_2355:
+  %t_2356 = load i1, ptr %live_531
+  br i1 %t_2356, label %then_2357, label %end_2358
+then_2357:
+  call void @hkl_drop_std.list.List__hklc.load.Pending(ptr %slot_530)
+  store i1 false, ptr %live_531
+  br label %end_2358
+end_2358:
+  %t_2359 = load i1, ptr %live_528
+  br i1 %t_2359, label %then_2360, label %end_2361
+then_2360:
+  call void @hkl_drop_std.list.List__std.list.List__hklc.load.Wanted(ptr %slot_527)
+  store i1 false, ptr %live_528
+  br label %end_2361
+end_2361:
+  %t_2362 = load i1, ptr %live_525
+  br i1 %t_2362, label %then_2363, label %end_2364
+then_2363:
+  call void @hkl_drop_std.list.List__std.list.List__hklc.load.Wanted(ptr %slot_524)
+  store i1 false, ptr %live_525
+  br label %end_2364
+end_2364:
+  %t_2365 = load i1, ptr %live_522
+  br i1 %t_2365, label %then_2366, label %end_2367
+then_2366:
+  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_521)
+  store i1 false, ptr %live_522
+  br label %end_2367
+end_2367:
+  %t_2368 = load i1, ptr %live_519
+  br i1 %t_2368, label %then_2369, label %end_2370
+then_2369:
+  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_518)
+  store i1 false, ptr %live_519
+  br label %end_2370
+end_2370:
+  %t_2371 = load i1, ptr %live_516
+  br i1 %t_2371, label %then_2372, label %end_2373
+then_2372:
+  call void @hkl_drop_std.list.List__hklc.link.LinkFile(ptr %slot_515)
+  store i1 false, ptr %live_516
+  br label %end_2373
+end_2373:
+  %t_2374 = load i1, ptr %live_513
+  br i1 %t_2374, label %then_2375, label %end_2376
+then_2375:
+  call void @hkl_drop_std.list.List__hklc.link.LinkFile(ptr %slot_512)
+  store i1 false, ptr %live_513
+  br label %end_2376
+end_2376:
+  %t_2377 = load i1, ptr %live_510
+  br i1 %t_2377, label %then_2378, label %end_2379
+then_2378:
+  call void @hkl_drop_std.map.Map__std.string.String__int64(ptr %slot_509)
+  store i1 false, ptr %live_510
+  br label %end_2379
+end_2379:
+  %t_2380 = load i1, ptr %live_507
+  br i1 %t_2380, label %then_2381, label %end_2382
+then_2381:
+  call void @hkl_drop_std.map.Map__std.string.String__int64(ptr %slot_506)
+  store i1 false, ptr %live_507
+  br label %end_2382
+end_2382:
+  %t_2383 = load i1, ptr %live_488
+  br i1 %t_2383, label %then_2384, label %end_2385
+then_2384:
+  call void @hkl_drop_std.list.List__hklc.load.Package(ptr %slot_487)
+  store i1 false, ptr %live_488
+  br label %end_2385
+end_2385:
+  %t_2386 = load i1, ptr %live_485
+  br i1 %t_2386, label %then_2387, label %end_2388
+then_2387:
+  call void @hkl_drop_std.list.List__hklc.load.Package(ptr %slot_484)
+  store i1 false, ptr %live_485
+  br label %end_2388
+end_2388:
+  %t_2389 = load i1, ptr %live_482
+  br i1 %t_2389, label %then_2390, label %end_2391
+then_2390:
+  call void @hkl_drop_std.list.List__hklc.ast.Diag(ptr %slot_481)
+  store i1 false, ptr %live_482
+  br label %end_2391
+end_2391:
+  %t_2392 = load i1, ptr %live_479
+  br i1 %t_2392, label %then_2393, label %end_2394
+then_2393:
+  call void @hkl_drop_std.list.List__hklc.ast.Diag(ptr %slot_478)
+  store i1 false, ptr %live_479
+  br label %end_2394
+end_2394:
+  %t_2395 = load i1, ptr %live_476
+  br i1 %t_2395, label %then_2396, label %end_2397
+then_2396:
+  call void @hkl_drop_std.list.List__hklc.load.SourceFile(ptr %slot_475)
+  store i1 false, ptr %live_476
+  br label %end_2397
+end_2397:
+  %t_2398 = load i1, ptr %live_473
+  br i1 %t_2398, label %then_2399, label %end_2400
+then_2399:
+  call void @hkl_drop_std.list.List__hklc.load.SourceFile(ptr %slot_472)
+  store i1 false, ptr %live_473
+  br label %end_2400
+end_2400:
+  %t_2401 = load i1, ptr %live_280
+  br i1 %t_2401, label %then_2402, label %end_2403
+then_2402:
+  call void @hkl_drop_hklc.packages.PackageGraph(ptr %slot_279)
+  store i1 false, ptr %live_280
+  br label %end_2403
+end_2403:
+  %t_2404 = load i1, ptr %live_277
+  br i1 %t_2404, label %then_2405, label %end_2406
+then_2405:
+  call void @hkl_drop_hklc.packages.PackageGraph(ptr %slot_276)
+  store i1 false, ptr %live_277
+  br label %end_2406
+end_2406:
+  %t_2407 = load i1, ptr %live_274
+  br i1 %t_2407, label %then_2408, label %end_2409
+then_2408:
+  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_273)
+  store i1 false, ptr %live_274
+  br label %end_2409
+end_2409:
+  %t_2410 = load i1, ptr %live_245
+  br i1 %t_2410, label %then_2411, label %end_2412
+then_2411:
+  call void @hkl_drop_std.string.String(ptr %slot_244)
+  store i1 false, ptr %live_245
+  br label %end_2412
+end_2412:
+  %t_2413 = load i1, ptr %live_242
+  br i1 %t_2413, label %then_2414, label %end_2415
+then_2414:
+  call void @hkl_drop_std.string.String(ptr %slot_241)
+  store i1 false, ptr %live_242
+  br label %end_2415
+end_2415:
+  %t_2416 = load i1, ptr %live_232
+  br i1 %t_2416, label %then_2417, label %end_2418
+then_2417:
   call void @hkl_drop_std.string.String(ptr %slot_231)
   store i1 false, ptr %live_232
-  br label %end_2302
-end_2302:
-  %t_2303 = load i1, ptr %live_229
-  br i1 %t_2303, label %then_2304, label %end_2305
-then_2304:
+  br label %end_2418
+end_2418:
+  %t_2419 = load i1, ptr %live_229
+  br i1 %t_2419, label %then_2420, label %end_2421
+then_2420:
   call void @hkl_drop_std.string.String(ptr %slot_228)
   store i1 false, ptr %live_229
-  br label %end_2305
-end_2305:
-  %t_2306 = load i1, ptr %live_188
-  br i1 %t_2306, label %then_2307, label %end_2308
-then_2307:
+  br label %end_2421
+end_2421:
+  %t_2422 = load i1, ptr %live_188
+  br i1 %t_2422, label %then_2423, label %end_2424
+then_2423:
   call void @hkl_drop_std.string.String(ptr %slot_187)
   store i1 false, ptr %live_188
-  br label %end_2308
-end_2308:
-  %t_2309 = load i1, ptr %live_185
-  br i1 %t_2309, label %then_2310, label %end_2311
-then_2310:
+  br label %end_2424
+end_2424:
+  %t_2425 = load i1, ptr %live_185
+  br i1 %t_2425, label %then_2426, label %end_2427
+then_2426:
   call void @hkl_drop_std.string.String(ptr %slot_184)
   store i1 false, ptr %live_185
-  br label %end_2311
-end_2311:
-  %t_2312 = load i1, ptr %live_11
-  br i1 %t_2312, label %then_2313, label %end_2314
-then_2313:
+  br label %end_2427
+end_2427:
+  %t_2428 = load i1, ptr %live_11
+  br i1 %t_2428, label %then_2429, label %end_2430
+then_2429:
   call void @hkl_drop_std.string.String(ptr %slot_10)
   store i1 false, ptr %live_11
-  br label %end_2314
-end_2314:
-  %t_2315 = load i1, ptr %live_8
-  br i1 %t_2315, label %then_2316, label %end_2317
-then_2316:
+  br label %end_2430
+end_2430:
+  %t_2431 = load i1, ptr %live_8
+  br i1 %t_2431, label %then_2432, label %end_2433
+then_2432:
   call void @hkl_drop_std.string.String(ptr %slot_7)
   store i1 false, ptr %live_8
-  br label %end_2317
-end_2317:
-  ret %hkl_hklc.load.Loaded %t_2134
-dead_2319:
-  %t_2318 = load i1, ptr %live_2091
-  br i1 %t_2318, label %then_2320, label %end_2321
-then_2320:
-  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_2090)
-  store i1 false, ptr %live_2091
-  br label %end_2321
-end_2321:
-  %t_2322 = load i1, ptr %live_2088
-  br i1 %t_2322, label %then_2323, label %end_2324
-then_2323:
-  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_2087)
-  store i1 false, ptr %live_2088
-  br label %end_2324
-end_2324:
-  %t_2325 = load i1, ptr %live_2085
-  br i1 %t_2325, label %then_2326, label %end_2327
-then_2326:
-  call void @hkl_drop_std.string.String(ptr %slot_2084)
-  store i1 false, ptr %live_2085
-  br label %end_2327
-end_2327:
-  %t_2328 = load i1, ptr %live_2082
-  br i1 %t_2328, label %then_2329, label %end_2330
-then_2329:
-  call void @hkl_drop_std.string.String(ptr %slot_2081)
-  store i1 false, ptr %live_2082
-  br label %end_2330
-end_2330:
-  %t_2331 = load i1, ptr %live_2076
-  br i1 %t_2331, label %then_2332, label %end_2333
-then_2332:
-  call void @hkl_drop_hklc.ast.Module(ptr %slot_2075)
-  store i1 false, ptr %live_2076
-  br label %end_2333
-end_2333:
-  %t_2334 = load i1, ptr %live_2064
-  br i1 %t_2334, label %then_2335, label %end_2336
-then_2335:
-  call void @hkl_drop_std.list.List__hklc.ast.Written(ptr %slot_2063)
-  store i1 false, ptr %live_2064
-  br label %end_2336
-end_2336:
-  %t_2337 = load i1, ptr %live_2034
-  br i1 %t_2337, label %then_2338, label %end_2339
-then_2338:
-  call void @hkl_drop_std.list.List__std.list.List__std.string.String(ptr %slot_2033)
-  store i1 false, ptr %live_2034
-  br label %end_2339
-end_2339:
-  %t_2340 = load i1, ptr %live_2031
-  br i1 %t_2340, label %then_2341, label %end_2342
-then_2341:
-  call void @hkl_drop_std.list.List__std.list.List__std.string.String(ptr %slot_2030)
-  store i1 false, ptr %live_2031
-  br label %end_2342
-end_2342:
-  %t_2343 = load i1, ptr %live_1955
-  br i1 %t_2343, label %then_2344, label %end_2345
-then_2344:
-  call void @hkl_drop_std.list.List__int64(ptr %slot_1954)
-  store i1 false, ptr %live_1955
-  br label %end_2345
-end_2345:
-  %t_2346 = load i1, ptr %live_1952
-  br i1 %t_2346, label %then_2347, label %end_2348
-then_2347:
-  call void @hkl_drop_std.list.List__int64(ptr %slot_1951)
-  store i1 false, ptr %live_1952
-  br label %end_2348
-end_2348:
-  %t_2349 = load i1, ptr %live_1949
-  br i1 %t_2349, label %then_2350, label %end_2351
-then_2350:
-  call void @hkl_drop_std.list.List__std.list.List__hklc.ast.FileImport(ptr %slot_1948)
-  store i1 false, ptr %live_1949
-  br label %end_2351
-end_2351:
-  %t_2352 = load i1, ptr %live_1946
-  br i1 %t_2352, label %then_2353, label %end_2354
-then_2353:
-  call void @hkl_drop_std.list.List__std.list.List__hklc.ast.FileImport(ptr %slot_1945)
-  store i1 false, ptr %live_1946
-  br label %end_2354
-end_2354:
-  %t_2355 = load i1, ptr %live_1943
-  br i1 %t_2355, label %then_2356, label %end_2357
-then_2356:
-  call void @hkl_drop_std.list.List__int64(ptr %slot_1942)
-  store i1 false, ptr %live_1943
-  br label %end_2357
-end_2357:
-  %t_2358 = load i1, ptr %live_1940
-  br i1 %t_2358, label %then_2359, label %end_2360
-then_2359:
-  call void @hkl_drop_std.list.List__int64(ptr %slot_1939)
-  store i1 false, ptr %live_1940
-  br label %end_2360
-end_2360:
-  %t_2361 = load i1, ptr %live_1937
-  br i1 %t_2361, label %then_2362, label %end_2363
-then_2362:
-  call void @hkl_drop_std.list.List__hklc.ast.Item(ptr %slot_1936)
-  store i1 false, ptr %live_1937
-  br label %end_2363
-end_2363:
-  %t_2364 = load i1, ptr %live_1934
-  br i1 %t_2364, label %then_2365, label %end_2366
-then_2365:
-  call void @hkl_drop_std.list.List__hklc.ast.Item(ptr %slot_1933)
-  store i1 false, ptr %live_1934
-  br label %end_2366
-end_2366:
-  %t_2367 = load i1, ptr %live_1713
-  br i1 %t_2367, label %then_2368, label %end_2369
-then_2368:
-  call void @hkl_drop_hklc.ast.CodeUnits(ptr %slot_1712)
-  store i1 false, ptr %live_1713
-  br label %end_2369
-end_2369:
-  %t_2370 = load i1, ptr %live_1710
-  br i1 %t_2370, label %then_2371, label %end_2372
-then_2371:
-  call void @hkl_drop_hklc.ast.CodeUnits(ptr %slot_1709)
-  store i1 false, ptr %live_1710
-  br label %end_2372
-end_2372:
-  %t_2373 = load i1, ptr %live_1656
-  br i1 %t_2373, label %then_2374, label %end_2375
-then_2374:
-  call void @hkl_drop_std.list.List__hklc.token.Span(ptr %slot_1655)
-  store i1 false, ptr %live_1656
-  br label %end_2375
-end_2375:
-  %t_2376 = load i1, ptr %live_1653
-  br i1 %t_2376, label %then_2377, label %end_2378
-then_2377:
-  call void @hkl_drop_std.list.List__hklc.token.Span(ptr %slot_1652)
-  store i1 false, ptr %live_1653
-  br label %end_2378
-end_2378:
-  %t_2379 = load i1, ptr %live_1650
-  br i1 %t_2379, label %then_2380, label %end_2381
-then_2380:
-  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_1649)
-  store i1 false, ptr %live_1650
-  br label %end_2381
-end_2381:
-  %t_2382 = load i1, ptr %live_1647
-  br i1 %t_2382, label %then_2383, label %end_2384
-then_2383:
-  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_1646)
-  store i1 false, ptr %live_1647
-  br label %end_2384
-end_2384:
-  %t_2385 = load i1, ptr %live_1644
-  br i1 %t_2385, label %then_2386, label %end_2387
-then_2386:
-  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_1643)
-  store i1 false, ptr %live_1644
-  br label %end_2387
-end_2387:
-  %t_2388 = load i1, ptr %live_1641
-  br i1 %t_2388, label %then_2389, label %end_2390
-then_2389:
-  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_1640)
-  store i1 false, ptr %live_1641
-  br label %end_2390
-end_2390:
-  %t_2391 = load i1, ptr %live_1628
-  br i1 %t_2391, label %then_2392, label %end_2393
-then_2392:
-  call void @hkl_drop_std.string.String(ptr %slot_1627)
-  store i1 false, ptr %live_1628
-  br label %end_2393
-end_2393:
-  %t_2394 = load i1, ptr %live_1625
-  br i1 %t_2394, label %then_2395, label %end_2396
-then_2395:
-  call void @hkl_drop_std.string.String(ptr %slot_1624)
-  store i1 false, ptr %live_1625
-  br label %end_2396
-end_2396:
-  %t_2397 = load i1, ptr %live_1479
-  br i1 %t_2397, label %then_2398, label %end_2399
-then_2398:
-  call void @hkl_drop_hklc.load.Link(ptr %slot_1478)
-  store i1 false, ptr %live_1479
-  br label %end_2399
-end_2399:
-  %t_2400 = load i1, ptr %live_1476
-  br i1 %t_2400, label %then_2401, label %end_2402
-then_2401:
-  call void @hkl_drop_hklc.load.Link(ptr %slot_1475)
-  store i1 false, ptr %live_1476
-  br label %end_2402
-end_2402:
-  %t_2403 = load i1, ptr %live_1198
-  br i1 %t_2403, label %then_2404, label %end_2405
-then_2404:
-  call void @hkl_drop_std.string.String(ptr %slot_1197)
-  store i1 false, ptr %live_1198
-  br label %end_2405
-end_2405:
-  %t_2406 = load i1, ptr %live_1195
-  br i1 %t_2406, label %then_2407, label %end_2408
-then_2407:
-  call void @hkl_drop_std.string.String(ptr %slot_1194)
-  store i1 false, ptr %live_1195
-  br label %end_2408
-end_2408:
-  %t_2409 = load i1, ptr %live_1170
-  br i1 %t_2409, label %then_2410, label %end_2411
-then_2410:
-  call void @hkl_drop_std.string.String(ptr %slot_1169)
-  store i1 false, ptr %live_1170
-  br label %end_2411
-end_2411:
-  %t_2412 = load i1, ptr %live_1167
-  br i1 %t_2412, label %then_2413, label %end_2414
-then_2413:
-  call void @hkl_drop_std.string.String(ptr %slot_1166)
-  store i1 false, ptr %live_1167
-  br label %end_2414
-end_2414:
-  %t_2415 = load i1, ptr %live_1158
-  br i1 %t_2415, label %then_2416, label %end_2417
-then_2416:
-  call void @hkl_drop_std.string.String(ptr %slot_1157)
-  store i1 false, ptr %live_1158
-  br label %end_2417
-end_2417:
-  %t_2418 = load i1, ptr %live_1155
-  br i1 %t_2418, label %then_2419, label %end_2420
-then_2419:
-  call void @hkl_drop_std.string.String(ptr %slot_1154)
-  store i1 false, ptr %live_1155
-  br label %end_2420
-end_2420:
-  %t_2421 = load i1, ptr %live_538
-  br i1 %t_2421, label %then_2422, label %end_2423
-then_2422:
-  call void @hkl_drop_std.list.List__hklc.load.Pending(ptr %slot_537)
+  br label %end_2433
+end_2433:
+  ret %hkl_hklc.load.Loaded %t_2238
+dead_2435:
+  %t_2434 = load i1, ptr %live_2195
+  br i1 %t_2434, label %then_2436, label %end_2437
+then_2436:
+  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_2194)
+  store i1 false, ptr %live_2195
+  br label %end_2437
+end_2437:
+  %t_2438 = load i1, ptr %live_2192
+  br i1 %t_2438, label %then_2439, label %end_2440
+then_2439:
+  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_2191)
+  store i1 false, ptr %live_2192
+  br label %end_2440
+end_2440:
+  %t_2441 = load i1, ptr %live_2189
+  br i1 %t_2441, label %then_2442, label %end_2443
+then_2442:
+  call void @hkl_drop_std.string.String(ptr %slot_2188)
+  store i1 false, ptr %live_2189
+  br label %end_2443
+end_2443:
+  %t_2444 = load i1, ptr %live_2186
+  br i1 %t_2444, label %then_2445, label %end_2446
+then_2445:
+  call void @hkl_drop_std.string.String(ptr %slot_2185)
+  store i1 false, ptr %live_2186
+  br label %end_2446
+end_2446:
+  %t_2447 = load i1, ptr %live_2180
+  br i1 %t_2447, label %then_2448, label %end_2449
+then_2448:
+  call void @hkl_drop_hklc.ast.Module(ptr %slot_2179)
+  store i1 false, ptr %live_2180
+  br label %end_2449
+end_2449:
+  %t_2450 = load i1, ptr %live_2168
+  br i1 %t_2450, label %then_2451, label %end_2452
+then_2451:
+  call void @hkl_drop_std.list.List__hklc.ast.Written(ptr %slot_2167)
+  store i1 false, ptr %live_2168
+  br label %end_2452
+end_2452:
+  %t_2453 = load i1, ptr %live_2138
+  br i1 %t_2453, label %then_2454, label %end_2455
+then_2454:
+  call void @hkl_drop_std.list.List__std.list.List__std.string.String(ptr %slot_2137)
+  store i1 false, ptr %live_2138
+  br label %end_2455
+end_2455:
+  %t_2456 = load i1, ptr %live_2135
+  br i1 %t_2456, label %then_2457, label %end_2458
+then_2457:
+  call void @hkl_drop_std.list.List__std.list.List__std.string.String(ptr %slot_2134)
+  store i1 false, ptr %live_2135
+  br label %end_2458
+end_2458:
+  %t_2459 = load i1, ptr %live_2059
+  br i1 %t_2459, label %then_2460, label %end_2461
+then_2460:
+  call void @hkl_drop_std.list.List__int64(ptr %slot_2058)
+  store i1 false, ptr %live_2059
+  br label %end_2461
+end_2461:
+  %t_2462 = load i1, ptr %live_2056
+  br i1 %t_2462, label %then_2463, label %end_2464
+then_2463:
+  call void @hkl_drop_std.list.List__int64(ptr %slot_2055)
+  store i1 false, ptr %live_2056
+  br label %end_2464
+end_2464:
+  %t_2465 = load i1, ptr %live_2053
+  br i1 %t_2465, label %then_2466, label %end_2467
+then_2466:
+  call void @hkl_drop_std.list.List__std.list.List__hklc.ast.FileImport(ptr %slot_2052)
+  store i1 false, ptr %live_2053
+  br label %end_2467
+end_2467:
+  %t_2468 = load i1, ptr %live_2050
+  br i1 %t_2468, label %then_2469, label %end_2470
+then_2469:
+  call void @hkl_drop_std.list.List__std.list.List__hklc.ast.FileImport(ptr %slot_2049)
+  store i1 false, ptr %live_2050
+  br label %end_2470
+end_2470:
+  %t_2471 = load i1, ptr %live_2047
+  br i1 %t_2471, label %then_2472, label %end_2473
+then_2472:
+  call void @hkl_drop_std.list.List__int64(ptr %slot_2046)
+  store i1 false, ptr %live_2047
+  br label %end_2473
+end_2473:
+  %t_2474 = load i1, ptr %live_2044
+  br i1 %t_2474, label %then_2475, label %end_2476
+then_2475:
+  call void @hkl_drop_std.list.List__int64(ptr %slot_2043)
+  store i1 false, ptr %live_2044
+  br label %end_2476
+end_2476:
+  %t_2477 = load i1, ptr %live_2041
+  br i1 %t_2477, label %then_2478, label %end_2479
+then_2478:
+  call void @hkl_drop_std.list.List__hklc.ast.Item(ptr %slot_2040)
+  store i1 false, ptr %live_2041
+  br label %end_2479
+end_2479:
+  %t_2480 = load i1, ptr %live_2038
+  br i1 %t_2480, label %then_2481, label %end_2482
+then_2481:
+  call void @hkl_drop_std.list.List__hklc.ast.Item(ptr %slot_2037)
+  store i1 false, ptr %live_2038
+  br label %end_2482
+end_2482:
+  %t_2483 = load i1, ptr %live_1805
+  br i1 %t_2483, label %then_2484, label %end_2485
+then_2484:
+  call void @hkl_drop_hklc.ast.CodeUnits(ptr %slot_1804)
+  store i1 false, ptr %live_1805
+  br label %end_2485
+end_2485:
+  %t_2486 = load i1, ptr %live_1802
+  br i1 %t_2486, label %then_2487, label %end_2488
+then_2487:
+  call void @hkl_drop_hklc.ast.CodeUnits(ptr %slot_1801)
+  store i1 false, ptr %live_1802
+  br label %end_2488
+end_2488:
+  %t_2489 = load i1, ptr %live_1748
+  br i1 %t_2489, label %then_2490, label %end_2491
+then_2490:
+  call void @hkl_drop_std.list.List__hklc.token.Span(ptr %slot_1747)
+  store i1 false, ptr %live_1748
+  br label %end_2491
+end_2491:
+  %t_2492 = load i1, ptr %live_1745
+  br i1 %t_2492, label %then_2493, label %end_2494
+then_2493:
+  call void @hkl_drop_std.list.List__hklc.token.Span(ptr %slot_1744)
+  store i1 false, ptr %live_1745
+  br label %end_2494
+end_2494:
+  %t_2495 = load i1, ptr %live_1742
+  br i1 %t_2495, label %then_2496, label %end_2497
+then_2496:
+  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_1741)
+  store i1 false, ptr %live_1742
+  br label %end_2497
+end_2497:
+  %t_2498 = load i1, ptr %live_1739
+  br i1 %t_2498, label %then_2499, label %end_2500
+then_2499:
+  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_1738)
+  store i1 false, ptr %live_1739
+  br label %end_2500
+end_2500:
+  %t_2501 = load i1, ptr %live_1736
+  br i1 %t_2501, label %then_2502, label %end_2503
+then_2502:
+  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_1735)
+  store i1 false, ptr %live_1736
+  br label %end_2503
+end_2503:
+  %t_2504 = load i1, ptr %live_1733
+  br i1 %t_2504, label %then_2505, label %end_2506
+then_2505:
+  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_1732)
+  store i1 false, ptr %live_1733
+  br label %end_2506
+end_2506:
+  %t_2507 = load i1, ptr %live_1720
+  br i1 %t_2507, label %then_2508, label %end_2509
+then_2508:
+  call void @hkl_drop_std.string.String(ptr %slot_1719)
+  store i1 false, ptr %live_1720
+  br label %end_2509
+end_2509:
+  %t_2510 = load i1, ptr %live_1717
+  br i1 %t_2510, label %then_2511, label %end_2512
+then_2511:
+  call void @hkl_drop_std.string.String(ptr %slot_1716)
+  store i1 false, ptr %live_1717
+  br label %end_2512
+end_2512:
+  %t_2513 = load i1, ptr %live_1571
+  br i1 %t_2513, label %then_2514, label %end_2515
+then_2514:
+  call void @hkl_drop_hklc.load.Link(ptr %slot_1570)
+  store i1 false, ptr %live_1571
+  br label %end_2515
+end_2515:
+  %t_2516 = load i1, ptr %live_1568
+  br i1 %t_2516, label %then_2517, label %end_2518
+then_2517:
+  call void @hkl_drop_hklc.load.Link(ptr %slot_1567)
+  store i1 false, ptr %live_1568
+  br label %end_2518
+end_2518:
+  %t_2519 = load i1, ptr %live_1278
+  br i1 %t_2519, label %then_2520, label %end_2521
+then_2520:
+  call void @hkl_drop_std.string.String(ptr %slot_1277)
+  store i1 false, ptr %live_1278
+  br label %end_2521
+end_2521:
+  %t_2522 = load i1, ptr %live_1275
+  br i1 %t_2522, label %then_2523, label %end_2524
+then_2523:
+  call void @hkl_drop_std.string.String(ptr %slot_1274)
+  store i1 false, ptr %live_1275
+  br label %end_2524
+end_2524:
+  %t_2525 = load i1, ptr %live_1250
+  br i1 %t_2525, label %then_2526, label %end_2527
+then_2526:
+  call void @hkl_drop_std.string.String(ptr %slot_1249)
+  store i1 false, ptr %live_1250
+  br label %end_2527
+end_2527:
+  %t_2528 = load i1, ptr %live_1247
+  br i1 %t_2528, label %then_2529, label %end_2530
+then_2529:
+  call void @hkl_drop_std.string.String(ptr %slot_1246)
+  store i1 false, ptr %live_1247
+  br label %end_2530
+end_2530:
+  %t_2531 = load i1, ptr %live_1238
+  br i1 %t_2531, label %then_2532, label %end_2533
+then_2532:
+  call void @hkl_drop_std.string.String(ptr %slot_1237)
+  store i1 false, ptr %live_1238
+  br label %end_2533
+end_2533:
+  %t_2534 = load i1, ptr %live_1235
+  br i1 %t_2534, label %then_2535, label %end_2536
+then_2535:
+  call void @hkl_drop_std.string.String(ptr %slot_1234)
+  store i1 false, ptr %live_1235
+  br label %end_2536
+end_2536:
+  %t_2537 = load i1, ptr %live_615
+  br i1 %t_2537, label %then_2538, label %end_2539
+then_2538:
+  call void @hkl_drop_std.list.List__hklc.load.Pending(ptr %slot_614)
+  store i1 false, ptr %live_615
+  br label %end_2539
+end_2539:
+  %t_2540 = load i1, ptr %live_612
+  br i1 %t_2540, label %then_2541, label %end_2542
+then_2541:
+  call void @hkl_drop_std.list.List__hklc.load.Pending(ptr %slot_611)
+  store i1 false, ptr %live_612
+  br label %end_2542
+end_2542:
+  %t_2543 = load i1, ptr %live_541
+  br i1 %t_2543, label %then_2544, label %end_2545
+then_2544:
+  call void @hkl_drop_std.string.String(ptr %slot_540)
+  store i1 false, ptr %live_541
+  br label %end_2545
+end_2545:
+  %t_2546 = load i1, ptr %live_538
+  br i1 %t_2546, label %then_2547, label %end_2548
+then_2547:
+  call void @hkl_drop_std.string.String(ptr %slot_537)
   store i1 false, ptr %live_538
-  br label %end_2423
-end_2423:
-  %t_2424 = load i1, ptr %live_535
-  br i1 %t_2424, label %then_2425, label %end_2426
-then_2425:
-  call void @hkl_drop_std.list.List__hklc.load.Pending(ptr %slot_534)
-  store i1 false, ptr %live_535
-  br label %end_2426
-end_2426:
-  %t_2427 = load i1, ptr %live_492
-  br i1 %t_2427, label %then_2428, label %end_2429
-then_2428:
-  call void @hkl_drop_std.list.List__hklc.load.Pending(ptr %slot_491)
-  store i1 false, ptr %live_492
-  br label %end_2429
-end_2429:
-  %t_2430 = load i1, ptr %live_489
-  br i1 %t_2430, label %then_2431, label %end_2432
-then_2431:
-  call void @hkl_drop_std.list.List__hklc.load.Pending(ptr %slot_488)
-  store i1 false, ptr %live_489
-  br label %end_2432
-end_2432:
-  %t_2433 = load i1, ptr %live_486
-  br i1 %t_2433, label %then_2434, label %end_2435
-then_2434:
-  call void @hkl_drop_std.list.List__std.list.List__hklc.load.Wanted(ptr %slot_485)
-  store i1 false, ptr %live_486
-  br label %end_2435
-end_2435:
-  %t_2436 = load i1, ptr %live_483
-  br i1 %t_2436, label %then_2437, label %end_2438
-then_2437:
-  call void @hkl_drop_std.list.List__std.list.List__hklc.load.Wanted(ptr %slot_482)
-  store i1 false, ptr %live_483
-  br label %end_2438
-end_2438:
-  %t_2439 = load i1, ptr %live_480
-  br i1 %t_2439, label %then_2440, label %end_2441
-then_2440:
-  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_479)
-  store i1 false, ptr %live_480
-  br label %end_2441
-end_2441:
-  %t_2442 = load i1, ptr %live_477
-  br i1 %t_2442, label %then_2443, label %end_2444
-then_2443:
-  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_476)
-  store i1 false, ptr %live_477
-  br label %end_2444
-end_2444:
-  %t_2445 = load i1, ptr %live_474
-  br i1 %t_2445, label %then_2446, label %end_2447
-then_2446:
-  call void @hkl_drop_std.list.List__hklc.link.LinkFile(ptr %slot_473)
-  store i1 false, ptr %live_474
-  br label %end_2447
-end_2447:
-  %t_2448 = load i1, ptr %live_471
-  br i1 %t_2448, label %then_2449, label %end_2450
-then_2449:
-  call void @hkl_drop_std.list.List__hklc.link.LinkFile(ptr %slot_470)
-  store i1 false, ptr %live_471
-  br label %end_2450
-end_2450:
-  %t_2451 = load i1, ptr %live_468
-  br i1 %t_2451, label %then_2452, label %end_2453
-then_2452:
-  call void @hkl_drop_std.map.Map__std.string.String__int64(ptr %slot_467)
-  store i1 false, ptr %live_468
-  br label %end_2453
-end_2453:
-  %t_2454 = load i1, ptr %live_465
-  br i1 %t_2454, label %then_2455, label %end_2456
-then_2455:
-  call void @hkl_drop_std.map.Map__std.string.String__int64(ptr %slot_464)
-  store i1 false, ptr %live_465
-  br label %end_2456
-end_2456:
-  %t_2457 = load i1, ptr %live_446
-  br i1 %t_2457, label %then_2458, label %end_2459
-then_2458:
-  call void @hkl_drop_std.list.List__hklc.load.Package(ptr %slot_445)
-  store i1 false, ptr %live_446
-  br label %end_2459
-end_2459:
-  %t_2460 = load i1, ptr %live_443
-  br i1 %t_2460, label %then_2461, label %end_2462
-then_2461:
-  call void @hkl_drop_std.list.List__hklc.load.Package(ptr %slot_442)
-  store i1 false, ptr %live_443
-  br label %end_2462
-end_2462:
-  %t_2463 = load i1, ptr %live_440
-  br i1 %t_2463, label %then_2464, label %end_2465
-then_2464:
-  call void @hkl_drop_std.list.List__hklc.ast.Diag(ptr %slot_439)
-  store i1 false, ptr %live_440
-  br label %end_2465
-end_2465:
-  %t_2466 = load i1, ptr %live_437
-  br i1 %t_2466, label %then_2467, label %end_2468
-then_2467:
-  call void @hkl_drop_std.list.List__hklc.ast.Diag(ptr %slot_436)
-  store i1 false, ptr %live_437
-  br label %end_2468
-end_2468:
-  %t_2469 = load i1, ptr %live_434
-  br i1 %t_2469, label %then_2470, label %end_2471
-then_2470:
-  call void @hkl_drop_std.list.List__hklc.load.SourceFile(ptr %slot_433)
-  store i1 false, ptr %live_434
-  br label %end_2471
-end_2471:
-  %t_2472 = load i1, ptr %live_431
-  br i1 %t_2472, label %then_2473, label %end_2474
-then_2473:
-  call void @hkl_drop_std.list.List__hklc.load.SourceFile(ptr %slot_430)
-  store i1 false, ptr %live_431
-  br label %end_2474
-end_2474:
-  %t_2475 = load i1, ptr %live_244
-  br i1 %t_2475, label %then_2476, label %end_2477
-then_2476:
-  call void @hkl_drop_hklc.packages.PackageGraph(ptr %slot_243)
-  store i1 false, ptr %live_244
-  br label %end_2477
-end_2477:
-  %t_2478 = load i1, ptr %live_241
-  br i1 %t_2478, label %then_2479, label %end_2480
-then_2479:
-  call void @hkl_drop_hklc.packages.PackageGraph(ptr %slot_240)
-  store i1 false, ptr %live_241
-  br label %end_2480
-end_2480:
-  %t_2481 = load i1, ptr %live_238
-  br i1 %t_2481, label %then_2482, label %end_2483
-then_2482:
-  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_237)
-  store i1 false, ptr %live_238
-  br label %end_2483
-end_2483:
-  %t_2484 = load i1, ptr %live_232
-  br i1 %t_2484, label %then_2485, label %end_2486
-then_2485:
+  br label %end_2548
+end_2548:
+  %t_2549 = load i1, ptr %live_534
+  br i1 %t_2549, label %then_2550, label %end_2551
+then_2550:
+  call void @hkl_drop_std.list.List__hklc.load.Pending(ptr %slot_533)
+  store i1 false, ptr %live_534
+  br label %end_2551
+end_2551:
+  %t_2552 = load i1, ptr %live_531
+  br i1 %t_2552, label %then_2553, label %end_2554
+then_2553:
+  call void @hkl_drop_std.list.List__hklc.load.Pending(ptr %slot_530)
+  store i1 false, ptr %live_531
+  br label %end_2554
+end_2554:
+  %t_2555 = load i1, ptr %live_528
+  br i1 %t_2555, label %then_2556, label %end_2557
+then_2556:
+  call void @hkl_drop_std.list.List__std.list.List__hklc.load.Wanted(ptr %slot_527)
+  store i1 false, ptr %live_528
+  br label %end_2557
+end_2557:
+  %t_2558 = load i1, ptr %live_525
+  br i1 %t_2558, label %then_2559, label %end_2560
+then_2559:
+  call void @hkl_drop_std.list.List__std.list.List__hklc.load.Wanted(ptr %slot_524)
+  store i1 false, ptr %live_525
+  br label %end_2560
+end_2560:
+  %t_2561 = load i1, ptr %live_522
+  br i1 %t_2561, label %then_2562, label %end_2563
+then_2562:
+  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_521)
+  store i1 false, ptr %live_522
+  br label %end_2563
+end_2563:
+  %t_2564 = load i1, ptr %live_519
+  br i1 %t_2564, label %then_2565, label %end_2566
+then_2565:
+  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_518)
+  store i1 false, ptr %live_519
+  br label %end_2566
+end_2566:
+  %t_2567 = load i1, ptr %live_516
+  br i1 %t_2567, label %then_2568, label %end_2569
+then_2568:
+  call void @hkl_drop_std.list.List__hklc.link.LinkFile(ptr %slot_515)
+  store i1 false, ptr %live_516
+  br label %end_2569
+end_2569:
+  %t_2570 = load i1, ptr %live_513
+  br i1 %t_2570, label %then_2571, label %end_2572
+then_2571:
+  call void @hkl_drop_std.list.List__hklc.link.LinkFile(ptr %slot_512)
+  store i1 false, ptr %live_513
+  br label %end_2572
+end_2572:
+  %t_2573 = load i1, ptr %live_510
+  br i1 %t_2573, label %then_2574, label %end_2575
+then_2574:
+  call void @hkl_drop_std.map.Map__std.string.String__int64(ptr %slot_509)
+  store i1 false, ptr %live_510
+  br label %end_2575
+end_2575:
+  %t_2576 = load i1, ptr %live_507
+  br i1 %t_2576, label %then_2577, label %end_2578
+then_2577:
+  call void @hkl_drop_std.map.Map__std.string.String__int64(ptr %slot_506)
+  store i1 false, ptr %live_507
+  br label %end_2578
+end_2578:
+  %t_2579 = load i1, ptr %live_488
+  br i1 %t_2579, label %then_2580, label %end_2581
+then_2580:
+  call void @hkl_drop_std.list.List__hklc.load.Package(ptr %slot_487)
+  store i1 false, ptr %live_488
+  br label %end_2581
+end_2581:
+  %t_2582 = load i1, ptr %live_485
+  br i1 %t_2582, label %then_2583, label %end_2584
+then_2583:
+  call void @hkl_drop_std.list.List__hklc.load.Package(ptr %slot_484)
+  store i1 false, ptr %live_485
+  br label %end_2584
+end_2584:
+  %t_2585 = load i1, ptr %live_482
+  br i1 %t_2585, label %then_2586, label %end_2587
+then_2586:
+  call void @hkl_drop_std.list.List__hklc.ast.Diag(ptr %slot_481)
+  store i1 false, ptr %live_482
+  br label %end_2587
+end_2587:
+  %t_2588 = load i1, ptr %live_479
+  br i1 %t_2588, label %then_2589, label %end_2590
+then_2589:
+  call void @hkl_drop_std.list.List__hklc.ast.Diag(ptr %slot_478)
+  store i1 false, ptr %live_479
+  br label %end_2590
+end_2590:
+  %t_2591 = load i1, ptr %live_476
+  br i1 %t_2591, label %then_2592, label %end_2593
+then_2592:
+  call void @hkl_drop_std.list.List__hklc.load.SourceFile(ptr %slot_475)
+  store i1 false, ptr %live_476
+  br label %end_2593
+end_2593:
+  %t_2594 = load i1, ptr %live_473
+  br i1 %t_2594, label %then_2595, label %end_2596
+then_2595:
+  call void @hkl_drop_std.list.List__hklc.load.SourceFile(ptr %slot_472)
+  store i1 false, ptr %live_473
+  br label %end_2596
+end_2596:
+  %t_2597 = load i1, ptr %live_280
+  br i1 %t_2597, label %then_2598, label %end_2599
+then_2598:
+  call void @hkl_drop_hklc.packages.PackageGraph(ptr %slot_279)
+  store i1 false, ptr %live_280
+  br label %end_2599
+end_2599:
+  %t_2600 = load i1, ptr %live_277
+  br i1 %t_2600, label %then_2601, label %end_2602
+then_2601:
+  call void @hkl_drop_hklc.packages.PackageGraph(ptr %slot_276)
+  store i1 false, ptr %live_277
+  br label %end_2602
+end_2602:
+  %t_2603 = load i1, ptr %live_274
+  br i1 %t_2603, label %then_2604, label %end_2605
+then_2604:
+  call void @hkl_drop_std.list.List__std.string.String(ptr %slot_273)
+  store i1 false, ptr %live_274
+  br label %end_2605
+end_2605:
+  %t_2606 = load i1, ptr %live_245
+  br i1 %t_2606, label %then_2607, label %end_2608
+then_2607:
+  call void @hkl_drop_std.string.String(ptr %slot_244)
+  store i1 false, ptr %live_245
+  br label %end_2608
+end_2608:
+  %t_2609 = load i1, ptr %live_242
+  br i1 %t_2609, label %then_2610, label %end_2611
+then_2610:
+  call void @hkl_drop_std.string.String(ptr %slot_241)
+  store i1 false, ptr %live_242
+  br label %end_2611
+end_2611:
+  %t_2612 = load i1, ptr %live_232
+  br i1 %t_2612, label %then_2613, label %end_2614
+then_2613:
   call void @hkl_drop_std.string.String(ptr %slot_231)
   store i1 false, ptr %live_232
-  br label %end_2486
-end_2486:
-  %t_2487 = load i1, ptr %live_229
-  br i1 %t_2487, label %then_2488, label %end_2489
-then_2488:
+  br label %end_2614
+end_2614:
+  %t_2615 = load i1, ptr %live_229
+  br i1 %t_2615, label %then_2616, label %end_2617
+then_2616:
   call void @hkl_drop_std.string.String(ptr %slot_228)
   store i1 false, ptr %live_229
-  br label %end_2489
-end_2489:
-  %t_2490 = load i1, ptr %live_188
-  br i1 %t_2490, label %then_2491, label %end_2492
-then_2491:
+  br label %end_2617
+end_2617:
+  %t_2618 = load i1, ptr %live_188
+  br i1 %t_2618, label %then_2619, label %end_2620
+then_2619:
   call void @hkl_drop_std.string.String(ptr %slot_187)
   store i1 false, ptr %live_188
-  br label %end_2492
-end_2492:
-  %t_2493 = load i1, ptr %live_185
-  br i1 %t_2493, label %then_2494, label %end_2495
-then_2494:
+  br label %end_2620
+end_2620:
+  %t_2621 = load i1, ptr %live_185
+  br i1 %t_2621, label %then_2622, label %end_2623
+then_2622:
   call void @hkl_drop_std.string.String(ptr %slot_184)
   store i1 false, ptr %live_185
-  br label %end_2495
-end_2495:
-  %t_2496 = load i1, ptr %live_11
-  br i1 %t_2496, label %then_2497, label %end_2498
-then_2497:
+  br label %end_2623
+end_2623:
+  %t_2624 = load i1, ptr %live_11
+  br i1 %t_2624, label %then_2625, label %end_2626
+then_2625:
   call void @hkl_drop_std.string.String(ptr %slot_10)
   store i1 false, ptr %live_11
-  br label %end_2498
-end_2498:
-  %t_2499 = load i1, ptr %live_8
-  br i1 %t_2499, label %then_2500, label %end_2501
-then_2500:
+  br label %end_2626
+end_2626:
+  %t_2627 = load i1, ptr %live_8
+  br i1 %t_2627, label %then_2628, label %end_2629
+then_2628:
   call void @hkl_drop_std.string.String(ptr %slot_7)
   store i1 false, ptr %live_8
-  br label %end_2501
-end_2501:
+  br label %end_2629
+end_2629:
   ret %hkl_hklc.load.Loaded zeroinitializer
 }
 
@@ -473249,6 +473798,72 @@ end_40:
   ret i1 false
 }
 
+define internal i1 @hkl_f_hklc.load.same_place(ptr %arg_1, ptr %arg_3) {
+entry:
+  %slot_2 = alloca ptr
+  %slot_4 = alloca ptr
+  %slot_7 = alloca %hkl_std.string.String
+  %live_8 = alloca i1
+  store i1 false, ptr %live_8
+  %slot_11 = alloca %hkl_std.string.String
+  %live_12 = alloca i1
+  store i1 false, ptr %live_12
+  %slot_14 = alloca { ptr, i64 }
+  %slot_16 = alloca i1
+  %slot_34 = alloca { ptr, i64 }
+  store ptr %arg_1, ptr %slot_2
+  store ptr %arg_3, ptr %slot_4
+  %t_5 = load ptr, ptr %slot_2
+  %t_6 = call %hkl_std.string.String @hkl_f_std.text.to_lower(ptr %t_5)
+  store %hkl_std.string.String %t_6, ptr %slot_7
+  store i1 true, ptr %live_8
+  %t_9 = load ptr, ptr %slot_4
+  %t_10 = call %hkl_std.string.String @hkl_f_std.text.to_lower(ptr %t_9)
+  store %hkl_std.string.String %t_10, ptr %slot_11
+  store i1 true, ptr %live_12
+  %t_13 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_11)
+  store { ptr, i64 } %t_13, ptr %slot_14
+  %t_15 = call i1 @hkl_m_std.string.String_equals(ptr %slot_7, ptr %slot_14)
+  store i1 %t_15, ptr %slot_16
+  %t_17 = load i1, ptr %slot_16
+  %t_18 = load i1, ptr %live_12
+  br i1 %t_18, label %then_19, label %end_20
+then_19:
+  call void @hkl_drop_std.string.String(ptr %slot_11)
+  store i1 false, ptr %live_12
+  br label %end_20
+end_20:
+  %t_21 = load i1, ptr %live_8
+  br i1 %t_21, label %then_22, label %end_23
+then_22:
+  call void @hkl_drop_std.string.String(ptr %slot_7)
+  store i1 false, ptr %live_8
+  br label %end_23
+end_23:
+  ret i1 %t_17
+dead_25:
+  %t_24 = load i1, ptr %live_12
+  br i1 %t_24, label %then_26, label %end_27
+then_26:
+  call void @hkl_drop_std.string.String(ptr %slot_11)
+  store i1 false, ptr %live_12
+  br label %end_27
+end_27:
+  %t_28 = load i1, ptr %live_8
+  br i1 %t_28, label %then_29, label %end_30
+then_29:
+  call void @hkl_drop_std.string.String(ptr %slot_7)
+  store i1 false, ptr %live_8
+  br label %end_30
+end_30:
+  %t_31 = load ptr, ptr %slot_2
+  %t_32 = load { ptr, i64 }, ptr %t_31
+  %t_33 = load ptr, ptr %slot_4
+  store { ptr, i64 } %t_32, ptr %slot_34
+  %t_35 = call i1 @hkl_f_hkl_str_eq(ptr %slot_34, ptr %t_33)
+  ret i1 %t_35
+}
+
 define internal %hkl_std.string.String @hkl_f_hklc.load.slashes(ptr %arg_1) {
 entry:
   %slot_2 = alloca ptr
@@ -473341,6 +473956,872 @@ then_49:
   store i1 false, ptr %live_6
   br label %end_50
 end_50:
+  ret %hkl_std.string.String zeroinitializer
+}
+
+define internal %hkl_std.string.String @hkl_f_hklc.load.std_dir_of(ptr %arg_1) {
+entry:
+  %slot_2 = alloca ptr
+  %slot_5 = alloca %hkl_std.string.String
+  %live_6 = alloca i1
+  store i1 false, ptr %live_6
+  %slot_8 = alloca %hkl_std.string.String
+  %live_9 = alloca i1
+  store i1 false, ptr %live_9
+  %slot_11 = alloca { ptr, i64 }
+  %slot_12 = alloca { ptr, i64 }
+  %slot_14 = alloca i1
+  %slot_20 = alloca { ptr, i64 }
+  %slot_22 = alloca %hkl_std.string.String
+  %live_23 = alloca i1
+  store i1 false, ptr %live_23
+  %slot_38 = alloca { ptr, i64 }
+  %slot_40 = alloca %hkl_std.string.String
+  %live_41 = alloca i1
+  store i1 false, ptr %live_41
+  %slot_43 = alloca %hkl_std.string.String
+  %live_44 = alloca i1
+  store i1 false, ptr %live_44
+  %slot_46 = alloca { ptr, i64 }
+  %slot_48 = alloca i1
+  %slot_50 = alloca i1
+  %slot_54 = alloca { ptr, i64 }
+  %slot_56 = alloca i64
+  %slot_64 = alloca { ptr, i64 }
+  %slot_66 = alloca %hkl_std.string.String
+  %live_67 = alloca i1
+  store i1 false, ptr %live_67
+  %slot_69 = alloca %hkl_std.string.String
+  %live_70 = alloca i1
+  store i1 false, ptr %live_70
+  %slot_81 = alloca { ptr, i64 }
+  %slot_83 = alloca { i1, %hkl_std.string.String }
+  %live_84 = alloca i1
+  store i1 false, ptr %live_84
+  %slot_92 = alloca %hkl_std.string.String
+  %live_93 = alloca i1
+  store i1 false, ptr %live_93
+  %slot_96 = alloca i64
+  %slot_99 = alloca i1
+  %slot_103 = alloca { ptr, i64 }
+  %slot_105 = alloca %hkl_std.string.String
+  %live_106 = alloca i1
+  store i1 false, ptr %live_106
+  %slot_108 = alloca { ptr, i64 }
+  %slot_110 = alloca { ptr, i64 }
+  %slot_112 = alloca %hkl_std.string.String
+  %live_113 = alloca i1
+  store i1 false, ptr %live_113
+  %slot_115 = alloca { ptr, i64 }
+  %slot_117 = alloca i1
+  %slot_124 = alloca { ptr, i64 }
+  %slot_126 = alloca %hkl_std.string.String
+  %live_127 = alloca i1
+  store i1 false, ptr %live_127
+  %slot_178 = alloca { ptr, i64 }
+  %slot_179 = alloca { ptr, i64 }
+  %slot_181 = alloca %hkl_std.string.String
+  %live_182 = alloca i1
+  store i1 false, ptr %live_182
+  %slot_184 = alloca { ptr, i64 }
+  %slot_186 = alloca i1
+  %slot_192 = alloca { ptr, i64 }
+  %slot_194 = alloca %hkl_std.string.String
+  %live_195 = alloca i1
+  store i1 false, ptr %live_195
+  %slot_222 = alloca i64
+  %slot_231 = alloca { ptr, i64 }
+  %slot_233 = alloca { ptr, i64 }
+  %slot_235 = alloca { ptr, i64 }
+  %slot_236 = alloca %hkl_std.string.String
+  %slot_237 = alloca { ptr, i64 }
+  %slot_239 = alloca %hkl_std.string.String
+  %live_240 = alloca i1
+  store i1 false, ptr %live_240
+  %slot_242 = alloca %hkl_std.string.String
+  %live_243 = alloca i1
+  store i1 false, ptr %live_243
+  %slot_244 = alloca { ptr, i64 }
+  %live_252 = alloca i1
+  store i1 false, ptr %live_252
+  %slot_254 = alloca { ptr, i64 }
+  %slot_256 = alloca %hkl_std.string.String
+  %live_257 = alloca i1
+  store i1 false, ptr %live_257
+  %slot_259 = alloca { ptr, i64 }
+  %slot_261 = alloca i1
+  %slot_267 = alloca { ptr, i64 }
+  %slot_269 = alloca %hkl_std.string.String
+  %live_270 = alloca i1
+  store i1 false, ptr %live_270
+  store ptr %arg_1, ptr %slot_2
+  %t_3 = load ptr, ptr %slot_2
+  %t_4 = call %hkl_std.string.String @hkl_f_hklc.load.slashes(ptr %t_3)
+  store %hkl_std.string.String %t_4, ptr %slot_5
+  store i1 true, ptr %live_6
+  store i1 false, ptr %live_6
+  %t_7 = load %hkl_std.string.String, ptr %slot_5
+  store %hkl_std.string.String %t_7, ptr %slot_8
+  store i1 true, ptr %live_9
+  %t_10 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_8)
+  store { ptr, i64 } %t_10, ptr %slot_11
+  store { ptr, i64 } { ptr @.str.1bc7f851db56f2ef, i64 4 }, ptr %slot_12
+  %t_13 = call i1 @hkl_f_std.text.ends_with(ptr %slot_11, ptr %slot_12)
+  store i1 %t_13, ptr %slot_14
+  %t_15 = load i1, ptr %slot_14
+  %t_16 = xor i1 %t_15, true
+  br i1 %t_16, label %then_17, label %end_19
+then_17:
+  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_20
+  %t_21 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_20)
+  store %hkl_std.string.String %t_21, ptr %slot_22
+  store i1 true, ptr %live_23
+  store i1 false, ptr %live_23
+  %t_24 = load %hkl_std.string.String, ptr %slot_22
+  %t_25 = load i1, ptr %live_23
+  br i1 %t_25, label %then_26, label %end_27
+then_26:
+  call void @hkl_drop_std.string.String(ptr %slot_22)
+  store i1 false, ptr %live_23
+  br label %end_27
+end_27:
+  %t_28 = load i1, ptr %live_9
+  br i1 %t_28, label %then_29, label %end_30
+then_29:
+  call void @hkl_drop_std.string.String(ptr %slot_8)
+  store i1 false, ptr %live_9
+  br label %end_30
+end_30:
+  %t_31 = load i1, ptr %live_6
+  br i1 %t_31, label %then_32, label %end_33
+then_32:
+  call void @hkl_drop_std.string.String(ptr %slot_5)
+  store i1 false, ptr %live_6
+  br label %end_33
+end_33:
+  ret %hkl_std.string.String %t_24
+dead_35:
+  %t_34 = load i1, ptr %live_23
+  br i1 %t_34, label %then_36, label %end_37
+then_36:
+  call void @hkl_drop_std.string.String(ptr %slot_22)
+  store i1 false, ptr %live_23
+  br label %end_37
+end_37:
+  br label %end_19
+end_19:
+  store { ptr, i64 } { ptr @.str.9518c18ddf5c0336, i64 1 }, ptr %slot_38
+  %t_39 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_38)
+  store %hkl_std.string.String %t_39, ptr %slot_40
+  store i1 true, ptr %live_41
+  store i1 false, ptr %live_41
+  %t_42 = load %hkl_std.string.String, ptr %slot_40
+  store %hkl_std.string.String %t_42, ptr %slot_43
+  store i1 true, ptr %live_44
+  %t_45 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_8)
+  store { ptr, i64 } %t_45, ptr %slot_46
+  %t_47 = call i1 @hkl_f_hklc.load.has_parent(ptr %slot_46)
+  store i1 %t_47, ptr %slot_48
+  %t_49 = load i1, ptr %slot_48
+  store i1 %t_49, ptr %slot_50
+  br i1 %t_49, label %rhs_51, label %end_52
+rhs_51:
+  %t_53 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_8)
+  store { ptr, i64 } %t_53, ptr %slot_54
+  %t_55 = call i64 @hkl_f_hklc.load.last_slash(ptr %slot_54)
+  store i64 %t_55, ptr %slot_56
+  %t_57 = load i64, ptr %slot_56
+  %t_58 = icmp sge i64 %t_57, 0
+  store i1 %t_58, ptr %slot_50
+  br label %end_52
+end_52:
+  %t_59 = load i1, ptr %slot_50
+  br i1 %t_59, label %then_60, label %end_62
+then_60:
+  %t_63 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_8)
+  store { ptr, i64 } %t_63, ptr %slot_64
+  %t_65 = call %hkl_std.string.String @hkl_f_hklc.load.parent(ptr %slot_64)
+  store %hkl_std.string.String %t_65, ptr %slot_66
+  store i1 true, ptr %live_67
+  store i1 false, ptr %live_67
+  %t_68 = load %hkl_std.string.String, ptr %slot_66
+  store %hkl_std.string.String %t_68, ptr %slot_69
+  store i1 true, ptr %live_70
+  %t_71 = load %hkl_std.string.String, ptr %slot_69
+  store i1 false, ptr %live_70
+  %t_72 = load i1, ptr %live_44
+  br i1 %t_72, label %then_73, label %end_74
+then_73:
+  call void @hkl_drop_std.string.String(ptr %slot_43)
+  br label %end_74
+end_74:
+  store %hkl_std.string.String %t_71, ptr %slot_43
+  store i1 true, ptr %live_44
+  %t_75 = load i1, ptr %live_70
+  br i1 %t_75, label %then_76, label %end_77
+then_76:
+  call void @hkl_drop_std.string.String(ptr %slot_69)
+  store i1 false, ptr %live_70
+  br label %end_77
+end_77:
+  %t_78 = load i1, ptr %live_67
+  br i1 %t_78, label %then_79, label %end_80
+then_79:
+  call void @hkl_drop_std.string.String(ptr %slot_66)
+  store i1 false, ptr %live_67
+  br label %end_80
+end_80:
+  br label %end_62
+end_62:
+  store { ptr, i64 } { ptr @.str.a77915b8c0f87a4f, i64 7 }, ptr %slot_81
+  %t_82 = call { i1, %hkl_std.string.String } @hkl_f_std.env.env_var(ptr %slot_81)
+  store { i1, %hkl_std.string.String } %t_82, ptr %slot_83
+  store i1 true, ptr %live_84
+  store i1 false, ptr %live_84
+  %t_87 = getelementptr { i1, %hkl_std.string.String }, ptr %slot_83, i32 0, i32 0
+  %t_88 = load i1, ptr %t_87
+  br i1 %t_88, label %match_89, label %arm_86
+match_89:
+  %t_90 = getelementptr { i1, %hkl_std.string.String }, ptr %slot_83, i32 0, i32 1
+  %t_91 = load %hkl_std.string.String, ptr %t_90
+  store %hkl_std.string.String %t_91, ptr %slot_92
+  store i1 true, ptr %live_93
+  %t_94 = getelementptr { i1, %hkl_std.string.String }, ptr %slot_83, i32 0, i32 1
+  %t_95 = call i64 @hkl_m_std.string.String_len(ptr %slot_92)
+  store i64 %t_95, ptr %slot_96
+  %t_97 = load i64, ptr %slot_96
+  %t_98 = icmp sgt i64 %t_97, 0
+  store i1 %t_98, ptr %slot_99
+  br i1 %t_98, label %rhs_100, label %end_101
+rhs_100:
+  %t_102 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_92)
+  store { ptr, i64 } %t_102, ptr %slot_103
+  %t_104 = call %hkl_std.string.String @hkl_f_hklc.load.absolute_path(ptr %slot_103)
+  store %hkl_std.string.String %t_104, ptr %slot_105
+  store i1 true, ptr %live_106
+  %t_107 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_105)
+  store { ptr, i64 } %t_107, ptr %slot_108
+  %t_109 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_43)
+  store { ptr, i64 } %t_109, ptr %slot_110
+  %t_111 = call %hkl_std.string.String @hkl_f_hklc.load.absolute_path(ptr %slot_110)
+  store %hkl_std.string.String %t_111, ptr %slot_112
+  store i1 true, ptr %live_113
+  %t_114 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_112)
+  store { ptr, i64 } %t_114, ptr %slot_115
+  %t_116 = call i1 @hkl_f_hklc.load.same_place(ptr %slot_108, ptr %slot_115)
+  store i1 %t_116, ptr %slot_117
+  %t_118 = load i1, ptr %slot_117
+  store i1 %t_118, ptr %slot_99
+  br label %end_101
+end_101:
+  %t_119 = load i1, ptr %slot_99
+  br i1 %t_119, label %then_120, label %end_122
+then_120:
+  %t_123 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_43)
+  store { ptr, i64 } %t_123, ptr %slot_124
+  %t_125 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_124)
+  store %hkl_std.string.String %t_125, ptr %slot_126
+  store i1 true, ptr %live_127
+  store i1 false, ptr %live_127
+  %t_128 = load %hkl_std.string.String, ptr %slot_126
+  %t_129 = load i1, ptr %live_127
+  br i1 %t_129, label %then_130, label %end_131
+then_130:
+  call void @hkl_drop_std.string.String(ptr %slot_126)
+  store i1 false, ptr %live_127
+  br label %end_131
+end_131:
+  %t_132 = load i1, ptr %live_113
+  br i1 %t_132, label %then_133, label %end_134
+then_133:
+  call void @hkl_drop_std.string.String(ptr %slot_112)
+  store i1 false, ptr %live_113
+  br label %end_134
+end_134:
+  %t_135 = load i1, ptr %live_106
+  br i1 %t_135, label %then_136, label %end_137
+then_136:
+  call void @hkl_drop_std.string.String(ptr %slot_105)
+  store i1 false, ptr %live_106
+  br label %end_137
+end_137:
+  %t_138 = load i1, ptr %live_93
+  br i1 %t_138, label %then_139, label %end_140
+then_139:
+  call void @hkl_drop_std.string.String(ptr %slot_92)
+  store i1 false, ptr %live_93
+  br label %end_140
+end_140:
+  %t_141 = load i1, ptr %live_84
+  br i1 %t_141, label %then_142, label %end_143
+then_142:
+  call void @hkl_drop_opt_std.string.String(ptr %slot_83)
+  store i1 false, ptr %live_84
+  br label %end_143
+end_143:
+  %t_144 = load i1, ptr %live_44
+  br i1 %t_144, label %then_145, label %end_146
+then_145:
+  call void @hkl_drop_std.string.String(ptr %slot_43)
+  store i1 false, ptr %live_44
+  br label %end_146
+end_146:
+  %t_147 = load i1, ptr %live_41
+  br i1 %t_147, label %then_148, label %end_149
+then_148:
+  call void @hkl_drop_std.string.String(ptr %slot_40)
+  store i1 false, ptr %live_41
+  br label %end_149
+end_149:
+  %t_150 = load i1, ptr %live_9
+  br i1 %t_150, label %then_151, label %end_152
+then_151:
+  call void @hkl_drop_std.string.String(ptr %slot_8)
+  store i1 false, ptr %live_9
+  br label %end_152
+end_152:
+  %t_153 = load i1, ptr %live_6
+  br i1 %t_153, label %then_154, label %end_155
+then_154:
+  call void @hkl_drop_std.string.String(ptr %slot_5)
+  store i1 false, ptr %live_6
+  br label %end_155
+end_155:
+  ret %hkl_std.string.String %t_128
+dead_157:
+  %t_156 = load i1, ptr %live_127
+  br i1 %t_156, label %then_158, label %end_159
+then_158:
+  call void @hkl_drop_std.string.String(ptr %slot_126)
+  store i1 false, ptr %live_127
+  br label %end_159
+end_159:
+  br label %end_122
+end_122:
+  %t_160 = load i1, ptr %live_113
+  br i1 %t_160, label %then_161, label %end_162
+then_161:
+  call void @hkl_drop_std.string.String(ptr %slot_112)
+  store i1 false, ptr %live_113
+  br label %end_162
+end_162:
+  %t_163 = load i1, ptr %live_106
+  br i1 %t_163, label %then_164, label %end_165
+then_164:
+  call void @hkl_drop_std.string.String(ptr %slot_105)
+  store i1 false, ptr %live_106
+  br label %end_165
+end_165:
+  %t_166 = load i1, ptr %live_93
+  br i1 %t_166, label %then_167, label %end_168
+then_167:
+  call void @hkl_drop_std.string.String(ptr %slot_92)
+  store i1 false, ptr %live_93
+  br label %end_168
+end_168:
+  br label %end_85
+arm_86:
+  %t_170 = getelementptr { i1, %hkl_std.string.String }, ptr %slot_83, i32 0, i32 0
+  %t_171 = load i1, ptr %t_170
+  %t_172 = xor i1 %t_171, true
+  br i1 %t_172, label %match_173, label %arm_169
+match_173:
+  br label %end_85
+arm_169:
+  br label %end_85
+end_85:
+  %t_174 = load i1, ptr %live_84
+  br i1 %t_174, label %then_175, label %end_176
+then_175:
+  call void @hkl_drop_opt_std.string.String(ptr %slot_83)
+  store i1 false, ptr %live_84
+  br label %end_176
+end_176:
+  %t_177 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_43)
+  store { ptr, i64 } %t_177, ptr %slot_178
+  store { ptr, i64 } { ptr @.str.0ed4efc0630fc1ba, i64 11 }, ptr %slot_179
+  %t_180 = call %hkl_std.string.String @hkl_f_hklc.load.join_path(ptr %slot_178, ptr %slot_179)
+  store %hkl_std.string.String %t_180, ptr %slot_181
+  store i1 true, ptr %live_182
+  %t_183 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_181)
+  store { ptr, i64 } %t_183, ptr %slot_184
+  %t_185 = call i1 @hkl_f_std.fs.file_exists(ptr %slot_184)
+  store i1 %t_185, ptr %slot_186
+  %t_187 = load i1, ptr %slot_186
+  %t_188 = xor i1 %t_187, true
+  br i1 %t_188, label %then_189, label %end_191
+then_189:
+  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_192
+  %t_193 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_192)
+  store %hkl_std.string.String %t_193, ptr %slot_194
+  store i1 true, ptr %live_195
+  store i1 false, ptr %live_195
+  %t_196 = load %hkl_std.string.String, ptr %slot_194
+  %t_197 = load i1, ptr %live_195
+  br i1 %t_197, label %then_198, label %end_199
+then_198:
+  call void @hkl_drop_std.string.String(ptr %slot_194)
+  store i1 false, ptr %live_195
+  br label %end_199
+end_199:
+  %t_200 = load i1, ptr %live_182
+  br i1 %t_200, label %then_201, label %end_202
+then_201:
+  call void @hkl_drop_std.string.String(ptr %slot_181)
+  store i1 false, ptr %live_182
+  br label %end_202
+end_202:
+  %t_203 = load i1, ptr %live_44
+  br i1 %t_203, label %then_204, label %end_205
+then_204:
+  call void @hkl_drop_std.string.String(ptr %slot_43)
+  store i1 false, ptr %live_44
+  br label %end_205
+end_205:
+  %t_206 = load i1, ptr %live_41
+  br i1 %t_206, label %then_207, label %end_208
+then_207:
+  call void @hkl_drop_std.string.String(ptr %slot_40)
+  store i1 false, ptr %live_41
+  br label %end_208
+end_208:
+  %t_209 = load i1, ptr %live_9
+  br i1 %t_209, label %then_210, label %end_211
+then_210:
+  call void @hkl_drop_std.string.String(ptr %slot_8)
+  store i1 false, ptr %live_9
+  br label %end_211
+end_211:
+  %t_212 = load i1, ptr %live_6
+  br i1 %t_212, label %then_213, label %end_214
+then_213:
+  call void @hkl_drop_std.string.String(ptr %slot_5)
+  store i1 false, ptr %live_6
+  br label %end_214
+end_214:
+  ret %hkl_std.string.String %t_196
+dead_216:
+  %t_215 = load i1, ptr %live_195
+  br i1 %t_215, label %then_217, label %end_218
+then_217:
+  call void @hkl_drop_std.string.String(ptr %slot_194)
+  store i1 false, ptr %live_195
+  br label %end_218
+end_218:
+  br label %end_191
+end_191:
+  %t_219 = load i1, ptr %live_182
+  br i1 %t_219, label %then_220, label %end_221
+then_220:
+  call void @hkl_drop_std.string.String(ptr %slot_181)
+  store i1 false, ptr %live_182
+  br label %end_221
+end_221:
+  store i64 0, ptr %slot_222
+  br label %for_223
+for_223:
+  %t_227 = load i64, ptr %slot_222
+  %t_228 = icmp slt i64 %t_227, 26
+  br i1 %t_228, label %body_224, label %end_226
+body_224:
+  %t_229 = load i64, ptr %slot_222
+  %t_230 = call { ptr, i64 } @hkl_f_hklc.load.std_name(i64 %t_229)
+  store { ptr, i64 } %t_230, ptr %slot_231
+  %t_232 = load { ptr, i64 }, ptr %slot_231
+  store { ptr, i64 } %t_232, ptr %slot_233
+  %t_234 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_43)
+  store { ptr, i64 } %t_234, ptr %slot_235
+  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_237
+  %t_238 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_237)
+  store %hkl_std.string.String %t_238, ptr %slot_239
+  store i1 true, ptr %live_240
+  store i1 false, ptr %live_240
+  %t_241 = load %hkl_std.string.String, ptr %slot_239
+  store %hkl_std.string.String %t_241, ptr %slot_242
+  store i1 true, ptr %live_243
+  call void @hkl_m_str_show(ptr %slot_233, ptr %slot_242)
+  store { ptr, i64 } { ptr @.str.1bc7f851db56f2ef, i64 4 }, ptr %slot_244
+  call void @hkl_m_std.string.String_push_str(ptr %slot_242, ptr %slot_244)
+  %t_245 = load %hkl_std.string.String, ptr %slot_242
+  store %hkl_std.string.String %t_245, ptr %slot_236
+  store i1 false, ptr %live_243
+  %t_246 = load i1, ptr %live_243
+  br i1 %t_246, label %then_247, label %end_248
+then_247:
+  call void @hkl_drop_std.string.String(ptr %slot_242)
+  store i1 false, ptr %live_243
+  br label %end_248
+end_248:
+  %t_249 = load i1, ptr %live_240
+  br i1 %t_249, label %then_250, label %end_251
+then_250:
+  call void @hkl_drop_std.string.String(ptr %slot_239)
+  store i1 false, ptr %live_240
+  br label %end_251
+end_251:
+  store i1 true, ptr %live_252
+  %t_253 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_236)
+  store { ptr, i64 } %t_253, ptr %slot_254
+  %t_255 = call %hkl_std.string.String @hkl_f_hklc.load.join_path(ptr %slot_235, ptr %slot_254)
+  store %hkl_std.string.String %t_255, ptr %slot_256
+  store i1 true, ptr %live_257
+  %t_258 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_256)
+  store { ptr, i64 } %t_258, ptr %slot_259
+  %t_260 = call i1 @hkl_f_std.fs.file_exists(ptr %slot_259)
+  store i1 %t_260, ptr %slot_261
+  %t_262 = load i1, ptr %slot_261
+  %t_263 = xor i1 %t_262, true
+  br i1 %t_263, label %then_264, label %end_266
+then_264:
+  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_267
+  %t_268 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_267)
+  store %hkl_std.string.String %t_268, ptr %slot_269
+  store i1 true, ptr %live_270
+  store i1 false, ptr %live_270
+  %t_271 = load %hkl_std.string.String, ptr %slot_269
+  %t_272 = load i1, ptr %live_270
+  br i1 %t_272, label %then_273, label %end_274
+then_273:
+  call void @hkl_drop_std.string.String(ptr %slot_269)
+  store i1 false, ptr %live_270
+  br label %end_274
+end_274:
+  %t_275 = load i1, ptr %live_257
+  br i1 %t_275, label %then_276, label %end_277
+then_276:
+  call void @hkl_drop_std.string.String(ptr %slot_256)
+  store i1 false, ptr %live_257
+  br label %end_277
+end_277:
+  %t_278 = load i1, ptr %live_252
+  br i1 %t_278, label %then_279, label %end_280
+then_279:
+  call void @hkl_drop_std.string.String(ptr %slot_236)
+  store i1 false, ptr %live_252
+  br label %end_280
+end_280:
+  %t_281 = load i1, ptr %live_44
+  br i1 %t_281, label %then_282, label %end_283
+then_282:
+  call void @hkl_drop_std.string.String(ptr %slot_43)
+  store i1 false, ptr %live_44
+  br label %end_283
+end_283:
+  %t_284 = load i1, ptr %live_41
+  br i1 %t_284, label %then_285, label %end_286
+then_285:
+  call void @hkl_drop_std.string.String(ptr %slot_40)
+  store i1 false, ptr %live_41
+  br label %end_286
+end_286:
+  %t_287 = load i1, ptr %live_9
+  br i1 %t_287, label %then_288, label %end_289
+then_288:
+  call void @hkl_drop_std.string.String(ptr %slot_8)
+  store i1 false, ptr %live_9
+  br label %end_289
+end_289:
+  %t_290 = load i1, ptr %live_6
+  br i1 %t_290, label %then_291, label %end_292
+then_291:
+  call void @hkl_drop_std.string.String(ptr %slot_5)
+  store i1 false, ptr %live_6
+  br label %end_292
+end_292:
+  ret %hkl_std.string.String %t_271
+dead_294:
+  %t_293 = load i1, ptr %live_270
+  br i1 %t_293, label %then_295, label %end_296
+then_295:
+  call void @hkl_drop_std.string.String(ptr %slot_269)
+  store i1 false, ptr %live_270
+  br label %end_296
+end_296:
+  br label %end_266
+end_266:
+  %t_297 = load i1, ptr %live_257
+  br i1 %t_297, label %then_298, label %end_299
+then_298:
+  call void @hkl_drop_std.string.String(ptr %slot_256)
+  store i1 false, ptr %live_257
+  br label %end_299
+end_299:
+  %t_300 = load i1, ptr %live_252
+  br i1 %t_300, label %then_301, label %end_302
+then_301:
+  call void @hkl_drop_std.string.String(ptr %slot_236)
+  store i1 false, ptr %live_252
+  br label %end_302
+end_302:
+  br label %step_225
+step_225:
+  %t_303 = load i64, ptr %slot_222
+  %t_304 = add i64 %t_303, 1
+  store i64 %t_304, ptr %slot_222
+  br label %for_223
+end_226:
+  store i1 false, ptr %live_44
+  %t_305 = load %hkl_std.string.String, ptr %slot_43
+  %t_306 = load i1, ptr %live_44
+  br i1 %t_306, label %then_307, label %end_308
+then_307:
+  call void @hkl_drop_std.string.String(ptr %slot_43)
+  store i1 false, ptr %live_44
+  br label %end_308
+end_308:
+  %t_309 = load i1, ptr %live_41
+  br i1 %t_309, label %then_310, label %end_311
+then_310:
+  call void @hkl_drop_std.string.String(ptr %slot_40)
+  store i1 false, ptr %live_41
+  br label %end_311
+end_311:
+  %t_312 = load i1, ptr %live_9
+  br i1 %t_312, label %then_313, label %end_314
+then_313:
+  call void @hkl_drop_std.string.String(ptr %slot_8)
+  store i1 false, ptr %live_9
+  br label %end_314
+end_314:
+  %t_315 = load i1, ptr %live_6
+  br i1 %t_315, label %then_316, label %end_317
+then_316:
+  call void @hkl_drop_std.string.String(ptr %slot_5)
+  store i1 false, ptr %live_6
+  br label %end_317
+end_317:
+  ret %hkl_std.string.String %t_305
+dead_319:
+  %t_318 = load i1, ptr %live_44
+  br i1 %t_318, label %then_320, label %end_321
+then_320:
+  call void @hkl_drop_std.string.String(ptr %slot_43)
+  store i1 false, ptr %live_44
+  br label %end_321
+end_321:
+  %t_322 = load i1, ptr %live_41
+  br i1 %t_322, label %then_323, label %end_324
+then_323:
+  call void @hkl_drop_std.string.String(ptr %slot_40)
+  store i1 false, ptr %live_41
+  br label %end_324
+end_324:
+  %t_325 = load i1, ptr %live_9
+  br i1 %t_325, label %then_326, label %end_327
+then_326:
+  call void @hkl_drop_std.string.String(ptr %slot_8)
+  store i1 false, ptr %live_9
+  br label %end_327
+end_327:
+  %t_328 = load i1, ptr %live_6
+  br i1 %t_328, label %then_329, label %end_330
+then_329:
+  call void @hkl_drop_std.string.String(ptr %slot_5)
+  store i1 false, ptr %live_6
+  br label %end_330
+end_330:
+  ret %hkl_std.string.String zeroinitializer
+}
+
+define internal %hkl_std.string.String @hkl_f_hklc.load.std_key(ptr %arg_1) {
+entry:
+  %slot_2 = alloca ptr
+  %slot_5 = alloca %hkl_std.string.String
+  %live_6 = alloca i1
+  store i1 false, ptr %live_6
+  %slot_8 = alloca %hkl_std.string.String
+  %live_9 = alloca i1
+  store i1 false, ptr %live_9
+  %slot_11 = alloca { ptr, i64 }
+  %slot_13 = alloca { ptr, i64 }
+  %slot_15 = alloca i64
+  %slot_18 = alloca i64
+  %slot_20 = alloca i64
+  %slot_22 = alloca i64
+  %slot_23 = alloca { ptr, i64 }
+  %slot_25 = alloca i1
+  %slot_42 = alloca { ptr, i64 }
+  %slot_44 = alloca { ptr, i64 }
+  %slot_45 = alloca { ptr, i64 }
+  %slot_50 = alloca { ptr, i64 }
+  %slot_52 = alloca %hkl_std.string.String
+  %live_53 = alloca i1
+  store i1 false, ptr %live_53
+  %slot_68 = alloca %hkl_std.string.String
+  %slot_69 = alloca { ptr, i64 }
+  %slot_71 = alloca %hkl_std.string.String
+  %live_72 = alloca i1
+  store i1 false, ptr %live_72
+  %slot_74 = alloca %hkl_std.string.String
+  %live_75 = alloca i1
+  store i1 false, ptr %live_75
+  %slot_76 = alloca { ptr, i64 }
+  %live_84 = alloca i1
+  store i1 false, ptr %live_84
+  store ptr %arg_1, ptr %slot_2
+  %t_3 = load ptr, ptr %slot_2
+  %t_4 = call %hkl_std.string.String @hkl_f_hklc.load.slashes(ptr %t_3)
+  store %hkl_std.string.String %t_4, ptr %slot_5
+  store i1 true, ptr %live_6
+  store i1 false, ptr %live_6
+  %t_7 = load %hkl_std.string.String, ptr %slot_5
+  store %hkl_std.string.String %t_7, ptr %slot_8
+  store i1 true, ptr %live_9
+  %t_10 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_8)
+  store { ptr, i64 } %t_10, ptr %slot_11
+  %t_12 = load { ptr, i64 }, ptr %slot_11
+  store { ptr, i64 } %t_12, ptr %slot_13
+  %t_14 = call i64 @hkl_f_hklc.load.last_slash(ptr %slot_13)
+  store i64 %t_14, ptr %slot_15
+  %t_16 = load i64, ptr %slot_15
+  %t_17 = call i64 @hkl_add_int64(i64 %t_16, i64 1)
+  store i64 %t_17, ptr %slot_18
+  %t_19 = call i64 @hkl_m_str_len(ptr %slot_13)
+  store i64 %t_19, ptr %slot_20
+  %t_21 = load i64, ptr %slot_20
+  store i64 %t_21, ptr %slot_22
+  store { ptr, i64 } { ptr @.str.1bc7f851db56f2ef, i64 4 }, ptr %slot_23
+  %t_24 = call i1 @hkl_f_std.text.ends_with(ptr %slot_13, ptr %slot_23)
+  store i1 %t_24, ptr %slot_25
+  %t_26 = load i1, ptr %slot_25
+  br i1 %t_26, label %then_27, label %end_29
+then_27:
+  %t_30 = load i64, ptr %slot_22
+  %t_31 = call i64 @hkl_sub_int64(i64 %t_30, i64 4)
+  store i64 %t_31, ptr %slot_22
+  br label %end_29
+end_29:
+  %t_32 = load i64, ptr %slot_18
+  %t_33 = load i64, ptr %slot_22
+  %t_34 = getelementptr { ptr, i64 }, ptr %slot_13, i32 0, i32 0
+  %t_35 = getelementptr { ptr, i64 }, ptr %slot_13, i32 0, i32 1
+  %t_36 = load ptr, ptr %t_34
+  %t_37 = load i64, ptr %t_35
+  call void @hkl_f_hkl_range(i64 %t_32, i64 %t_33, i64 %t_37)
+  %t_38 = getelementptr i8, ptr %t_36, i64 %t_32
+  %t_39 = sub i64 %t_33, %t_32
+  %t_40 = insertvalue { ptr, i64 } zeroinitializer, ptr %t_38, 0
+  %t_41 = insertvalue { ptr, i64 } %t_40, i64 %t_39, 1
+  store { ptr, i64 } %t_41, ptr %slot_42
+  %t_43 = load { ptr, i64 }, ptr %slot_42
+  store { ptr, i64 } %t_43, ptr %slot_44
+  store { ptr, i64 } { ptr @.str.9b7a09e55861c007, i64 7 }, ptr %slot_45
+  %t_46 = call i1 @hkl_f_hkl_str_eq(ptr %slot_44, ptr %slot_45)
+  br i1 %t_46, label %then_47, label %end_49
+then_47:
+  store { ptr, i64 } { ptr @.str.9b7a09e55861c007, i64 7 }, ptr %slot_50
+  %t_51 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_50)
+  store %hkl_std.string.String %t_51, ptr %slot_52
+  store i1 true, ptr %live_53
+  store i1 false, ptr %live_53
+  %t_54 = load %hkl_std.string.String, ptr %slot_52
+  %t_55 = load i1, ptr %live_53
+  br i1 %t_55, label %then_56, label %end_57
+then_56:
+  call void @hkl_drop_std.string.String(ptr %slot_52)
+  store i1 false, ptr %live_53
+  br label %end_57
+end_57:
+  %t_58 = load i1, ptr %live_9
+  br i1 %t_58, label %then_59, label %end_60
+then_59:
+  call void @hkl_drop_std.string.String(ptr %slot_8)
+  store i1 false, ptr %live_9
+  br label %end_60
+end_60:
+  %t_61 = load i1, ptr %live_6
+  br i1 %t_61, label %then_62, label %end_63
+then_62:
+  call void @hkl_drop_std.string.String(ptr %slot_5)
+  store i1 false, ptr %live_6
+  br label %end_63
+end_63:
+  ret %hkl_std.string.String %t_54
+dead_65:
+  %t_64 = load i1, ptr %live_53
+  br i1 %t_64, label %then_66, label %end_67
+then_66:
+  call void @hkl_drop_std.string.String(ptr %slot_52)
+  store i1 false, ptr %live_53
+  br label %end_67
+end_67:
+  br label %end_49
+end_49:
+  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_69
+  %t_70 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_69)
+  store %hkl_std.string.String %t_70, ptr %slot_71
+  store i1 true, ptr %live_72
+  store i1 false, ptr %live_72
+  %t_73 = load %hkl_std.string.String, ptr %slot_71
+  store %hkl_std.string.String %t_73, ptr %slot_74
+  store i1 true, ptr %live_75
+  store { ptr, i64 } { ptr @.str.45f5fc1ffd71ae54, i64 4 }, ptr %slot_76
+  call void @hkl_m_std.string.String_push_str(ptr %slot_74, ptr %slot_76)
+  call void @hkl_m_str_show(ptr %slot_42, ptr %slot_74)
+  %t_77 = load %hkl_std.string.String, ptr %slot_74
+  store %hkl_std.string.String %t_77, ptr %slot_68
+  store i1 false, ptr %live_75
+  %t_78 = load i1, ptr %live_75
+  br i1 %t_78, label %then_79, label %end_80
+then_79:
+  call void @hkl_drop_std.string.String(ptr %slot_74)
+  store i1 false, ptr %live_75
+  br label %end_80
+end_80:
+  %t_81 = load i1, ptr %live_72
+  br i1 %t_81, label %then_82, label %end_83
+then_82:
+  call void @hkl_drop_std.string.String(ptr %slot_71)
+  store i1 false, ptr %live_72
+  br label %end_83
+end_83:
+  store i1 true, ptr %live_84
+  store i1 false, ptr %live_84
+  %t_85 = load %hkl_std.string.String, ptr %slot_68
+  %t_86 = load i1, ptr %live_84
+  br i1 %t_86, label %then_87, label %end_88
+then_87:
+  call void @hkl_drop_std.string.String(ptr %slot_68)
+  store i1 false, ptr %live_84
+  br label %end_88
+end_88:
+  %t_89 = load i1, ptr %live_9
+  br i1 %t_89, label %then_90, label %end_91
+then_90:
+  call void @hkl_drop_std.string.String(ptr %slot_8)
+  store i1 false, ptr %live_9
+  br label %end_91
+end_91:
+  %t_92 = load i1, ptr %live_6
+  br i1 %t_92, label %then_93, label %end_94
+then_93:
+  call void @hkl_drop_std.string.String(ptr %slot_5)
+  store i1 false, ptr %live_6
+  br label %end_94
+end_94:
+  ret %hkl_std.string.String %t_85
+dead_96:
+  %t_95 = load i1, ptr %live_84
+  br i1 %t_95, label %then_97, label %end_98
+then_97:
+  call void @hkl_drop_std.string.String(ptr %slot_68)
+  store i1 false, ptr %live_84
+  br label %end_98
+end_98:
+  %t_99 = load i1, ptr %live_9
+  br i1 %t_99, label %then_100, label %end_101
+then_100:
+  call void @hkl_drop_std.string.String(ptr %slot_8)
+  store i1 false, ptr %live_9
+  br label %end_101
+end_101:
+  %t_102 = load i1, ptr %live_6
+  br i1 %t_102, label %then_103, label %end_104
+then_103:
+  call void @hkl_drop_std.string.String(ptr %slot_5)
+  store i1 false, ptr %live_6
+  br label %end_104
+end_104:
   ret %hkl_std.string.String zeroinitializer
 }
 
@@ -473618,404 +475099,609 @@ end_4:
   ret { ptr, i64 } %t_162
 }
 
-define internal %hkl_hklc.load.Pending @hkl_f_hklc.load.std_pending(ptr %arg_1, ptr %arg_3) {
+define internal %hkl_hklc.load.Pending @hkl_f_hklc.load.std_pending(ptr %arg_1, ptr %arg_3, ptr %arg_5) {
 entry:
   %slot_2 = alloca ptr
   %slot_4 = alloca ptr
-  %slot_5 = alloca { ptr, i64 }
-  %slot_7 = alloca { i1, %hkl_std.string.String }
-  %live_8 = alloca i1
-  store i1 false, ptr %live_8
+  %slot_6 = alloca ptr
+  %slot_9 = alloca i64
   %slot_16 = alloca %hkl_std.string.String
-  %live_17 = alloca i1
-  store i1 false, ptr %live_17
-  %slot_20 = alloca { ptr, i64 }
+  %slot_17 = alloca { ptr, i64 }
+  %slot_19 = alloca %hkl_std.string.String
+  %live_20 = alloca i1
+  store i1 false, ptr %live_20
   %slot_22 = alloca %hkl_std.string.String
   %live_23 = alloca i1
   store i1 false, ptr %live_23
   %slot_25 = alloca { ptr, i64 }
-  %slot_26 = alloca %hkl_std.string.String
-  %slot_27 = alloca { ptr, i64 }
-  %slot_29 = alloca %hkl_std.string.String
-  %live_30 = alloca i1
-  store i1 false, ptr %live_30
-  %slot_32 = alloca %hkl_std.string.String
   %live_33 = alloca i1
   store i1 false, ptr %live_33
   %slot_35 = alloca { ptr, i64 }
-  %live_43 = alloca i1
-  store i1 false, ptr %live_43
-  %slot_45 = alloca { ptr, i64 }
+  %slot_37 = alloca %hkl_std.string.String
+  %live_38 = alloca i1
+  store i1 false, ptr %live_38
+  %slot_40 = alloca %hkl_std.string.String
+  %live_41 = alloca i1
+  store i1 false, ptr %live_41
+  %slot_44 = alloca %hkl_std.string.String
+  %live_45 = alloca i1
+  store i1 false, ptr %live_45
   %slot_47 = alloca %hkl_std.string.String
-  %live_48 = alloca i1
-  store i1 false, ptr %live_48
+  %slot_48 = alloca { ptr, i64 }
   %slot_50 = alloca %hkl_std.string.String
   %live_51 = alloca i1
   store i1 false, ptr %live_51
-  %slot_54 = alloca %hkl_std.string.String
-  %live_55 = alloca i1
-  store i1 false, ptr %live_55
-  %slot_57 = alloca %hkl_std.string.String
-  %slot_58 = alloca { ptr, i64 }
-  %slot_60 = alloca %hkl_std.string.String
-  %live_61 = alloca i1
-  store i1 false, ptr %live_61
-  %slot_63 = alloca %hkl_std.string.String
-  %live_64 = alloca i1
-  store i1 false, ptr %live_64
-  %slot_65 = alloca { ptr, i64 }
-  %slot_67 = alloca { ptr, i64 }
-  %live_75 = alloca i1
-  store i1 false, ptr %live_75
-  %slot_140 = alloca %hkl_std.string.String
-  %live_141 = alloca i1
-  store i1 false, ptr %live_141
-  %slot_143 = alloca %hkl_std.string.String
-  %slot_144 = alloca { ptr, i64 }
-  %slot_146 = alloca %hkl_std.string.String
-  %live_147 = alloca i1
-  store i1 false, ptr %live_147
-  %slot_149 = alloca %hkl_std.string.String
-  %live_150 = alloca i1
-  store i1 false, ptr %live_150
-  %slot_151 = alloca { ptr, i64 }
-  %slot_153 = alloca { ptr, i64 }
+  %slot_53 = alloca %hkl_std.string.String
+  %live_54 = alloca i1
+  store i1 false, ptr %live_54
+  %slot_55 = alloca { ptr, i64 }
+  %slot_57 = alloca { ptr, i64 }
+  %live_65 = alloca i1
+  store i1 false, ptr %live_65
+  %slot_105 = alloca { ptr, i64 }
+  %slot_107 = alloca { i1, %hkl_std.string.String }
+  %live_108 = alloca i1
+  store i1 false, ptr %live_108
+  %slot_116 = alloca %hkl_std.string.String
+  %live_117 = alloca i1
+  store i1 false, ptr %live_117
+  %slot_120 = alloca { ptr, i64 }
+  %slot_122 = alloca %hkl_std.string.String
+  %live_123 = alloca i1
+  store i1 false, ptr %live_123
+  %slot_125 = alloca { ptr, i64 }
+  %slot_126 = alloca %hkl_std.string.String
+  %slot_127 = alloca { ptr, i64 }
+  %slot_129 = alloca %hkl_std.string.String
+  %live_130 = alloca i1
+  store i1 false, ptr %live_130
+  %slot_132 = alloca %hkl_std.string.String
+  %live_133 = alloca i1
+  store i1 false, ptr %live_133
+  %slot_135 = alloca { ptr, i64 }
+  %live_143 = alloca i1
+  store i1 false, ptr %live_143
+  %slot_145 = alloca { ptr, i64 }
+  %slot_147 = alloca %hkl_std.string.String
+  %live_148 = alloca i1
+  store i1 false, ptr %live_148
+  %slot_150 = alloca %hkl_std.string.String
+  %live_151 = alloca i1
+  store i1 false, ptr %live_151
+  %slot_154 = alloca %hkl_std.string.String
+  %live_155 = alloca i1
+  store i1 false, ptr %live_155
+  %slot_157 = alloca %hkl_std.string.String
+  %slot_158 = alloca { ptr, i64 }
+  %slot_160 = alloca %hkl_std.string.String
   %live_161 = alloca i1
   store i1 false, ptr %live_161
-  %slot_165 = alloca %hkl_std.string.String
-  %live_166 = alloca i1
-  store i1 false, ptr %live_166
+  %slot_163 = alloca %hkl_std.string.String
+  %live_164 = alloca i1
+  store i1 false, ptr %live_164
+  %slot_165 = alloca { ptr, i64 }
+  %slot_167 = alloca { ptr, i64 }
+  %live_175 = alloca i1
+  store i1 false, ptr %live_175
+  %slot_240 = alloca %hkl_std.string.String
+  %live_241 = alloca i1
+  store i1 false, ptr %live_241
+  %slot_243 = alloca %hkl_std.string.String
+  %slot_244 = alloca { ptr, i64 }
+  %slot_246 = alloca %hkl_std.string.String
+  %live_247 = alloca i1
+  store i1 false, ptr %live_247
+  %slot_249 = alloca %hkl_std.string.String
+  %live_250 = alloca i1
+  store i1 false, ptr %live_250
+  %slot_251 = alloca { ptr, i64 }
+  %slot_253 = alloca { ptr, i64 }
+  %live_261 = alloca i1
+  store i1 false, ptr %live_261
+  %slot_265 = alloca %hkl_std.string.String
+  %live_266 = alloca i1
+  store i1 false, ptr %live_266
   store ptr %arg_1, ptr %slot_2
   store ptr %arg_3, ptr %slot_4
-  store { ptr, i64 } { ptr @.str.a77915b8c0f87a4f, i64 7 }, ptr %slot_5
-  %t_6 = call { i1, %hkl_std.string.String } @hkl_f_std.env.env_var(ptr %slot_5)
-  store { i1, %hkl_std.string.String } %t_6, ptr %slot_7
-  store i1 true, ptr %live_8
-  store i1 false, ptr %live_8
-  %t_11 = getelementptr { i1, %hkl_std.string.String }, ptr %slot_7, i32 0, i32 0
-  %t_12 = load i1, ptr %t_11
-  br i1 %t_12, label %match_13, label %arm_10
-match_13:
-  %t_14 = getelementptr { i1, %hkl_std.string.String }, ptr %slot_7, i32 0, i32 1
-  %t_15 = load %hkl_std.string.String, ptr %t_14
-  store %hkl_std.string.String %t_15, ptr %slot_16
-  store i1 true, ptr %live_17
-  %t_18 = getelementptr { i1, %hkl_std.string.String }, ptr %slot_7, i32 0, i32 1
-  %t_19 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_16)
-  store { ptr, i64 } %t_19, ptr %slot_20
-  %t_21 = call %hkl_std.string.String @hkl_f_hklc.load.slashes(ptr %slot_20)
+  store ptr %arg_5, ptr %slot_6
+  %t_7 = load ptr, ptr %slot_6
+  %t_8 = call i64 @hkl_m_str_len(ptr %t_7)
+  store i64 %t_8, ptr %slot_9
+  %t_10 = load i64, ptr %slot_9
+  %t_11 = icmp sgt i64 %t_10, 0
+  br i1 %t_11, label %then_12, label %end_14
+then_12:
+  %t_15 = load ptr, ptr %slot_6
+  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_17
+  %t_18 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_17)
+  store %hkl_std.string.String %t_18, ptr %slot_19
+  store i1 true, ptr %live_20
+  store i1 false, ptr %live_20
+  %t_21 = load %hkl_std.string.String, ptr %slot_19
   store %hkl_std.string.String %t_21, ptr %slot_22
   store i1 true, ptr %live_23
-  %t_24 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_22)
-  store { ptr, i64 } %t_24, ptr %slot_25
-  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_27
-  %t_28 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_27)
-  store %hkl_std.string.String %t_28, ptr %slot_29
-  store i1 true, ptr %live_30
-  store i1 false, ptr %live_30
-  %t_31 = load %hkl_std.string.String, ptr %slot_29
-  store %hkl_std.string.String %t_31, ptr %slot_32
-  store i1 true, ptr %live_33
-  %t_34 = load ptr, ptr %slot_4
-  call void @hkl_m_str_show(ptr %t_34, ptr %slot_32)
-  store { ptr, i64 } { ptr @.str.1bc7f851db56f2ef, i64 4 }, ptr %slot_35
-  call void @hkl_m_std.string.String_push_str(ptr %slot_32, ptr %slot_35)
-  %t_36 = load %hkl_std.string.String, ptr %slot_32
-  store %hkl_std.string.String %t_36, ptr %slot_26
-  store i1 false, ptr %live_33
-  %t_37 = load i1, ptr %live_33
-  br i1 %t_37, label %then_38, label %end_39
-then_38:
-  call void @hkl_drop_std.string.String(ptr %slot_32)
-  store i1 false, ptr %live_33
-  br label %end_39
-end_39:
-  %t_40 = load i1, ptr %live_30
-  br i1 %t_40, label %then_41, label %end_42
-then_41:
-  call void @hkl_drop_std.string.String(ptr %slot_29)
-  store i1 false, ptr %live_30
-  br label %end_42
-end_42:
-  store i1 true, ptr %live_43
-  %t_44 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_26)
-  store { ptr, i64 } %t_44, ptr %slot_45
-  %t_46 = call %hkl_std.string.String @hkl_f_hklc.load.join_path(ptr %slot_25, ptr %slot_45)
-  store %hkl_std.string.String %t_46, ptr %slot_47
-  store i1 true, ptr %live_48
-  store i1 false, ptr %live_48
-  %t_49 = load %hkl_std.string.String, ptr %slot_47
-  store %hkl_std.string.String %t_49, ptr %slot_50
-  store i1 true, ptr %live_51
-  %t_52 = load ptr, ptr %slot_2
-  %t_53 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %t_52)
-  store %hkl_std.string.String %t_53, ptr %slot_54
-  store i1 true, ptr %live_55
-  %t_56 = load %hkl_std.string.String, ptr %slot_54
-  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_58
-  %t_59 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_58)
-  store %hkl_std.string.String %t_59, ptr %slot_60
-  store i1 true, ptr %live_61
-  store i1 false, ptr %live_61
-  %t_62 = load %hkl_std.string.String, ptr %slot_60
-  store %hkl_std.string.String %t_62, ptr %slot_63
-  store i1 true, ptr %live_64
-  store { ptr, i64 } { ptr @.str.930fc54301087888, i64 4 }, ptr %slot_65
-  call void @hkl_m_std.string.String_push_str(ptr %slot_63, ptr %slot_65)
-  %t_66 = load ptr, ptr %slot_4
-  call void @hkl_m_str_show(ptr %t_66, ptr %slot_63)
-  store { ptr, i64 } { ptr @.str.1bc7f851db56f2ef, i64 4 }, ptr %slot_67
-  call void @hkl_m_std.string.String_push_str(ptr %slot_63, ptr %slot_67)
-  %t_68 = load %hkl_std.string.String, ptr %slot_63
-  store %hkl_std.string.String %t_68, ptr %slot_57
-  store i1 false, ptr %live_64
-  %t_69 = load i1, ptr %live_64
-  br i1 %t_69, label %then_70, label %end_71
-then_70:
-  call void @hkl_drop_std.string.String(ptr %slot_63)
-  store i1 false, ptr %live_64
-  br label %end_71
-end_71:
-  %t_72 = load i1, ptr %live_61
-  br i1 %t_72, label %then_73, label %end_74
-then_73:
-  call void @hkl_drop_std.string.String(ptr %slot_60)
-  store i1 false, ptr %live_61
-  br label %end_74
-end_74:
-  store i1 true, ptr %live_75
-  %t_76 = load %hkl_std.string.String, ptr %slot_57
-  store i1 false, ptr %live_51
-  %t_77 = load %hkl_std.string.String, ptr %slot_50
-  %t_78 = sub i64 0, 1
-  store i1 false, ptr %live_55
-  store i1 false, ptr %live_75
-  %t_79 = insertvalue %hkl_hklc.load.Pending zeroinitializer, %hkl_std.string.String %t_56, 0
-  %t_80 = insertvalue %hkl_hklc.load.Pending %t_79, %hkl_std.string.String %t_76, 1
-  %t_81 = insertvalue %hkl_hklc.load.Pending %t_80, %hkl_std.string.String %t_77, 2
-  %t_82 = insertvalue %hkl_hklc.load.Pending %t_81, i1 false, 3
-  %t_83 = insertvalue %hkl_hklc.load.Pending %t_82, i64 %t_78, 4
-  %t_84 = load i1, ptr %live_75
-  br i1 %t_84, label %then_85, label %end_86
-then_85:
-  call void @hkl_drop_std.string.String(ptr %slot_57)
-  store i1 false, ptr %live_75
-  br label %end_86
-end_86:
-  %t_87 = load i1, ptr %live_55
-  br i1 %t_87, label %then_88, label %end_89
-then_88:
-  call void @hkl_drop_std.string.String(ptr %slot_54)
-  store i1 false, ptr %live_55
-  br label %end_89
-end_89:
-  %t_90 = load i1, ptr %live_51
-  br i1 %t_90, label %then_91, label %end_92
-then_91:
-  call void @hkl_drop_std.string.String(ptr %slot_50)
-  store i1 false, ptr %live_51
-  br label %end_92
-end_92:
-  %t_93 = load i1, ptr %live_48
-  br i1 %t_93, label %then_94, label %end_95
-then_94:
-  call void @hkl_drop_std.string.String(ptr %slot_47)
-  store i1 false, ptr %live_48
-  br label %end_95
-end_95:
-  %t_96 = load i1, ptr %live_43
-  br i1 %t_96, label %then_97, label %end_98
-then_97:
-  call void @hkl_drop_std.string.String(ptr %slot_26)
-  store i1 false, ptr %live_43
-  br label %end_98
-end_98:
-  %t_99 = load i1, ptr %live_23
-  br i1 %t_99, label %then_100, label %end_101
-then_100:
+  %t_24 = load ptr, ptr %slot_4
+  call void @hkl_m_str_show(ptr %t_24, ptr %slot_22)
+  store { ptr, i64 } { ptr @.str.1bc7f851db56f2ef, i64 4 }, ptr %slot_25
+  call void @hkl_m_std.string.String_push_str(ptr %slot_22, ptr %slot_25)
+  %t_26 = load %hkl_std.string.String, ptr %slot_22
+  store %hkl_std.string.String %t_26, ptr %slot_16
+  store i1 false, ptr %live_23
+  %t_27 = load i1, ptr %live_23
+  br i1 %t_27, label %then_28, label %end_29
+then_28:
   call void @hkl_drop_std.string.String(ptr %slot_22)
   store i1 false, ptr %live_23
+  br label %end_29
+end_29:
+  %t_30 = load i1, ptr %live_20
+  br i1 %t_30, label %then_31, label %end_32
+then_31:
+  call void @hkl_drop_std.string.String(ptr %slot_19)
+  store i1 false, ptr %live_20
+  br label %end_32
+end_32:
+  store i1 true, ptr %live_33
+  %t_34 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_16)
+  store { ptr, i64 } %t_34, ptr %slot_35
+  %t_36 = call %hkl_std.string.String @hkl_f_hklc.load.join_path(ptr %t_15, ptr %slot_35)
+  store %hkl_std.string.String %t_36, ptr %slot_37
+  store i1 true, ptr %live_38
+  store i1 false, ptr %live_38
+  %t_39 = load %hkl_std.string.String, ptr %slot_37
+  store %hkl_std.string.String %t_39, ptr %slot_40
+  store i1 true, ptr %live_41
+  %t_42 = load ptr, ptr %slot_2
+  %t_43 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %t_42)
+  store %hkl_std.string.String %t_43, ptr %slot_44
+  store i1 true, ptr %live_45
+  %t_46 = load %hkl_std.string.String, ptr %slot_44
+  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_48
+  %t_49 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_48)
+  store %hkl_std.string.String %t_49, ptr %slot_50
+  store i1 true, ptr %live_51
+  store i1 false, ptr %live_51
+  %t_52 = load %hkl_std.string.String, ptr %slot_50
+  store %hkl_std.string.String %t_52, ptr %slot_53
+  store i1 true, ptr %live_54
+  store { ptr, i64 } { ptr @.str.930fc54301087888, i64 4 }, ptr %slot_55
+  call void @hkl_m_std.string.String_push_str(ptr %slot_53, ptr %slot_55)
+  %t_56 = load ptr, ptr %slot_4
+  call void @hkl_m_str_show(ptr %t_56, ptr %slot_53)
+  store { ptr, i64 } { ptr @.str.1bc7f851db56f2ef, i64 4 }, ptr %slot_57
+  call void @hkl_m_std.string.String_push_str(ptr %slot_53, ptr %slot_57)
+  %t_58 = load %hkl_std.string.String, ptr %slot_53
+  store %hkl_std.string.String %t_58, ptr %slot_47
+  store i1 false, ptr %live_54
+  %t_59 = load i1, ptr %live_54
+  br i1 %t_59, label %then_60, label %end_61
+then_60:
+  call void @hkl_drop_std.string.String(ptr %slot_53)
+  store i1 false, ptr %live_54
+  br label %end_61
+end_61:
+  %t_62 = load i1, ptr %live_51
+  br i1 %t_62, label %then_63, label %end_64
+then_63:
+  call void @hkl_drop_std.string.String(ptr %slot_50)
+  store i1 false, ptr %live_51
+  br label %end_64
+end_64:
+  store i1 true, ptr %live_65
+  %t_66 = load %hkl_std.string.String, ptr %slot_47
+  store i1 false, ptr %live_41
+  %t_67 = load %hkl_std.string.String, ptr %slot_40
+  %t_68 = sub i64 0, 1
+  store i1 false, ptr %live_45
+  store i1 false, ptr %live_65
+  %t_69 = insertvalue %hkl_hklc.load.Pending zeroinitializer, %hkl_std.string.String %t_46, 0
+  %t_70 = insertvalue %hkl_hklc.load.Pending %t_69, %hkl_std.string.String %t_66, 1
+  %t_71 = insertvalue %hkl_hklc.load.Pending %t_70, %hkl_std.string.String %t_67, 2
+  %t_72 = insertvalue %hkl_hklc.load.Pending %t_71, i1 false, 3
+  %t_73 = insertvalue %hkl_hklc.load.Pending %t_72, i64 %t_68, 4
+  %t_74 = load i1, ptr %live_65
+  br i1 %t_74, label %then_75, label %end_76
+then_75:
+  call void @hkl_drop_std.string.String(ptr %slot_47)
+  store i1 false, ptr %live_65
+  br label %end_76
+end_76:
+  %t_77 = load i1, ptr %live_45
+  br i1 %t_77, label %then_78, label %end_79
+then_78:
+  call void @hkl_drop_std.string.String(ptr %slot_44)
+  store i1 false, ptr %live_45
+  br label %end_79
+end_79:
+  %t_80 = load i1, ptr %live_41
+  br i1 %t_80, label %then_81, label %end_82
+then_81:
+  call void @hkl_drop_std.string.String(ptr %slot_40)
+  store i1 false, ptr %live_41
+  br label %end_82
+end_82:
+  %t_83 = load i1, ptr %live_38
+  br i1 %t_83, label %then_84, label %end_85
+then_84:
+  call void @hkl_drop_std.string.String(ptr %slot_37)
+  store i1 false, ptr %live_38
+  br label %end_85
+end_85:
+  %t_86 = load i1, ptr %live_33
+  br i1 %t_86, label %then_87, label %end_88
+then_87:
+  call void @hkl_drop_std.string.String(ptr %slot_16)
+  store i1 false, ptr %live_33
+  br label %end_88
+end_88:
+  ret %hkl_hklc.load.Pending %t_73
+dead_90:
+  %t_89 = load i1, ptr %live_65
+  br i1 %t_89, label %then_91, label %end_92
+then_91:
+  call void @hkl_drop_std.string.String(ptr %slot_47)
+  store i1 false, ptr %live_65
+  br label %end_92
+end_92:
+  %t_93 = load i1, ptr %live_45
+  br i1 %t_93, label %then_94, label %end_95
+then_94:
+  call void @hkl_drop_std.string.String(ptr %slot_44)
+  store i1 false, ptr %live_45
+  br label %end_95
+end_95:
+  %t_96 = load i1, ptr %live_41
+  br i1 %t_96, label %then_97, label %end_98
+then_97:
+  call void @hkl_drop_std.string.String(ptr %slot_40)
+  store i1 false, ptr %live_41
+  br label %end_98
+end_98:
+  %t_99 = load i1, ptr %live_38
+  br i1 %t_99, label %then_100, label %end_101
+then_100:
+  call void @hkl_drop_std.string.String(ptr %slot_37)
+  store i1 false, ptr %live_38
   br label %end_101
 end_101:
-  %t_102 = load i1, ptr %live_17
+  %t_102 = load i1, ptr %live_33
   br i1 %t_102, label %then_103, label %end_104
 then_103:
   call void @hkl_drop_std.string.String(ptr %slot_16)
-  store i1 false, ptr %live_17
+  store i1 false, ptr %live_33
   br label %end_104
 end_104:
-  %t_105 = load i1, ptr %live_8
-  br i1 %t_105, label %then_106, label %end_107
-then_106:
-  call void @hkl_drop_opt_std.string.String(ptr %slot_7)
-  store i1 false, ptr %live_8
-  br label %end_107
-end_107:
-  ret %hkl_hklc.load.Pending %t_83
-dead_109:
-  %t_108 = load i1, ptr %live_75
-  br i1 %t_108, label %then_110, label %end_111
-then_110:
-  call void @hkl_drop_std.string.String(ptr %slot_57)
-  store i1 false, ptr %live_75
-  br label %end_111
-end_111:
-  %t_112 = load i1, ptr %live_55
-  br i1 %t_112, label %then_113, label %end_114
-then_113:
-  call void @hkl_drop_std.string.String(ptr %slot_54)
-  store i1 false, ptr %live_55
-  br label %end_114
-end_114:
-  %t_115 = load i1, ptr %live_51
-  br i1 %t_115, label %then_116, label %end_117
-then_116:
-  call void @hkl_drop_std.string.String(ptr %slot_50)
-  store i1 false, ptr %live_51
-  br label %end_117
-end_117:
-  %t_118 = load i1, ptr %live_48
-  br i1 %t_118, label %then_119, label %end_120
-then_119:
-  call void @hkl_drop_std.string.String(ptr %slot_47)
-  store i1 false, ptr %live_48
-  br label %end_120
-end_120:
-  %t_121 = load i1, ptr %live_43
-  br i1 %t_121, label %then_122, label %end_123
-then_122:
-  call void @hkl_drop_std.string.String(ptr %slot_26)
-  store i1 false, ptr %live_43
-  br label %end_123
-end_123:
-  %t_124 = load i1, ptr %live_23
-  br i1 %t_124, label %then_125, label %end_126
-then_125:
-  call void @hkl_drop_std.string.String(ptr %slot_22)
-  store i1 false, ptr %live_23
-  br label %end_126
-end_126:
-  %t_127 = load i1, ptr %live_17
-  br i1 %t_127, label %then_128, label %end_129
-then_128:
-  call void @hkl_drop_std.string.String(ptr %slot_16)
-  store i1 false, ptr %live_17
-  br label %end_129
-end_129:
-  br label %end_9
-arm_10:
-  %t_131 = getelementptr { i1, %hkl_std.string.String }, ptr %slot_7, i32 0, i32 0
-  %t_132 = load i1, ptr %t_131
-  %t_133 = xor i1 %t_132, true
-  br i1 %t_133, label %match_134, label %arm_130
-match_134:
-  br label %end_9
-arm_130:
-  br label %end_9
-end_9:
-  %t_135 = load i1, ptr %live_8
-  br i1 %t_135, label %then_136, label %end_137
-then_136:
-  call void @hkl_drop_opt_std.string.String(ptr %slot_7)
-  store i1 false, ptr %live_8
-  br label %end_137
-end_137:
-  %t_138 = load ptr, ptr %slot_2
-  %t_139 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %t_138)
-  store %hkl_std.string.String %t_139, ptr %slot_140
-  store i1 true, ptr %live_141
-  %t_142 = load %hkl_std.string.String, ptr %slot_140
-  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_144
-  %t_145 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_144)
-  store %hkl_std.string.String %t_145, ptr %slot_146
-  store i1 true, ptr %live_147
-  store i1 false, ptr %live_147
-  %t_148 = load %hkl_std.string.String, ptr %slot_146
-  store %hkl_std.string.String %t_148, ptr %slot_149
-  store i1 true, ptr %live_150
-  store { ptr, i64 } { ptr @.str.930fc54301087888, i64 4 }, ptr %slot_151
-  call void @hkl_m_std.string.String_push_str(ptr %slot_149, ptr %slot_151)
-  %t_152 = load ptr, ptr %slot_4
-  call void @hkl_m_str_show(ptr %t_152, ptr %slot_149)
-  store { ptr, i64 } { ptr @.str.1bc7f851db56f2ef, i64 4 }, ptr %slot_153
-  call void @hkl_m_std.string.String_push_str(ptr %slot_149, ptr %slot_153)
-  %t_154 = load %hkl_std.string.String, ptr %slot_149
-  store %hkl_std.string.String %t_154, ptr %slot_143
-  store i1 false, ptr %live_150
-  %t_155 = load i1, ptr %live_150
-  br i1 %t_155, label %then_156, label %end_157
-then_156:
-  call void @hkl_drop_std.string.String(ptr %slot_149)
-  store i1 false, ptr %live_150
-  br label %end_157
-end_157:
-  %t_158 = load i1, ptr %live_147
-  br i1 %t_158, label %then_159, label %end_160
-then_159:
-  call void @hkl_drop_std.string.String(ptr %slot_146)
-  store i1 false, ptr %live_147
-  br label %end_160
-end_160:
+  br label %end_14
+end_14:
+  store { ptr, i64 } { ptr @.str.a77915b8c0f87a4f, i64 7 }, ptr %slot_105
+  %t_106 = call { i1, %hkl_std.string.String } @hkl_f_std.env.env_var(ptr %slot_105)
+  store { i1, %hkl_std.string.String } %t_106, ptr %slot_107
+  store i1 true, ptr %live_108
+  store i1 false, ptr %live_108
+  %t_111 = getelementptr { i1, %hkl_std.string.String }, ptr %slot_107, i32 0, i32 0
+  %t_112 = load i1, ptr %t_111
+  br i1 %t_112, label %match_113, label %arm_110
+match_113:
+  %t_114 = getelementptr { i1, %hkl_std.string.String }, ptr %slot_107, i32 0, i32 1
+  %t_115 = load %hkl_std.string.String, ptr %t_114
+  store %hkl_std.string.String %t_115, ptr %slot_116
+  store i1 true, ptr %live_117
+  %t_118 = getelementptr { i1, %hkl_std.string.String }, ptr %slot_107, i32 0, i32 1
+  %t_119 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_116)
+  store { ptr, i64 } %t_119, ptr %slot_120
+  %t_121 = call %hkl_std.string.String @hkl_f_hklc.load.slashes(ptr %slot_120)
+  store %hkl_std.string.String %t_121, ptr %slot_122
+  store i1 true, ptr %live_123
+  %t_124 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_122)
+  store { ptr, i64 } %t_124, ptr %slot_125
+  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_127
+  %t_128 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_127)
+  store %hkl_std.string.String %t_128, ptr %slot_129
+  store i1 true, ptr %live_130
+  store i1 false, ptr %live_130
+  %t_131 = load %hkl_std.string.String, ptr %slot_129
+  store %hkl_std.string.String %t_131, ptr %slot_132
+  store i1 true, ptr %live_133
+  %t_134 = load ptr, ptr %slot_4
+  call void @hkl_m_str_show(ptr %t_134, ptr %slot_132)
+  store { ptr, i64 } { ptr @.str.1bc7f851db56f2ef, i64 4 }, ptr %slot_135
+  call void @hkl_m_std.string.String_push_str(ptr %slot_132, ptr %slot_135)
+  %t_136 = load %hkl_std.string.String, ptr %slot_132
+  store %hkl_std.string.String %t_136, ptr %slot_126
+  store i1 false, ptr %live_133
+  %t_137 = load i1, ptr %live_133
+  br i1 %t_137, label %then_138, label %end_139
+then_138:
+  call void @hkl_drop_std.string.String(ptr %slot_132)
+  store i1 false, ptr %live_133
+  br label %end_139
+end_139:
+  %t_140 = load i1, ptr %live_130
+  br i1 %t_140, label %then_141, label %end_142
+then_141:
+  call void @hkl_drop_std.string.String(ptr %slot_129)
+  store i1 false, ptr %live_130
+  br label %end_142
+end_142:
+  store i1 true, ptr %live_143
+  %t_144 = call { ptr, i64 } @hkl_m_std.string.String_as_str(ptr %slot_126)
+  store { ptr, i64 } %t_144, ptr %slot_145
+  %t_146 = call %hkl_std.string.String @hkl_f_hklc.load.join_path(ptr %slot_125, ptr %slot_145)
+  store %hkl_std.string.String %t_146, ptr %slot_147
+  store i1 true, ptr %live_148
+  store i1 false, ptr %live_148
+  %t_149 = load %hkl_std.string.String, ptr %slot_147
+  store %hkl_std.string.String %t_149, ptr %slot_150
+  store i1 true, ptr %live_151
+  %t_152 = load ptr, ptr %slot_2
+  %t_153 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %t_152)
+  store %hkl_std.string.String %t_153, ptr %slot_154
+  store i1 true, ptr %live_155
+  %t_156 = load %hkl_std.string.String, ptr %slot_154
+  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_158
+  %t_159 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_158)
+  store %hkl_std.string.String %t_159, ptr %slot_160
   store i1 true, ptr %live_161
-  %t_162 = load %hkl_std.string.String, ptr %slot_143
-  %t_163 = load ptr, ptr %slot_4
-  %t_164 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %t_163)
-  store %hkl_std.string.String %t_164, ptr %slot_165
-  store i1 true, ptr %live_166
-  %t_167 = load %hkl_std.string.String, ptr %slot_165
-  %t_168 = sub i64 0, 1
-  store i1 false, ptr %live_141
   store i1 false, ptr %live_161
-  store i1 false, ptr %live_166
-  %t_169 = insertvalue %hkl_hklc.load.Pending zeroinitializer, %hkl_std.string.String %t_142, 0
-  %t_170 = insertvalue %hkl_hklc.load.Pending %t_169, %hkl_std.string.String %t_162, 1
-  %t_171 = insertvalue %hkl_hklc.load.Pending %t_170, %hkl_std.string.String %t_167, 2
-  %t_172 = insertvalue %hkl_hklc.load.Pending %t_171, i1 true, 3
-  %t_173 = insertvalue %hkl_hklc.load.Pending %t_172, i64 %t_168, 4
-  %t_174 = load i1, ptr %live_166
-  br i1 %t_174, label %then_175, label %end_176
-then_175:
-  call void @hkl_drop_std.string.String(ptr %slot_165)
-  store i1 false, ptr %live_166
-  br label %end_176
-end_176:
-  %t_177 = load i1, ptr %live_161
-  br i1 %t_177, label %then_178, label %end_179
-then_178:
-  call void @hkl_drop_std.string.String(ptr %slot_143)
+  %t_162 = load %hkl_std.string.String, ptr %slot_160
+  store %hkl_std.string.String %t_162, ptr %slot_163
+  store i1 true, ptr %live_164
+  store { ptr, i64 } { ptr @.str.930fc54301087888, i64 4 }, ptr %slot_165
+  call void @hkl_m_std.string.String_push_str(ptr %slot_163, ptr %slot_165)
+  %t_166 = load ptr, ptr %slot_4
+  call void @hkl_m_str_show(ptr %t_166, ptr %slot_163)
+  store { ptr, i64 } { ptr @.str.1bc7f851db56f2ef, i64 4 }, ptr %slot_167
+  call void @hkl_m_std.string.String_push_str(ptr %slot_163, ptr %slot_167)
+  %t_168 = load %hkl_std.string.String, ptr %slot_163
+  store %hkl_std.string.String %t_168, ptr %slot_157
+  store i1 false, ptr %live_164
+  %t_169 = load i1, ptr %live_164
+  br i1 %t_169, label %then_170, label %end_171
+then_170:
+  call void @hkl_drop_std.string.String(ptr %slot_163)
+  store i1 false, ptr %live_164
+  br label %end_171
+end_171:
+  %t_172 = load i1, ptr %live_161
+  br i1 %t_172, label %then_173, label %end_174
+then_173:
+  call void @hkl_drop_std.string.String(ptr %slot_160)
   store i1 false, ptr %live_161
-  br label %end_179
-end_179:
-  %t_180 = load i1, ptr %live_141
-  br i1 %t_180, label %then_181, label %end_182
-then_181:
-  call void @hkl_drop_std.string.String(ptr %slot_140)
-  store i1 false, ptr %live_141
-  br label %end_182
-end_182:
-  ret %hkl_hklc.load.Pending %t_173
-dead_184:
-  %t_183 = load i1, ptr %live_166
-  br i1 %t_183, label %then_185, label %end_186
+  br label %end_174
+end_174:
+  store i1 true, ptr %live_175
+  %t_176 = load %hkl_std.string.String, ptr %slot_157
+  store i1 false, ptr %live_151
+  %t_177 = load %hkl_std.string.String, ptr %slot_150
+  %t_178 = sub i64 0, 1
+  store i1 false, ptr %live_155
+  store i1 false, ptr %live_175
+  %t_179 = insertvalue %hkl_hklc.load.Pending zeroinitializer, %hkl_std.string.String %t_156, 0
+  %t_180 = insertvalue %hkl_hklc.load.Pending %t_179, %hkl_std.string.String %t_176, 1
+  %t_181 = insertvalue %hkl_hklc.load.Pending %t_180, %hkl_std.string.String %t_177, 2
+  %t_182 = insertvalue %hkl_hklc.load.Pending %t_181, i1 false, 3
+  %t_183 = insertvalue %hkl_hklc.load.Pending %t_182, i64 %t_178, 4
+  %t_184 = load i1, ptr %live_175
+  br i1 %t_184, label %then_185, label %end_186
 then_185:
-  call void @hkl_drop_std.string.String(ptr %slot_165)
-  store i1 false, ptr %live_166
+  call void @hkl_drop_std.string.String(ptr %slot_157)
+  store i1 false, ptr %live_175
   br label %end_186
 end_186:
-  %t_187 = load i1, ptr %live_161
+  %t_187 = load i1, ptr %live_155
   br i1 %t_187, label %then_188, label %end_189
 then_188:
-  call void @hkl_drop_std.string.String(ptr %slot_143)
-  store i1 false, ptr %live_161
+  call void @hkl_drop_std.string.String(ptr %slot_154)
+  store i1 false, ptr %live_155
   br label %end_189
 end_189:
-  %t_190 = load i1, ptr %live_141
+  %t_190 = load i1, ptr %live_151
   br i1 %t_190, label %then_191, label %end_192
 then_191:
-  call void @hkl_drop_std.string.String(ptr %slot_140)
-  store i1 false, ptr %live_141
+  call void @hkl_drop_std.string.String(ptr %slot_150)
+  store i1 false, ptr %live_151
   br label %end_192
 end_192:
+  %t_193 = load i1, ptr %live_148
+  br i1 %t_193, label %then_194, label %end_195
+then_194:
+  call void @hkl_drop_std.string.String(ptr %slot_147)
+  store i1 false, ptr %live_148
+  br label %end_195
+end_195:
+  %t_196 = load i1, ptr %live_143
+  br i1 %t_196, label %then_197, label %end_198
+then_197:
+  call void @hkl_drop_std.string.String(ptr %slot_126)
+  store i1 false, ptr %live_143
+  br label %end_198
+end_198:
+  %t_199 = load i1, ptr %live_123
+  br i1 %t_199, label %then_200, label %end_201
+then_200:
+  call void @hkl_drop_std.string.String(ptr %slot_122)
+  store i1 false, ptr %live_123
+  br label %end_201
+end_201:
+  %t_202 = load i1, ptr %live_117
+  br i1 %t_202, label %then_203, label %end_204
+then_203:
+  call void @hkl_drop_std.string.String(ptr %slot_116)
+  store i1 false, ptr %live_117
+  br label %end_204
+end_204:
+  %t_205 = load i1, ptr %live_108
+  br i1 %t_205, label %then_206, label %end_207
+then_206:
+  call void @hkl_drop_opt_std.string.String(ptr %slot_107)
+  store i1 false, ptr %live_108
+  br label %end_207
+end_207:
+  ret %hkl_hklc.load.Pending %t_183
+dead_209:
+  %t_208 = load i1, ptr %live_175
+  br i1 %t_208, label %then_210, label %end_211
+then_210:
+  call void @hkl_drop_std.string.String(ptr %slot_157)
+  store i1 false, ptr %live_175
+  br label %end_211
+end_211:
+  %t_212 = load i1, ptr %live_155
+  br i1 %t_212, label %then_213, label %end_214
+then_213:
+  call void @hkl_drop_std.string.String(ptr %slot_154)
+  store i1 false, ptr %live_155
+  br label %end_214
+end_214:
+  %t_215 = load i1, ptr %live_151
+  br i1 %t_215, label %then_216, label %end_217
+then_216:
+  call void @hkl_drop_std.string.String(ptr %slot_150)
+  store i1 false, ptr %live_151
+  br label %end_217
+end_217:
+  %t_218 = load i1, ptr %live_148
+  br i1 %t_218, label %then_219, label %end_220
+then_219:
+  call void @hkl_drop_std.string.String(ptr %slot_147)
+  store i1 false, ptr %live_148
+  br label %end_220
+end_220:
+  %t_221 = load i1, ptr %live_143
+  br i1 %t_221, label %then_222, label %end_223
+then_222:
+  call void @hkl_drop_std.string.String(ptr %slot_126)
+  store i1 false, ptr %live_143
+  br label %end_223
+end_223:
+  %t_224 = load i1, ptr %live_123
+  br i1 %t_224, label %then_225, label %end_226
+then_225:
+  call void @hkl_drop_std.string.String(ptr %slot_122)
+  store i1 false, ptr %live_123
+  br label %end_226
+end_226:
+  %t_227 = load i1, ptr %live_117
+  br i1 %t_227, label %then_228, label %end_229
+then_228:
+  call void @hkl_drop_std.string.String(ptr %slot_116)
+  store i1 false, ptr %live_117
+  br label %end_229
+end_229:
+  br label %end_109
+arm_110:
+  %t_231 = getelementptr { i1, %hkl_std.string.String }, ptr %slot_107, i32 0, i32 0
+  %t_232 = load i1, ptr %t_231
+  %t_233 = xor i1 %t_232, true
+  br i1 %t_233, label %match_234, label %arm_230
+match_234:
+  br label %end_109
+arm_230:
+  br label %end_109
+end_109:
+  %t_235 = load i1, ptr %live_108
+  br i1 %t_235, label %then_236, label %end_237
+then_236:
+  call void @hkl_drop_opt_std.string.String(ptr %slot_107)
+  store i1 false, ptr %live_108
+  br label %end_237
+end_237:
+  %t_238 = load ptr, ptr %slot_2
+  %t_239 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %t_238)
+  store %hkl_std.string.String %t_239, ptr %slot_240
+  store i1 true, ptr %live_241
+  %t_242 = load %hkl_std.string.String, ptr %slot_240
+  store { ptr, i64 } { ptr @.str.f52a15e9a9b5e89b, i64 0 }, ptr %slot_244
+  %t_245 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %slot_244)
+  store %hkl_std.string.String %t_245, ptr %slot_246
+  store i1 true, ptr %live_247
+  store i1 false, ptr %live_247
+  %t_248 = load %hkl_std.string.String, ptr %slot_246
+  store %hkl_std.string.String %t_248, ptr %slot_249
+  store i1 true, ptr %live_250
+  store { ptr, i64 } { ptr @.str.930fc54301087888, i64 4 }, ptr %slot_251
+  call void @hkl_m_std.string.String_push_str(ptr %slot_249, ptr %slot_251)
+  %t_252 = load ptr, ptr %slot_4
+  call void @hkl_m_str_show(ptr %t_252, ptr %slot_249)
+  store { ptr, i64 } { ptr @.str.1bc7f851db56f2ef, i64 4 }, ptr %slot_253
+  call void @hkl_m_std.string.String_push_str(ptr %slot_249, ptr %slot_253)
+  %t_254 = load %hkl_std.string.String, ptr %slot_249
+  store %hkl_std.string.String %t_254, ptr %slot_243
+  store i1 false, ptr %live_250
+  %t_255 = load i1, ptr %live_250
+  br i1 %t_255, label %then_256, label %end_257
+then_256:
+  call void @hkl_drop_std.string.String(ptr %slot_249)
+  store i1 false, ptr %live_250
+  br label %end_257
+end_257:
+  %t_258 = load i1, ptr %live_247
+  br i1 %t_258, label %then_259, label %end_260
+then_259:
+  call void @hkl_drop_std.string.String(ptr %slot_246)
+  store i1 false, ptr %live_247
+  br label %end_260
+end_260:
+  store i1 true, ptr %live_261
+  %t_262 = load %hkl_std.string.String, ptr %slot_243
+  %t_263 = load ptr, ptr %slot_4
+  %t_264 = call %hkl_std.string.String @hkl_m_std.string.String_new(ptr %t_263)
+  store %hkl_std.string.String %t_264, ptr %slot_265
+  store i1 true, ptr %live_266
+  %t_267 = load %hkl_std.string.String, ptr %slot_265
+  %t_268 = sub i64 0, 1
+  store i1 false, ptr %live_241
+  store i1 false, ptr %live_261
+  store i1 false, ptr %live_266
+  %t_269 = insertvalue %hkl_hklc.load.Pending zeroinitializer, %hkl_std.string.String %t_242, 0
+  %t_270 = insertvalue %hkl_hklc.load.Pending %t_269, %hkl_std.string.String %t_262, 1
+  %t_271 = insertvalue %hkl_hklc.load.Pending %t_270, %hkl_std.string.String %t_267, 2
+  %t_272 = insertvalue %hkl_hklc.load.Pending %t_271, i1 true, 3
+  %t_273 = insertvalue %hkl_hklc.load.Pending %t_272, i64 %t_268, 4
+  %t_274 = load i1, ptr %live_266
+  br i1 %t_274, label %then_275, label %end_276
+then_275:
+  call void @hkl_drop_std.string.String(ptr %slot_265)
+  store i1 false, ptr %live_266
+  br label %end_276
+end_276:
+  %t_277 = load i1, ptr %live_261
+  br i1 %t_277, label %then_278, label %end_279
+then_278:
+  call void @hkl_drop_std.string.String(ptr %slot_243)
+  store i1 false, ptr %live_261
+  br label %end_279
+end_279:
+  %t_280 = load i1, ptr %live_241
+  br i1 %t_280, label %then_281, label %end_282
+then_281:
+  call void @hkl_drop_std.string.String(ptr %slot_240)
+  store i1 false, ptr %live_241
+  br label %end_282
+end_282:
+  ret %hkl_hklc.load.Pending %t_273
+dead_284:
+  %t_283 = load i1, ptr %live_266
+  br i1 %t_283, label %then_285, label %end_286
+then_285:
+  call void @hkl_drop_std.string.String(ptr %slot_265)
+  store i1 false, ptr %live_266
+  br label %end_286
+end_286:
+  %t_287 = load i1, ptr %live_261
+  br i1 %t_287, label %then_288, label %end_289
+then_288:
+  call void @hkl_drop_std.string.String(ptr %slot_243)
+  store i1 false, ptr %live_261
+  br label %end_289
+end_289:
+  %t_290 = load i1, ptr %live_241
+  br i1 %t_290, label %then_291, label %end_292
+then_291:
+  call void @hkl_drop_std.string.String(ptr %slot_240)
+  store i1 false, ptr %live_241
+  br label %end_292
+end_292:
   ret %hkl_hklc.load.Pending zeroinitializer
 }
 
